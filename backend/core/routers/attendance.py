@@ -1,0 +1,387 @@
+"""Phase 4 & 5 router: Attendance QR scanning, manual override, certificates, and batch emailing."""
+from uuid import UUID
+
+from django.db.models import Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from ninja import Router
+from ninja.errors import HttpError
+from ninja_jwt.authentication import JWTAuth
+
+from config.permissions import has_event_permission, require_event_permission
+from core.models import (
+    AttendanceMode,
+    Event,
+    Profile,
+    Registration,
+    RegistrationStatus,
+)
+from core.schemas import (
+    AttendanceEntryOut,
+    AttendanceRosterOut,
+    AttendanceScanIn,
+    AttendanceScanOut,
+    CertificateBatchIn,
+    CertificateBatchOut,
+    CertificateRecipientStatusOut,
+    CertificateStatusOut,
+    MyCertificateOut,
+)
+from core.services.events import serialize_event_tickets
+from core.services.pdf_certs import (
+    build_cert_id,
+    generate_certificate_pdf,
+    is_certificate_eligible,
+    send_certificate_email_batch,
+)
+from core.services.ticketing import CONFIRMED_STATUSES
+
+router = Router(tags=["Attendance & Certificates"])
+
+
+def _dept_name(student: Profile) -> str:
+    if student.department_id:
+        return student.department.name
+    return student.department_name or ""
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: QR Scanner Roster & Scan / Manual Check-in Endpoint
+# ---------------------------------------------------------------------------
+
+
+@router.get("/events/{event_id}/attendance/roster", response=AttendanceRosterOut, auth=JWTAuth())
+@require_event_permission("attendance.scan", event_kwarg="event_id")
+def get_attendance_roster(
+    request,
+    event_id: UUID,
+    search: str | None = None,
+    ticket_id: UUID | None = None,
+    status: str | None = None,
+):
+    event = get_object_or_404(Event, id=event_id)
+    base_qs = (
+        Registration.objects.filter(event_id=event.id, status__in=CONFIRMED_STATUSES)
+        .select_related("student", "student__department", "ticket")
+    )
+    if ticket_id:
+        base_qs = base_qs.filter(ticket_id=ticket_id)
+
+    total_confirmed = base_qs.count()
+    attended_count = base_qs.filter(status=RegistrationStatus.ATTENDED).count()
+    partial_count = base_qs.filter(status=RegistrationStatus.PARTIAL).count()
+    pending_scan_count = base_qs.filter(status=RegistrationStatus.REGISTERED).count()
+    morning_count = base_qs.filter(morning_scanned_at__isnull=False).count()
+    afternoon_count = base_qs.filter(afternoon_scanned_at__isnull=False).count()
+
+    qs = base_qs
+    if status:
+        qs = qs.filter(status=status.strip().lower())
+    if search:
+        term = search.strip()
+        qs = qs.filter(
+            Q(student__full_name__icontains=term)
+            | Q(student__email__icontains=term)
+            | Q(student__phone__icontains=term)
+            | Q(student__register_no__icontains=term)
+            | Q(qr_token__icontains=term)
+        )
+
+    entries = [
+        AttendanceEntryOut(
+            registration_id=r.id,
+            student_id=r.student_id,
+            full_name=r.student.full_name,
+            email=r.student.email,
+            phone=r.student.phone,
+            register_no=r.student.register_no,
+            academic_label=r.student.academic_label,
+            program_level=r.student.program_level,
+            department_name=_dept_name(r.student),
+            year_of_study=r.student.year_of_study,
+            ticket_id=r.ticket_id,
+            ticket_name=r.ticket.name if r.ticket_id else None,
+            qr_token=r.qr_token,
+            status=r.status,
+            morning_scanned_at=r.morning_scanned_at,
+            afternoon_scanned_at=r.afternoon_scanned_at,
+            certificate_sent_at=r.certificate_sent_at,
+        )
+        for r in qs.order_by("student__full_name")[:300]
+    ]
+
+    return AttendanceRosterOut(
+        event_id=event.id,
+        attendance_mode=event.attendance_mode,
+        total_confirmed=total_confirmed,
+        attended_count=attended_count,
+        partial_count=partial_count,
+        pending_scan_count=pending_scan_count,
+        morning_count=morning_count,
+        afternoon_count=afternoon_count,
+        tickets=serialize_event_tickets(event, include_inactive=True),
+        entries=entries,
+    )
+
+
+@router.post("/events/{event_id}/attendance/scan", response=AttendanceScanOut, auth=JWTAuth())
+@require_event_permission("attendance.scan", event_kwarg="event_id")
+def scan_attendance(request, event_id: UUID, payload: AttendanceScanIn):
+    """Record QR scan or manual check-in with Single vs. Dual-Session enforcement."""
+    event = get_object_or_404(Event, id=event_id)
+    if not payload.qr_token and not payload.registration_id:
+        raise HttpError(400, "Provide either qr_token or registration_id.")
+
+    reg: Registration | None = None
+    if payload.registration_id:
+        reg = (
+            Registration.objects.filter(id=payload.registration_id, event_id=event.id)
+            .select_related("student", "student__department", "ticket", "event")
+            .first()
+        )
+        if reg is None:
+            raise HttpError(404, "Registration not found for this event.")
+    else:
+        token = (payload.qr_token or "").strip().upper()
+        if not token:
+            raise HttpError(400, "QR token cannot be empty.")
+        reg = (
+            Registration.objects.filter(qr_token__iexact=token, event_id=event.id)
+            .select_related("student", "student__department", "ticket", "event")
+            .first()
+        )
+        if reg is None:
+            other = Registration.objects.filter(qr_token__iexact=token).exclude(event_id=event.id).exists()
+            if other:
+                raise HttpError(404, "This QR pass belongs to a different event.")
+            raise HttpError(404, "Invalid QR token — no matching registration found.")
+
+    if reg.status not in CONFIRMED_STATUSES:
+        raise HttpError(
+            409,
+            f"Check-in blocked: registration status is '{reg.status.replace('_', ' ')}'.",
+        )
+
+    if payload.ticket_id and reg.ticket_id != payload.ticket_id:
+        expected_name = reg.ticket.name if reg.ticket_id else "General Entry"
+        raise HttpError(
+            409,
+            f"Ticket tier mismatch: this pass is for '{expected_name}'.",
+        )
+
+    now = timezone.now()
+    already_scanned = False
+    recorded_session: str = "single"
+    outcome: str = "attended"
+    message = ""
+
+    if event.attendance_mode == AttendanceMode.SINGLE:
+        recorded_session = "single"
+        if reg.status == RegistrationStatus.ATTENDED:
+            already_scanned = True
+            outcome = "already_attended"
+            message = f"{reg.student.full_name} is already marked attended."
+        else:
+            reg.morning_scanned_at = reg.morning_scanned_at or now
+            reg.status = RegistrationStatus.ATTENDED
+            reg.save(update_fields=["morning_scanned_at", "status", "updated_at"])
+            outcome = "attended"
+            message = f"Checked in {reg.student.full_name} — marked Attended."
+    else:
+        # Dual Session: Morning + Afternoon both required for 'attended'
+        target_session = payload.session
+        if target_session == "auto":
+            if reg.morning_scanned_at is None:
+                target_session = "morning"
+            elif reg.afternoon_scanned_at is None:
+                target_session = "afternoon"
+            else:
+                target_session = "morning"
+                already_scanned = True
+                recorded_session = "morning"
+                outcome = "already_attended"
+                message = f"{reg.student.full_name} has already completed both Morning and Afternoon scans."
+
+        if not already_scanned:
+            recorded_session = target_session
+            if target_session == "morning":
+                if reg.morning_scanned_at is not None:
+                    already_scanned = True
+                    outcome = "already_scanned_session"
+                    message = f"{reg.student.full_name} was already scanned for the Morning session."
+                else:
+                    reg.morning_scanned_at = now
+                    if reg.afternoon_scanned_at is not None:
+                        reg.status = RegistrationStatus.ATTENDED
+                        outcome = "attended"
+                        message = f"Morning scan recorded — {reg.student.full_name} is now fully Attended!"
+                    else:
+                        reg.status = RegistrationStatus.PARTIAL
+                        outcome = "partial"
+                        message = f"Morning scan recorded — {reg.student.full_name} is Partial (Afternoon scan required)."
+                    reg.save(update_fields=["morning_scanned_at", "status", "updated_at"])
+            else:
+                if reg.afternoon_scanned_at is not None:
+                    already_scanned = True
+                    outcome = "already_scanned_session"
+                    message = f"{reg.student.full_name} was already scanned for the Afternoon session."
+                else:
+                    reg.afternoon_scanned_at = now
+                    if reg.morning_scanned_at is not None:
+                        reg.status = RegistrationStatus.ATTENDED
+                        outcome = "attended"
+                        message = f"Afternoon scan recorded — {reg.student.full_name} is now fully Attended!"
+                    else:
+                        reg.status = RegistrationStatus.PARTIAL
+                        outcome = "partial"
+                        message = f"Afternoon scan recorded — {reg.student.full_name} is Partial (Morning scan required)."
+                    reg.save(update_fields=["afternoon_scanned_at", "status", "updated_at"])
+
+    return AttendanceScanOut(
+        registration_id=reg.id,
+        student_name=reg.student.full_name,
+        student_email=reg.student.email,
+        student_phone=reg.student.phone,
+        student_register_no=reg.student.register_no,
+        student_academic_label=reg.student.academic_label,
+        ticket_id=reg.ticket_id,
+        ticket_name=reg.ticket.name if reg.ticket_id else None,
+        qr_token=reg.qr_token,
+        attendance_mode=event.attendance_mode,
+        recorded_session=recorded_session,  # type: ignore[arg-type]
+        status=reg.status,
+        morning_scanned_at=reg.morning_scanned_at,
+        afternoon_scanned_at=reg.afternoon_scanned_at,
+        already_scanned=already_scanned,
+        outcome=outcome,  # type: ignore[arg-type]
+        message=message,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: Student Self-Service Certificates & Batch Organizer Emailing
+# ---------------------------------------------------------------------------
+
+
+@router.get("/certificates/me", response=list[MyCertificateOut], auth=JWTAuth())
+def list_my_certificates(request):
+    user: Profile = request.auth
+    regs = (
+        Registration.objects.filter(
+            student_id=user.id,
+            status__in=(RegistrationStatus.ATTENDED, RegistrationStatus.PARTIAL),
+        )
+        .select_related("event", "event__community", "ticket")
+        .order_by("-event__start_at")
+    )
+    out: list[MyCertificateOut] = []
+    for reg in regs:
+        eligible, reason = is_certificate_eligible(reg)
+        out.append(
+            MyCertificateOut(
+                registration_id=reg.id,
+                event_id=reg.event_id,
+                event_slug=reg.event.slug,
+                event_title=reg.event.title,
+                community_name=reg.event.community.name,
+                event_start_at=reg.event.start_at,
+                event_end_at=reg.event.end_at,
+                ticket_name=reg.ticket.name if reg.ticket_id else None,
+                attendance_mode=reg.event.attendance_mode,
+                status=reg.status,
+                morning_scanned_at=reg.morning_scanned_at,
+                afternoon_scanned_at=reg.afternoon_scanned_at,
+                certificate_sent_at=reg.certificate_sent_at,
+                cert_id=build_cert_id(reg),
+                is_eligible=eligible,
+                ineligible_reason=reason,
+            )
+        )
+    return out
+
+
+@router.get("/certificates/{registration_id}/download", auth=JWTAuth())
+def download_certificate_pdf(request, registration_id: UUID):
+    user: Profile = request.auth
+    reg = get_object_or_404(
+        Registration.objects.select_related(
+            "event", "event__community", "student", "student__department", "ticket"
+        ),
+        id=registration_id,
+    )
+    is_owner = reg.student_id == user.id
+    is_manager = has_event_permission(user, reg.event, "certificate.manage")
+    if not (is_owner or is_manager):
+        raise HttpError(403, "You do not have permission to download this certificate.")
+
+    eligible, reason = is_certificate_eligible(reg)
+    if not eligible:
+        raise HttpError(403, reason)
+
+    pdf_bytes = generate_certificate_pdf(reg)
+    cert_id = build_cert_id(reg)
+    filename = f"certificate-{reg.event.slug}-{cert_id}.pdf"
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+@router.get("/events/{event_id}/certificates/status", response=CertificateStatusOut, auth=JWTAuth())
+@require_event_permission("certificate.manage", event_kwarg="event_id")
+def get_event_certificates_status(request, event_id: UUID):
+    event = get_object_or_404(Event, id=event_id)
+    attended_qs = (
+        Registration.objects.filter(
+            event_id=event.id,
+            status=RegistrationStatus.ATTENDED,
+        )
+        .select_related("student", "student__department", "ticket", "event")
+        .order_by("student__full_name")
+    )
+    if event.attendance_mode == AttendanceMode.DUAL:
+        attended_qs = attended_qs.filter(
+            morning_scanned_at__isnull=False,
+            afternoon_scanned_at__isnull=False,
+        )
+
+    attended_list = list(attended_qs)
+    total_partial = Registration.objects.filter(
+        event_id=event.id,
+        status=RegistrationStatus.PARTIAL,
+    ).count()
+    total_sent = sum(1 for r in attended_list if r.certificate_sent_at is not None)
+
+    recipients = [
+        CertificateRecipientStatusOut(
+            registration_id=r.id,
+            full_name=r.student.full_name,
+            email=r.student.email,
+            academic_label=r.student.academic_label,
+            ticket_name=r.ticket.name if r.ticket_id else None,
+            cert_id=build_cert_id(r),
+            certificate_sent_at=r.certificate_sent_at,
+        )
+        for r in attended_list
+    ]
+    return CertificateStatusOut(
+        event_id=event.id,
+        attendance_mode=event.attendance_mode,
+        total_attended=len(attended_list),
+        total_partial=total_partial,
+        total_sent=total_sent,
+        remaining_unsent=max(0, len(attended_list) - total_sent),
+        recipients=recipients,
+    )
+
+
+@router.post("/events/{event_id}/certificates/send-batch", response=CertificateBatchOut, auth=JWTAuth())
+@require_event_permission("certificate.manage", event_kwarg="event_id")
+def send_event_certificate_batch(request, event_id: UUID, payload: CertificateBatchIn):
+    event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
+    result = send_certificate_email_batch(
+        event,
+        batch_size=payload.batch_size,
+        resend_already_sent=payload.resend_already_sent,
+    )
+    return CertificateBatchOut(**result)

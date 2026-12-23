@@ -1,0 +1,376 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TechFest 2026: Full-Stack &amp; AI Summit — WMO Events</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1D4ED8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1E40AF',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1D4ED8',
+        'surface-canvas': '#EAF2FF',
+        'surface': '#F8FBFF',
+        'surface-subtle': '#E2EDFF',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#475569',
+        'on-surface-muted': '#506078',
+        'border-subtle': '#C7DBFA',
+        'border-sidebar': '#C7DBFA',
+        'border-footer': '#DCE8FC',
+        'border-strong': '#93C5FD',
+        'status-live': '#15803D',
+        'status-live-bg': '#ECFDF5',
+        'status-warning': '#B45309',
+        'status-warning-bg': '#FFFBEB',
+        'status-danger': '#BE123C',
+        'status-danger-bg': '#FFF1F2',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #EAF2FF;
+      background-image:
+        radial-gradient(at 10% 15%, rgba(96, 165, 250, 0.36) 0px, transparent 52%),
+        radial-gradient(at 88% 12%, rgba(56, 189, 248, 0.30) 0px, transparent 48%),
+        radial-gradient(at 78% 85%, rgba(37, 99, 235, 0.24) 0px, transparent 52%),
+        radial-gradient(at 18% 88%, rgba(147, 197, 253, 0.38) 0px, transparent 50%);
+      background-attachment: fixed;
+    }
+    aside.w-\[240px\],
+    #upi-payment-drawer {
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.72) 0%, rgba(235, 244, 255, 0.56) 100%) !important;
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border-color: rgba(255, 255, 255, 0.78) !important;
+      box-shadow: 4px 0 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    section.bg-surface,
+    article.bg-surface,
+    aside.bg-surface,
+    div.bg-surface,
+    form.bg-surface {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.76) 0%, rgba(235, 244, 255, 0.58) 100%) !important;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border-color: rgba(255, 255, 255, 0.82) !important;
+      box-shadow: 0 8px 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    }
+    input.bg-surface,
+    select.bg-surface,
+    textarea.bg-surface,
+    button.bg-surface,
+    a.bg-surface,
+    span.bg-surface {
+      background: rgba(255, 255, 255, 0.72) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+      border-color: rgba(191, 219, 254, 0.85) !important;
+      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    .bg-surface-subtle {
+      background-color: rgba(219, 234, 254, 0.52) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+    }
+    main .bg-surface-canvas,
+    footer.bg-surface-canvas {
+      background-color: rgba(239, 246, 255, 0.48) !important;
+    }
+  </style>
+</head>
+<body class="bg-surface-canvas text-on-surface font-body antialiased">
+
+  <div class="flex h-[1024px] overflow-hidden w-full" data-stitch-vh="h-[1024px]===h-screen">
+    <!-- Fixed Left Sidebar (240px) -->
+    <aside class="w-[240px] h-[1024px] shrink-0 overflow-hidden flex flex-col justify-between bg-surface border-r border-border-sidebar" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="flex flex-col">
+        <div class="px-gutter-lg pt-gutter-xl pb-gutter-lg flex flex-col gap-0.5">
+          <span class="font-headline text-headline-md text-on-surface leading-tight" data-design-text-token="headline-md">WMO Events</span>
+          <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Muttil, Wayanad</span>
+        </div>
+
+        <div class="px-gutter-lg pb-gutter-lg">
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
+            <i data-lucide="plus" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">New Event</span>
+          </button>
+        </div>
+
+        <nav aria-label="Main navigation" class="px-gutter-md flex flex-col gap-1">
+          <a href="#dashboard" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#explore" aria-current="page" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded bg-primary-container text-primary transition-colors duration-state-change ease-state-change">
+            <i data-lucide="compass" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Explore Events</span>
+          </a>
+          <a href="#tickets" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="ticket" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">My Tickets</span>
+          </a>
+          <a href="#certificates" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="award" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Certificates</span>
+          </a>
+
+          <hr class="my-2 border-t border-border-sidebar">
+
+          <a href="#managed" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="calendar-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Managed Events</span>
+          </a>
+          <a href="#approvals" class="flex items-center justify-between px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md">
+              <i data-lucide="shield-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+              <span class="font-label text-label-lg" data-design-text-token="label-lg">Approval Queue</span>
+            </span>
+            <span class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm tabular-nums" data-design-text-token="label-sm">3</span>
+          </a>
+          <a href="#communities" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="users" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Communities &amp; Roles</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Anchored User Footer -->
+      <div class="border-t border-border-sidebar p-3 mt-auto">
+        <button type="button" aria-label="Account menu for Aafthab Rahman" class="w-full flex items-center justify-between gap-1.5 rounded py-0.5 hover:bg-surface-canvas transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary text-left">
+          <span class="flex items-center gap-2 min-w-0">
+            <img src="images/image_1.png" alt="Aafthab Rahman" class="w-8 h-8 rounded-full object-cover border border-border-subtle shrink-0">
+            <span class="flex flex-col min-w-0">
+              <span class="font-label text-label-md text-on-surface leading-tight whitespace-nowrap" data-design-text-token="label-md">Aafthab Rahman</span>
+              <span class="font-body text-[10.5px] text-on-surface-muted leading-tight whitespace-nowrap">Community Lead · BCA Sem 5</span>
+            </span>
+          </span>
+          <i data-lucide="chevrons-up-down" class="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Scrollable Main Content + Slide-Over Drawer -->
+    <div class="flex-1 h-[1024px] flex overflow-hidden bg-transparent" data-stitch-vh="h-[1024px]===h-screen">
+      <main class="flex-1 h-[1024px] overflow-y-auto bg-transparent" data-stitch-vh="h-[1024px]===h-screen">
+        <div class="max-w-4xl mx-auto px-8 py-8 flex flex-col gap-6">
+          <div class="flex items-center justify-between">
+            <a href="#explore" class="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface-secondary hover:text-on-surface transition-colors">
+              <i data-lucide="arrow-left" class="w-4 h-4" aria-hidden="true"></i>
+              <span data-design-text-token="label-md">Back to Campus Events</span>
+            </a>
+            <span class="font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">/events/techfest-2026</span>
+          </div>
+
+          <!-- Hero Banner -->
+          <div class="aspect-[21/9] rounded-md overflow-hidden border border-border-subtle bg-surface">
+            <img src="images/image_2.png" alt="Main Auditorium stage for TechFest 2026" class="w-full h-full object-cover">
+          </div>
+
+          <!-- 2-Column Detail Body -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div class="lg:col-span-7 flex flex-col gap-6">
+              <div class="flex flex-col gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="font-label text-label-sm text-primary" data-design-text-token="label-sm">μLearn WMO · Flagship Summit</span>
+                </div>
+                <h1 class="font-headline text-headline-lg text-on-surface text-balance" data-design-text-token="headline-lg">TechFest 2026: Full-Stack &amp; AI Summit</h1>
+                <div class="flex flex-wrap items-center gap-4 pt-1 font-body text-body-sm text-on-surface-secondary">
+                  <span class="inline-flex items-center gap-1.5 tabular-nums"><i data-lucide="calendar" class="w-4 h-4 text-on-surface-muted" aria-hidden="true"></i>Sat, Dec 28 · 9:00 AM – 4:30 PM IST</span>
+                  <span class="inline-flex items-center gap-1.5"><i data-lucide="map-pin" class="w-4 h-4 text-on-surface-muted" aria-hidden="true"></i>Main Auditorium</span>
+                </div>
+              </div>
+
+              <!-- About (Rich Text) -->
+              <section class="bg-surface border border-border-subtle rounded-md p-5 flex flex-col gap-3">
+                <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">About this event</h2>
+                <p class="font-body text-body-md text-on-surface-secondary text-pretty" data-design-text-token="body-md">
+                  Join 100+ student builders from WMO Arts &amp; Science College for a full-day hands-on summit covering Next.js App Router, Django Ninja APIs, and applied LLM workflows. Bring your laptop and college ID card for dual-session attendance check-in.
+                </p>
+                <ul class="list-disc pl-5 flex flex-col gap-1.5 font-body text-body-sm text-on-surface-secondary">
+                  <li>Morning keynote &amp; live full-stack architecture teardown (9:30 AM)</li>
+                  <li>Afternoon AI Agents workshop &amp; lightning project demos (1:45 PM)</li>
+                  <li>Verified digital certificate issued on completion of both sessions</li>
+                </ul>
+              </section>
+
+              <!-- Contact, Social & Past Media Gallery -->
+              <section class="bg-surface border border-border-subtle rounded-md p-5 flex flex-col gap-4">
+                <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Contact &amp; Media Links</h2>
+                <div class="flex flex-wrap gap-2.5">
+                  <a href="#whatsapp" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-border-subtle bg-surface-canvas font-label text-label-sm text-on-surface-secondary hover:text-on-surface">
+                    <i data-lucide="message-circle" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                    <span data-design-text-token="label-sm">WhatsApp Group</span>
+                  </a>
+                  <a href="#instagram" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-border-subtle bg-surface-canvas font-label text-label-sm text-on-surface-secondary hover:text-on-surface">
+                    <i data-lucide="instagram" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                    <span data-design-text-token="label-sm">@mulearn.wmo</span>
+                  </a>
+                  <a href="#photos" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-border-subtle bg-surface-canvas font-label text-label-sm text-primary hover:underline">
+                    <i data-lucide="image" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                    <span data-design-text-token="label-sm">2025 Photos ↗</span>
+                  </a>
+                  <a href="#videos" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-border-subtle bg-surface-canvas font-label text-label-sm text-primary hover:underline">
+                    <i data-lucide="video" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                    <span data-design-text-token="label-sm">Session Videos ↗</span>
+                  </a>
+                </div>
+              </section>
+            </div>
+
+            <!-- Sticky Registration Summary Card -->
+            <aside class="lg:col-span-5 bg-surface border border-border-subtle rounded-md p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex flex-col gap-4 sticky top-6">
+              <div class="flex items-baseline justify-between border-b border-border-footer pb-3">
+                <span class="font-headline text-headline-md text-on-surface tabular-nums" data-design-text-token="headline-md">₹100</span>
+                <span class="font-body text-body-sm text-on-surface-muted tabular-nums" data-design-text-token="body-sm">72 / 100 seats filled</span>
+              </div>
+              <div class="flex flex-col gap-2">
+                <div class="flex justify-between font-body text-body-sm">
+                  <span class="text-on-surface-muted">Student</span>
+                  <span class="text-on-surface font-medium">Aafthab Rahman</span>
+                </div>
+                <div class="flex justify-between font-body text-body-sm">
+                  <span class="text-on-surface-muted">Register No.</span>
+                  <span class="font-mono text-mono-sm text-on-surface">WMAYBCA007</span>
+                </div>
+                <div class="flex justify-between font-body text-body-sm">
+                  <span class="text-on-surface-muted">Department</span>
+                  <span class="text-on-surface">BCA · Sem 5</span>
+                </div>
+              </div>
+              <button id="open-drawer-btn" type="button" class="w-full py-2.5 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-lg">Proceed to UPI Payment →</span>
+              </button>
+            </aside>
+          </div>
+        </div>
+      </main>
+
+      <!-- Slide-Over Multi-UPI Round-Robin Payment Drawer -->
+      <aside id="upi-payment-drawer" aria-label="UPI Payment Drawer" class="w-[380px] shrink-0 h-[1024px] bg-surface border-l border-border-subtle flex flex-col justify-between overflow-y-auto" data-stitch-vh="h-[1024px]===h-screen">
+        <div class="p-5 flex flex-col gap-4">
+          <div class="flex items-center justify-between border-b border-border-footer pb-3">
+            <div class="flex flex-col">
+              <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Complete Payment · ₹100</h2>
+              <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Round-robin UPI pool #2</span>
+            </div>
+            <button type="button" id="close-drawer-btn" aria-label="Close payment drawer" class="w-8 h-8 rounded border border-border-subtle inline-flex items-center justify-center text-on-surface-secondary hover:bg-surface-subtle">
+              <i data-lucide="x" class="w-4 h-4" aria-hidden="true"></i>
+            </button>
+          </div>
+
+          <!-- Assigned UPI + Dynamic QR -->
+          <div class="bg-surface-canvas border border-border-subtle rounded-md p-4 flex flex-col items-center gap-3">
+            <span class="font-label text-label-sm text-primary" data-design-text-token="label-sm">Pool #2 · Aafthab Lead (14/18 cap today)</span>
+            <!-- Crisp Inline SVG QR -->
+            <div class="p-2.5 bg-surface border border-border-subtle rounded">
+              <svg width="136" height="136" viewBox="0 0 29 29" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="UPI Payment QR Code">
+                <rect width="29" height="29" fill="#FFFFFF"></rect>
+                <path d="M1 1H8V8H1V1ZM2 2V7H7V2H2ZM3 3H6V6H3V3ZM21 1H28V8H21V1ZM22 2V7H27V2H22ZM23 3H26V6H23V3ZM1 21H8V28H1V21ZM2 22V27H7V22H2ZM3 23H6V26H3V23Z" fill="#0F172A"></path>
+                <path d="M10 1H12V3H10V1ZM14 1H17V2H14V1ZM18 2H19V5H18V2ZM11 4H14V6H11V4ZM15 4H17V7H15V4ZM10 7H13V9H10V7ZM14 8H18V10H14V8ZM1 10H3V13H1V10ZM4 10H7V12H4V10ZM9 11H12V14H9V11ZM14 11H16V13H14V11ZM18 10H21V12H18V10ZM23 10H27V12H23V10ZM2 14H5V17H2V14ZM7 14H10V16H7V14ZM12 14H15V17H12V14ZM17 13H20V16H17V13ZM22 14H25V17H22V14ZM26 13H28V16H26V13ZM1 18H4V19H1V18ZM6 17H9V19H6V17ZM11 18H14V20H11V18ZM16 17H19V19H16V17ZM20 18H24V20H20V18ZM25 18H28V20H25V18ZM10 21H12V24H10V21ZM14 21H17V23H14V21ZM19 21H22V23H19V21ZM24 21H27V24H24V21ZM11 25H15V28H11V25ZM17 24H20V27H17V24ZM22 25H25V28H22V25ZM26 26H28V28H26V26Z" fill="#0F172A"></path>
+              </svg>
+            </div>
+            <div class="w-full flex items-center justify-between gap-2 bg-surface border border-border-subtle rounded px-3 py-2">
+              <span class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">aafthab.wmo@okicici</span>
+              <button type="button" class="font-label text-label-sm text-primary hover:underline">Copy</button>
+            </div>
+            <a href="#upi-deep-link" class="w-full py-2 px-3 rounded border border-primary bg-primary-container text-primary hover:bg-primary hover:text-on-primary text-center font-label text-label-md transition-colors duration-state-change ease-state-change">
+              <span data-design-text-token="label-md">Open in UPI App ↗</span>
+            </a>
+          </div>
+
+          <!-- 12-Digit UTR Input -->
+          <div class="flex flex-col gap-1.5">
+            <label for="utr-input" class="font-label text-label-md text-on-surface">12-Digit UTR / Reference No.</label>
+            <input id="utr-input" type="text" maxlength="12" value="435619284710" placeholder="Enter 12-digit UTR number" class="w-full h-9 px-3 rounded bg-surface border border-border-subtle font-mono text-mono-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+          </div>
+
+          <!-- Payment Screenshot Upload -->
+          <div class="flex flex-col gap-1.5">
+            <span class="font-label text-label-md text-on-surface">Payment Screenshot</span>
+            <div class="border border-dashed border-border-strong rounded-md p-4 bg-surface-canvas flex flex-col items-center text-center gap-1.5">
+              <i data-lucide="upload-cloud" class="w-5 h-5 text-primary" aria-hidden="true"></i>
+              <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">gpay_receipt_4356.jpg attached</span>
+              <span class="font-body text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Click to replace (PNG or JPG, max 5MB)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-5 border-t border-border-subtle bg-surface">
+          <button type="button" class="w-full py-2.5 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-colors duration-state-change ease-state-change">
+            <span data-design-text-token="label-lg">Submit Registration</span>
+          </button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+      const drawer = document.getElementById('upi-payment-drawer');
+      const openBtn = document.getElementById('open-drawer-btn');
+      const closeBtn = document.getElementById('close-drawer-btn');
+      if (openBtn && drawer) openBtn.addEventListener('click', () => drawer.classList.remove('hidden'));
+      if (closeBtn && drawer) closeBtn.addEventListener('click', () => drawer.classList.add('hidden'));
+    });
+  </script>
+
+
+</body></html>

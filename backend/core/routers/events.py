@@ -1,0 +1,552 @@
+"""Events, approval routing, collaborator delegation, and past-event participant lookup router."""
+from typing import Literal
+from uuid import UUID
+
+from django.db.models import Count, Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.utils.text import slugify
+from ninja import Router
+from ninja.errors import HttpError
+from ninja_jwt.authentication import JWTAuth
+
+from config.permissions import (
+    _is_admin,
+    can_create_event_for_community,
+    has_event_permission,
+    has_permission,
+    require_event_permission,
+)
+from core.models import (
+    Community,
+    Event,
+    EventCollaborator,
+    EventStatus,
+    Profile,
+    Registration,
+    RegistrationStatus,
+    ScopeType,
+    UserRole,
+)
+from core.schemas import (
+    CollaboratorInviteIn,
+    CollaboratorOut,
+    EventApprovalIn,
+    EventCreateIn,
+    EventDetailOut,
+    EventSummaryOut,
+    EventUpdateIn,
+    MessageOut,
+    PastParticipantOut,
+)
+from core.services.events import (
+    COUNTED_REGISTRATION_STATUSES,
+    compute_timeline_bucket,
+    generate_unique_slug,
+    resolve_default_approver,
+    serialize_event_detail,
+    serialize_event_summary,
+)
+
+router = Router(tags=["Events"])
+
+_PUBLIC_STATUSES = (EventStatus.PUBLISHED, EventStatus.COMPLETED)
+_VERIFIED_PARTICIPANT_STATUSES = (
+    RegistrationStatus.REGISTERED,
+    RegistrationStatus.PARTIAL,
+    RegistrationStatus.ATTENDED,
+)
+
+
+def _try_optional_jwt(request) -> Profile | None:
+    """Resolve authenticated user if a valid Bearer token is present, without blocking public reads."""
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return None
+    authenticator = JWTAuth()
+    try:
+        user = authenticator(request)
+        if user and getattr(user, "is_authenticated", False):
+            return user
+    except Exception:
+        return None
+    return None
+
+
+def _base_event_queryset():
+    return Event.objects.select_related("community", "created_by", "approver").annotate(
+        confirmed_count=Count(
+            "registrations",
+            filter=Q(registrations__status__in=COUNTED_REGISTRATION_STATUSES),
+        )
+    )
+
+
+def _serialize_collaborator(collab: EventCollaborator) -> CollaboratorOut:
+    return CollaboratorOut(
+        id=collab.id,
+        event_id=collab.event_id,
+        email=collab.email,
+        user_id=collab.user_id,
+        user_name=collab.user.full_name if collab.user_id else None,
+        event_role=collab.event_role,
+        is_pending=collab.user_id is None,
+        added_by_id=collab.added_by_id,
+        created_at=collab.created_at,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public SSR-friendly Discovery Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.get("/", response=list[EventSummaryOut])
+def list_public_events(
+    request,
+    timeline: Literal["all", "ongoing", "upcoming", "past"] = "all",
+    community: str | None = None,
+    free_only: bool = False,
+    search: str | None = None,
+):
+    """Public discovery list of published and completed events."""
+    now = timezone.now()
+    qs = _base_event_queryset().filter(status__in=_PUBLIC_STATUSES)
+
+    if community:
+        comm_val = community.strip()
+        try:
+            comm_uuid = UUID(comm_val)
+            qs = qs.filter(community_id=comm_uuid)
+        except ValueError:
+            qs = qs.filter(community__slug__iexact=comm_val)
+
+    if free_only:
+        qs = qs.filter(is_paid=False)
+
+    if search:
+        term = search.strip()
+        qs = qs.filter(
+            Q(title__icontains=term)
+            | Q(venue__icontains=term)
+            | Q(community__name__icontains=term)
+            | Q(slug__icontains=term)
+        )
+
+    events = list(qs.order_by("start_at" if timeline == "upcoming" else "-start_at"))
+    summaries = [serialize_event_summary(ev, now=now) for ev in events]
+
+    if timeline != "all":
+        summaries = [item for item in summaries if item.timeline_bucket == timeline]
+
+    return summaries
+
+
+@router.get("/managed", response=list[EventSummaryOut], auth=JWTAuth())
+def list_managed_events(
+    request,
+    status: str | None = None,
+):
+    """Return events the authenticated user owns, approves, oversees by community, or collaborates on."""
+    user: Profile = request.auth
+    now = timezone.now()
+    qs = _base_event_queryset()
+
+    if status:
+        qs = qs.filter(status=status)
+
+    if _is_admin(user):
+        return [serialize_event_summary(ev, now=now) for ev in qs.order_by("-updated_at")]
+
+    collab_event_ids = set(
+        EventCollaborator.objects.filter(user_id=user.id).values_list("event_id", flat=True)
+    )
+    scoped_community_ids = set(
+        UserRole.objects.filter(
+            user=user,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id__isnull=False,
+        ).values_list("scope_id", flat=True)
+    )
+    coord_community_ids = set(
+        Community.objects.filter(coordinator_id=user.id).values_list("id", flat=True)
+    )
+    lead_community_ids = {
+        c.id
+        for c in Community.objects.only("id", "lead_user_ids")
+        if str(user.id) in {str(x) for x in (c.lead_user_ids or [])}
+    }
+    all_comm_ids = scoped_community_ids | coord_community_ids | lead_community_ids
+
+    qs = qs.filter(
+        Q(created_by_id=user.id)
+        | Q(approver_id=user.id)
+        | Q(id__in=collab_event_ids)
+        | Q(community_id__in=all_comm_ids)
+    ).distinct()
+
+    return [serialize_event_summary(ev, now=now) for ev in qs.order_by("-updated_at")]
+
+
+@router.get("/by-slug/{slug}", response={200: EventDetailOut, 404: MessageOut})
+def get_event_by_slug(request, slug: str):
+    """Public SSR lookup for /event/[slug]; authorized managers can also inspect drafts."""
+    event = _base_event_queryset().filter(slug=slug.strip().lower()).first()
+    if event is None:
+        return 404, {"detail": "Event not found."}
+
+    user = _try_optional_jwt(request)
+    if event.status not in _PUBLIC_STATUSES:
+        can_preview = bool(
+            user
+            and (
+                has_event_permission(user, event, "event.edit")
+                or has_event_permission(user, event, "event.approve_community")
+                or has_event_permission(user, event, "attendance.scan")
+                or has_event_permission(user, event, "payment.verify")
+                or has_event_permission(user, event, "registration.approve")
+            )
+        )
+        if not can_preview:
+            return 404, {"detail": "Event not found."}
+
+    return 200, serialize_event_detail(event, user=user)
+
+
+# ---------------------------------------------------------------------------
+# Event Creation, Editing, Approval Routing & Deletion
+# ---------------------------------------------------------------------------
+
+
+@router.post("/", response={201: EventDetailOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
+def create_event(request, payload: EventCreateIn):
+    """Create a draft event, publish directly (if permitted), or route for approval."""
+    user: Profile = request.auth
+    community = Community.objects.filter(id=payload.community_id, is_active=True).first()
+    if community is None:
+        return 400, {"detail": "Selected community does not exist or is archived."}
+
+    if not can_create_event_for_community(user, community):
+        return 403, {
+            "detail": "You do not have permission to create events for this community or department."
+        }
+
+    slug = generate_unique_slug(payload.slug or payload.title)
+    approver = resolve_default_approver(community)
+
+    if payload.publish:
+        if has_permission(user, "event.publish_direct", community_id=community.id):
+            initial_status = EventStatus.PUBLISHED
+        else:
+            initial_status = EventStatus.PENDING_APPROVAL
+    else:
+        initial_status = EventStatus.DRAFT
+
+    event = Event.objects.create(
+        slug=slug,
+        title=payload.title.strip(),
+        description_rich_html=payload.description_rich_html,
+        logo_url=payload.logo_url or None,
+        banner_url=payload.banner_url or None,
+        event_mode=payload.event_mode,
+        venue=payload.venue.strip(),
+        venue_details=payload.venue_details.strip(),
+        meeting_url=payload.meeting_url or None,
+        start_at=payload.start_at,
+        end_at=payload.end_at,
+        timezone=payload.timezone or "Asia/Kolkata",
+        reg_open_at=payload.reg_open_at,
+        reg_close_at=payload.reg_close_at,
+        is_registration_closed=payload.is_registration_closed,
+        social_links_json=payload.social_links_json or {},
+        community=community,
+        status=initial_status,
+        approver=approver,
+        enable_waitlist=payload.enable_waitlist,
+        is_paid=payload.is_paid,
+        has_multiple_tickets=payload.has_multiple_tickets if payload.is_paid else False,
+        registration_fee=payload.registration_fee if payload.is_paid else 0,
+        attendance_mode=payload.attendance_mode,
+        media_links_json=payload.media_links_json or [],
+        max_seats=payload.max_seats,
+        created_by=user,
+    )
+    event = _base_event_queryset().get(id=event.id)
+    return 201, serialize_event_detail(event, user=user)
+
+
+@router.patch("/{event_id}", response={200: EventDetailOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@require_event_permission("event.edit", event_kwarg="event_id")
+def update_event(request, event_id: UUID, payload: EventUpdateIn):
+    """Update Event Editor fields (strictly scoped to event_id)."""
+    user: Profile = request.auth
+    event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
+    data = payload.model_dump(exclude_unset=True)
+
+    if "slug" in data and data["slug"] is not None:
+        cleaned_slug = slugify(data["slug"])[:155]
+        if not cleaned_slug:
+            return 400, {"detail": "Slug cannot be empty."}
+        if Event.objects.filter(slug=cleaned_slug).exclude(id=event.id).exists():
+            return 409, {"detail": "Another event already uses this URL slug."}
+        event.slug = cleaned_slug
+
+    if "community_id" in data and data["community_id"] is not None:
+        new_comm = Community.objects.filter(id=data["community_id"]).first()
+        if new_comm is None:
+            return 400, {"detail": "Community not found."}
+        event.community = new_comm
+
+    simple_fields = (
+        "title",
+        "description_rich_html",
+        "logo_url",
+        "banner_url",
+        "event_mode",
+        "venue",
+        "venue_details",
+        "meeting_url",
+        "start_at",
+        "end_at",
+        "timezone",
+        "reg_open_at",
+        "reg_close_at",
+        "is_registration_closed",
+        "social_links_json",
+        "enable_waitlist",
+        "is_paid",
+        "has_multiple_tickets",
+        "registration_fee",
+        "attendance_mode",
+        "media_links_json",
+        "max_seats",
+    )
+    for field in simple_fields:
+        if field in data:
+            val = data[field]
+            if field in ("logo_url", "banner_url", "meeting_url") and val == "":
+                val = None
+            setattr(event, field, val)
+
+    if event.end_at <= event.start_at:
+        return 400, {"detail": "End time must be after start time."}
+
+    if not event.is_paid:
+        event.has_multiple_tickets = False
+        event.registration_fee = 0
+
+    event.save()
+    event = _base_event_queryset().get(id=event.id)
+    return 200, serialize_event_detail(event, user=user)
+
+
+@router.post("/{event_id}/status", response={200: EventDetailOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
+def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
+    """Transition event status: draft -> pending_approval -> published | rejected | completed."""
+    user: Profile = request.auth
+    event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
+    action = payload.action
+    notes = (payload.approval_notes or "").strip()
+
+    if action == "submit":
+        if not has_event_permission(user, event, "event.edit"):
+            return 403, {"detail": "You do not have permission to submit this event."}
+        if event.status not in (EventStatus.DRAFT, EventStatus.REJECTED):
+            return 400, {"detail": f"Cannot submit an event currently in '{event.status}' status."}
+        event.status = EventStatus.PENDING_APPROVAL
+        if not event.approver_id:
+            event.approver = resolve_default_approver(event.community)
+        event.approval_notes = notes
+
+    elif action == "publish":
+        can_direct = has_permission(user, "event.publish_direct", community_id=event.community_id)
+        can_approve = has_event_permission(user, event, "event.approve_community")
+        if can_direct or can_approve:
+            event.status = EventStatus.PUBLISHED
+            event.approval_notes = notes or event.approval_notes
+        elif has_event_permission(user, event, "event.edit"):
+            event.status = EventStatus.PENDING_APPROVAL
+            if not event.approver_id:
+                event.approver = resolve_default_approver(event.community)
+            event.approval_notes = notes
+        else:
+            return 403, {"detail": "You do not have permission to publish this event."}
+
+    elif action == "approve":
+        if not has_event_permission(user, event, "event.approve_community"):
+            return 403, {"detail": "Missing permission to approve this event."}
+        if event.status not in (EventStatus.PENDING_APPROVAL, EventStatus.DRAFT, EventStatus.REJECTED):
+            return 400, {"detail": f"Cannot approve an event currently in '{event.status}' status."}
+        event.status = EventStatus.PUBLISHED
+        event.approver = user
+        event.approval_notes = notes
+
+    elif action == "reject":
+        if not has_event_permission(user, event, "event.approve_community"):
+            return 403, {"detail": "Missing permission to reject this event."}
+        event.status = EventStatus.REJECTED
+        event.approver = user
+        event.approval_notes = notes
+
+    elif action == "complete":
+        if not (
+            has_event_permission(user, event, "event.approve_community")
+            or has_event_permission(user, event, "event.edit")
+        ):
+            return 403, {"detail": "You do not have permission to mark this event completed."}
+        event.status = EventStatus.COMPLETED
+        if notes:
+            event.approval_notes = notes
+
+    event.save()
+    event = _base_event_queryset().get(id=event.id)
+    return 200, serialize_event_detail(event, user=user)
+
+
+@router.delete("/{event_id}", response={200: MessageOut}, auth=JWTAuth())
+@require_event_permission("event.delete", event_kwarg="event_id")
+def delete_event(request, event_id: UUID):
+    """Permanently delete an event (editors are explicitly blocked by permissions.py)."""
+    event = get_object_or_404(Event, id=event_id)
+    event.delete()
+    return 200, {"detail": "Event deleted."}
+
+
+# ---------------------------------------------------------------------------
+# Event Team Delegation & Collaborators (Strictly scoped by event_id)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{event_id}/collaborators", response=list[CollaboratorOut], auth=JWTAuth())
+def list_collaborators(request, event_id: UUID):
+    user: Profile = request.auth
+    event = get_object_or_404(Event, id=event_id)
+    if not (
+        has_event_permission(user, event, "event.manage_collaborators")
+        or has_event_permission(user, event, "event.edit")
+    ):
+        raise HttpError(403, "Missing permission to view collaborators for this event.")
+    collabs = (
+        EventCollaborator.objects.filter(event_id=event.id)
+        .select_related("user")
+        .order_by("-created_at")
+    )
+    return [_serialize_collaborator(c) for c in collabs]
+
+
+@router.post("/{event_id}/collaborators", response={201: CollaboratorOut, 200: CollaboratorOut}, auth=JWTAuth())
+@require_event_permission("event.manage_collaborators", event_kwarg="event_id")
+def invite_collaborator(request, event_id: UUID, payload: CollaboratorInviteIn):
+    """Invite a student/faculty member by email strictly for this event_id.
+
+    If the user already exists, links immediately; otherwise stores user=None
+    until they sign up with the matching email.
+    """
+    user: Profile = request.auth
+    event = get_object_or_404(Event, id=event_id)
+    matched_user = Profile.objects.filter(email__iexact=payload.email).first()
+
+    collab, created = EventCollaborator.objects.update_or_create(
+        event=event,
+        email=payload.email,
+        defaults={
+            "event_role": payload.event_role,
+            "user": matched_user,
+            "added_by": user,
+        },
+    )
+    return (201 if created else 200), _serialize_collaborator(collab)
+
+
+@router.delete("/{event_id}/collaborators/{collaborator_id}", response={200: MessageOut}, auth=JWTAuth())
+@require_event_permission("event.manage_collaborators", event_kwarg="event_id")
+def remove_collaborator(request, event_id: UUID, collaborator_id: UUID):
+    """Remove a collaborator strictly matching BOTH event_id and collaborator_id."""
+    collab = get_object_or_404(EventCollaborator, id=collaborator_id, event_id=event_id)
+    collab.delete()
+    return 200, {"detail": "Collaborator removed."}
+
+
+# ---------------------------------------------------------------------------
+# Teacher / Faculty Read-Only Past-Event Participant Lookup
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{event_id}/participants", response=list[PastParticipantOut], auth=JWTAuth())
+def list_event_participants(
+    request,
+    event_id: UUID,
+    search: str | None = None,
+    program_level: Literal["UG", "PG"] | None = None,
+    department: str | None = None,
+    year_of_study: int | None = None,
+    status: str | None = None,
+    ticket_id: UUID | None = None,
+    verified_only: bool = False,
+):
+    """Read-only participant lookup.
+
+    - Teachers / Coordinators / HODs / Principal / Admin with `attendance.view_all_past`
+      can inspect verified participant lists for ALL past events.
+    - Event organizers / scanners / report creators can also access their own event's list.
+    """
+    user: Profile = request.auth
+    event = get_object_or_404(Event, id=event_id)
+    is_past = compute_timeline_bucket(event) == "past"
+
+    can_faculty_read_past = is_past and has_permission(user, "attendance.view_all_past")
+    can_manage_read = (
+        has_event_permission(user, event, "attendance.scan")
+        or has_event_permission(user, event, "report.create")
+        or has_event_permission(user, event, "registration.approve")
+        or has_event_permission(user, event, "event.approve_community")
+    )
+    if not (can_faculty_read_past or can_manage_read):
+        raise HttpError(403, "You do not have permission to view participants for this event.")
+
+    qs = Registration.objects.filter(event_id=event.id).select_related("student", "ticket")
+    if verified_only or (can_faculty_read_past and not can_manage_read):
+        qs = qs.filter(status__in=_VERIFIED_PARTICIPANT_STATUSES)
+
+    if program_level:
+        qs = qs.filter(student__program_level=program_level)
+    if department:
+        qs = qs.filter(
+            Q(student__department__name__iexact=department.strip())
+            | Q(student__department__slug__iexact=department.strip())
+            | Q(student__department_name__iexact=department.strip())
+        )
+    if year_of_study:
+        qs = qs.filter(student__year_of_study=year_of_study)
+    if status:
+        qs = qs.filter(status=status.strip().lower())
+    if ticket_id:
+        qs = qs.filter(ticket_id=ticket_id)
+    if search:
+        term = search.strip()
+        qs = qs.filter(
+            Q(student__full_name__icontains=term)
+            | Q(student__email__icontains=term)
+            | Q(student__phone__icontains=term)
+            | Q(student__register_no__icontains=term)
+        )
+
+    return [
+        PastParticipantOut(
+            registration_id=reg.id,
+            student_id=reg.student_id,
+            full_name=reg.student.full_name,
+            email=reg.student.email,
+            phone=reg.student.phone,
+            program_level=reg.student.program_level,
+            department_name=reg.student.department_name or (reg.student.department.name if reg.student.department_id else ""),
+            year_of_study=reg.student.year_of_study,
+            register_no=reg.student.register_no,
+            ticket_name=reg.ticket.name if reg.ticket_id else None,
+            status=reg.status,
+            morning_scanned_at=reg.morning_scanned_at,
+            afternoon_scanned_at=reg.afternoon_scanned_at,
+            certificate_sent_at=reg.certificate_sent_at,
+        )
+        for reg in qs.order_by("student__full_name")
+    ]

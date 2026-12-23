@@ -1,0 +1,575 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Campus Dashboard — WMO Events</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1D4ED8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1E40AF',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1D4ED8',
+        'surface-canvas': '#EAF2FF',
+        'surface': '#F8FBFF',
+        'surface-subtle': '#E2EDFF',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#475569',
+        'on-surface-muted': '#506078',
+        'border-subtle': '#C7DBFA',
+        'border-sidebar': '#C7DBFA',
+        'border-footer': '#DCE8FC',
+        'border-strong': '#93C5FD',
+        'status-live': '#15803D',
+        'status-live-bg': '#ECFDF5',
+        'status-warning': '#B45309',
+        'status-warning-bg': '#FFFBEB',
+        'status-danger': '#BE123C',
+        'status-danger-bg': '#FFF1F2',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #EAF2FF;
+      background-image:
+        radial-gradient(at 10% 15%, rgba(96, 165, 250, 0.36) 0px, transparent 52%),
+        radial-gradient(at 88% 12%, rgba(56, 189, 248, 0.30) 0px, transparent 48%),
+        radial-gradient(at 78% 85%, rgba(37, 99, 235, 0.24) 0px, transparent 52%),
+        radial-gradient(at 18% 88%, rgba(147, 197, 253, 0.38) 0px, transparent 50%);
+      background-attachment: fixed;
+    }
+    aside.w-\[240px\],
+    #upi-payment-drawer {
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.72) 0%, rgba(235, 244, 255, 0.56) 100%) !important;
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border-color: rgba(255, 255, 255, 0.78) !important;
+      box-shadow: 4px 0 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    section.bg-surface,
+    article.bg-surface,
+    aside.bg-surface,
+    div.bg-surface,
+    form.bg-surface {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.76) 0%, rgba(235, 244, 255, 0.58) 100%) !important;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border-color: rgba(255, 255, 255, 0.82) !important;
+      box-shadow: 0 8px 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    }
+    input.bg-surface,
+    select.bg-surface,
+    textarea.bg-surface,
+    button.bg-surface,
+    a.bg-surface,
+    span.bg-surface {
+      background: rgba(255, 255, 255, 0.72) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+      border-color: rgba(191, 219, 254, 0.85) !important;
+      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    .bg-surface-subtle {
+      background-color: rgba(219, 234, 254, 0.52) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+    }
+    main .bg-surface-canvas,
+    footer.bg-surface-canvas {
+      background-color: rgba(239, 246, 255, 0.48) !important;
+    }
+  </style>
+</head>
+<body class="bg-surface-canvas text-on-surface font-body antialiased">
+
+  <div class="flex h-[1024px] overflow-hidden w-full" data-stitch-vh="h-[1024px]===h-screen">
+    <!-- Fixed Left Sidebar (240px) -->
+    <aside class="w-[240px] h-[1024px] shrink-0 overflow-hidden flex flex-col justify-between bg-surface border-r border-border-sidebar" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="flex flex-col">
+        <div class="px-gutter-lg pt-gutter-xl pb-gutter-lg flex flex-col gap-0.5">
+          <span class="font-headline text-headline-md text-on-surface leading-tight" data-design-text-token="headline-md">WMO Events</span>
+          <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Muttil, Wayanad</span>
+        </div>
+
+        <div class="px-gutter-lg pb-gutter-lg">
+          <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors">
+            <i data-lucide="plus" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">New Event</span>
+          </button>
+        </div>
+
+        <nav aria-label="Main navigation" class="px-gutter-md flex flex-col gap-1">
+          <a href="#dashboard" aria-current="page" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded bg-primary-container text-primary transition-colors">
+            <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#explore" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="compass" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Explore Events</span>
+          </a>
+          <a href="#tickets" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="ticket" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">My Tickets</span>
+          </a>
+          <a href="#certificates" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="award" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Certificates</span>
+          </a>
+
+          <hr class="my-2 border-t border-border-sidebar">
+
+          <a href="#managed" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="calendar-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Managed Events</span>
+          </a>
+          <a href="#approvals" class="flex items-center justify-between px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <span class="flex items-center gap-gutter-md">
+              <i data-lucide="shield-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+              <span class="font-label text-label-lg" data-design-text-token="label-lg">Approval Queue</span>
+            </span>
+            <span class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm tabular-nums" data-design-text-token="label-sm">3</span>
+          </a>
+          <a href="#communities" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="users" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Communities &amp; Roles</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="border-t border-border-sidebar p-3 mt-auto">
+        <button type="button" aria-label="Account menu for Aafthab Rahman" class="w-full flex items-center justify-between gap-1.5 rounded py-0.5 hover:bg-surface-canvas transition-colors text-left">
+          <span class="flex items-center gap-2 min-w-0">
+            <img src="images/image_1.png" alt="Aafthab Rahman" class="w-8 h-8 rounded-full object-cover border border-border-subtle shrink-0">
+            <span class="flex flex-col min-w-0">
+              <span class="font-label text-label-md text-on-surface leading-tight whitespace-nowrap" data-design-text-token="label-md">Aafthab Rahman</span>
+              <span class="font-body text-[10.5px] text-on-surface-muted leading-tight whitespace-nowrap">Community Lead · BCA Sem 5</span>
+            </span>
+          </span>
+          <i data-lucide="chevrons-up-down" class="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Dashboard Surface -->
+    <main class="flex-1 h-[1024px] overflow-y-auto bg-transparent" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="max-w-6xl mx-auto px-8 py-8 flex flex-col gap-6">
+
+        <!-- Left-Aligned Header Row with Bell + Single Primary + New Event on Right -->
+        <header class="flex items-center justify-between gap-4">
+          <div class="flex flex-col gap-0.5">
+            <h1 class="font-headline text-headline-lg text-on-surface leading-tight" data-design-text-token="headline-lg">Good evening, Aafthab</h1>
+            <p class="font-body text-body-sm text-on-surface-secondary" data-design-text-token="body-sm">WMO Arts and Science College · Muttil, Wayanad</p>
+          </div>
+          <div class="flex items-center gap-2.5 shrink-0">
+            <button type="button" aria-label="Notifications" class="relative w-9 h-9 inline-flex items-center justify-center rounded-md border border-border-subtle border-b-border-strong bg-surface text-on-surface-secondary hover:text-on-surface transition-colors">
+              <i data-lucide="bell" class="w-4 h-4" aria-hidden="true"></i>
+              <span class="w-1.5 h-1.5 rounded-full bg-primary absolute top-2 right-2" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors whitespace-nowrap">
+              <i data-lucide="plus" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+              <span>New Event</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- KPI Stat Bar (single compact horizontal container divided by 1px hairlines) -->
+        <section aria-label="Campus overview metrics" class="bg-surface border border-border-subtle rounded-md px-5 py-2.5 min-h-[52px] grid grid-cols-4 divide-x divide-border-subtle items-center">
+          <div class="flex items-baseline gap-2 pr-4 whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full bg-primary shrink-0 self-center" aria-hidden="true"></span>
+            <span class="font-headline text-[18px] font-semibold text-on-surface tabular-nums leading-none">6</span>
+            <span class="font-body text-[12px] font-medium text-on-surface-secondary">Upcoming</span>
+            <span class="font-body text-[12px] text-on-surface-muted">2 this week</span>
+          </div>
+
+          <div class="flex items-baseline gap-2 px-4 whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full bg-amber-600 shrink-0 self-center" aria-hidden="true"></span>
+            <span class="font-headline text-[18px] font-semibold text-on-surface tabular-nums leading-none">3</span>
+            <span class="font-body text-[12px] font-medium text-on-surface-secondary">Approvals</span>
+            <span class="font-body text-[12px] text-on-surface-muted">Needs review</span>
+          </div>
+
+          <div class="flex items-baseline gap-2 px-4 whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full bg-emerald-600 shrink-0 self-center" aria-hidden="true"></span>
+            <span class="font-headline text-[18px] font-semibold text-on-surface tabular-nums leading-none">2</span>
+            <span class="font-body text-[12px] font-medium text-on-surface-secondary">Passes</span>
+            <span class="font-body text-[12px] text-on-surface-muted">Dual-session</span>
+          </div>
+
+          <div class="flex items-baseline gap-2 pl-4 whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full bg-teal-600 shrink-0 self-center" aria-hidden="true"></span>
+            <span class="font-headline text-[18px] font-semibold text-on-surface tabular-nums leading-none">4</span>
+            <span class="font-body text-[12px] font-medium text-on-surface-secondary">Certificates</span>
+            <span class="font-body text-[12px] text-on-surface-muted">Verified PDFs</span>
+          </div>
+        </section>
+
+        <!-- Asymmetric Bento Body (~66% Left / ~34% Right) -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+          <!-- LEFT COLUMN (8 of 12 cols = ~66%) -->
+          <div class="lg:col-span-8 flex flex-col gap-4">
+
+            <!-- 1. Spotlight Row (2 side-by-side cards with single top-right date chip) -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <!-- Featured Upcoming -->
+              <article class="bg-surface border border-border-subtle border-b-border-strong border-t-2 border-t-primary rounded-lg p-4 flex flex-col justify-between gap-3">
+                <div class="flex flex-col gap-2.5">
+                  <div class="relative w-full aspect-video rounded-md overflow-hidden border border-border-subtle">
+                    <img src="images/image_2.png" alt="TechFest 2026: Full-Stack &amp; AI Summit" class="w-full h-full object-cover">
+                    <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-on-surface/80 text-on-primary font-label text-[11px] tabular-nums">Dec 28</span>
+                  </div>
+                  <div class="flex flex-col gap-1">
+                    <h2 class="font-headline text-label-lg font-semibold text-on-surface leading-snug" data-design-text-token="label-lg">TechFest 2026: Full-Stack &amp; AI Summit</h2>
+                    <div class="flex items-center justify-between text-[11px] font-label uppercase tracking-wide">
+                      <span class="text-primary font-semibold">Featured</span>
+                      <span class="text-on-surface-secondary tabular-nums font-medium">₹100</span>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-1.5">
+                    <div class="flex items-center justify-between text-[12px] font-body text-on-surface-secondary">
+                      <span>μLearn WMO · Main Auditorium</span>
+                      <span class="font-semibold text-on-surface tabular-nums">72/100</span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-md bg-blue-100 overflow-hidden">
+                      <div class="h-full rounded-md bg-primary" style="width: 72%"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-4 pt-2 border-t border-border-footer">
+                  <a href="#register-techfest" class="inline-flex items-center justify-center h-8 px-3.5 rounded-md border border-primary bg-surface text-primary hover:bg-primary-container font-label text-label-sm transition-colors">Register →</a>
+                  <a href="#details-techfest" class="font-label text-label-sm text-on-surface-secondary hover:text-on-surface transition-colors">View Details</a>
+                </div>
+              </article>
+
+              <!-- Live Today -->
+              <article class="bg-surface border border-border-subtle border-b-border-strong border-t-2 border-t-emerald-600 rounded-lg p-4 flex flex-col justify-between gap-3">
+                <div class="flex flex-col gap-2.5">
+                  <div class="relative w-full aspect-video rounded-md overflow-hidden border border-border-subtle">
+                    <img src="images/image_3.png" alt="Prompt Engineering &amp; LLM Agents Lab" class="w-full h-full object-cover">
+                    <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-on-surface/80 text-on-primary font-label text-[11px] tabular-nums">Dec 21</span>
+                  </div>
+                  <div class="flex flex-col gap-1">
+                    <h2 class="font-headline text-label-lg font-semibold text-on-surface leading-snug" data-design-text-token="label-lg">Prompt Engineering &amp; LLM Agents Lab</h2>
+                    <div class="flex items-center justify-between text-[11px] font-label uppercase tracking-wide">
+                      <span class="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-600" aria-hidden="true"></span>
+                        Live
+                      </span>
+                      <span class="text-on-surface-secondary font-medium">Open</span>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-1.5">
+                    <div class="flex items-center justify-between text-[12px] font-body text-on-surface-secondary">
+                      <span>BCA Dept · Lab 2</span>
+                      <span class="font-semibold text-on-surface tabular-nums">34/40</span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-md bg-blue-100 overflow-hidden">
+                      <div class="h-full rounded-md bg-primary" style="width: 85%"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-4 pt-2 border-t border-border-footer">
+                  <a href="#register-ai-lab" class="inline-flex items-center justify-center h-8 px-3.5 rounded-md border border-primary bg-surface text-primary hover:bg-primary-container font-label text-label-sm transition-colors">Register →</a>
+                  <a href="#details-ai-lab" class="font-label text-label-sm text-on-surface-secondary hover:text-on-surface transition-colors">View Details</a>
+                </div>
+              </article>
+            </div>
+
+            <!-- 2. Unified Campus Feed Card (flat 2x2 grid, plain text metadata) -->
+            <section class="bg-surface border border-border-subtle border-b-border-strong rounded-lg p-4 flex-1 flex flex-col justify-between gap-3.5">
+              <div class="flex flex-col gap-3.5">
+                <!-- Unified Filter & Search Top Bar -->
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div role="tablist" aria-label="Event timeline" class="inline-flex items-center p-0.5 rounded-md bg-surface-subtle border border-border-subtle gap-0.5">
+                    <button role="tab" type="button" aria-selected="false" data-timeline="ongoing" class="timeline-tab px-3 py-1 rounded font-label text-label-sm text-on-surface-secondary hover:text-on-surface transition-colors">Ongoing</button>
+                    <button role="tab" type="button" aria-selected="true" data-timeline="upcoming" class="timeline-tab px-3 py-1 rounded bg-primary text-on-primary font-label text-label-sm transition-colors">Upcoming</button>
+                    <button role="tab" type="button" aria-selected="false" data-timeline="past" class="timeline-tab px-3 py-1 rounded font-label text-label-sm text-on-surface-secondary hover:text-on-surface transition-colors">Past</button>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <select id="community-select" aria-label="Filter by community" class="h-8 pl-3 pr-7 rounded-md bg-surface border border-border-subtle font-label text-label-sm text-on-surface-secondary focus:border-primary focus:ring-1 focus:ring-primary">
+                      <option value="all">All Communities</option>
+                      <option value="IEDC">IEDC</option>
+                      <option value="μLearn WMO">μLearn WMO</option>
+                      <option value="NSS">NSS</option>
+                      <option value="BCA Dept">BCA Dept</option>
+                    </select>
+
+                    <button id="free-only-toggle" type="button" aria-pressed="false" class="h-8 px-3 rounded-md bg-surface border border-border-subtle font-label text-label-sm text-on-surface-secondary hover:text-on-surface transition-colors">Free only</button>
+
+                    <div class="relative w-40">
+                      <i data-lucide="search" class="w-3.5 h-3.5 text-on-surface-secondary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true"></i>
+                      <input id="search-input-01" type="search" aria-label="Search events" placeholder="Search events..." class="w-full h-8 pl-8 pr-3 rounded-md bg-surface-canvas border border-border-subtle font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 2x2 Grid of Distinct Events (56x56px thumbnails, plain middle-dot text metadata) -->
+                <div id="campus-events-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <article class="royal-card border border-border-subtle rounded-lg p-3 flex items-center gap-3 bg-surface hover:border-border-strong transition-colors" data-community="IEDC" data-fee="free">
+                    <img src="images/image_4.png" alt="Wayanad Campus Startup Ideathon" class="w-14 h-14 rounded-md object-cover shrink-0 border border-border-subtle">
+                    <div class="flex flex-col min-w-0 flex-1 gap-0.5">
+                      <span class="font-body text-[12px] text-on-surface-secondary truncate">Jan 4 · Seminar Hall · Free</span>
+                      <h3 class="font-headline text-label-md font-semibold text-on-surface truncate">Wayanad Campus Startup Ideathon</h3>
+                      <span class="font-body text-[12px] text-on-surface-secondary truncate">IEDC · UG/PG · Open for teams</span>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-on-surface-secondary shrink-0" aria-hidden="true"></i>
+                  </article>
+
+                  <article class="royal-card border border-border-subtle rounded-lg p-3 flex items-center gap-3 bg-surface hover:border-border-strong transition-colors" data-community="μLearn WMO" data-fee="free">
+                    <img src="images/image_5.png" alt="Git, GitHub &amp; Open Source Sprint" class="w-14 h-14 rounded-md object-cover shrink-0 border border-border-subtle">
+                    <div class="flex flex-col min-w-0 flex-1 gap-0.5">
+                      <span class="font-body text-[12px] text-on-surface-secondary truncate">Jan 6 · Online · Waitlist</span>
+                      <h3 class="font-headline text-label-md font-semibold text-on-surface truncate">Git, GitHub &amp; Open Source Sprint</h3>
+                      <span class="font-body text-[12px] text-on-surface-secondary truncate">μLearn WMO · UG · Virtual</span>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-on-surface-secondary shrink-0" aria-hidden="true"></i>
+                  </article>
+
+                  <article class="royal-card border border-border-subtle rounded-lg p-3 flex items-center gap-3 bg-surface hover:border-border-strong transition-colors" data-community="NSS" data-fee="free">
+                    <img src="images/image_6.png" alt="Green Campus &amp; Zero-Waste Drive" class="w-14 h-14 rounded-md object-cover shrink-0 border border-border-subtle">
+                    <div class="flex flex-col min-w-0 flex-1 gap-0.5">
+                      <span class="font-body text-[12px] text-on-surface-secondary truncate tabular-nums">Jan 8 · Quadrangle · 58/80</span>
+                      <h3 class="font-headline text-label-md font-semibold text-on-surface truncate">Green Campus &amp; Zero-Waste Drive</h3>
+                      <span class="font-body text-[12px] text-on-surface-secondary truncate">NSS · All Dept · Volunteer pass</span>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-on-surface-secondary shrink-0" aria-hidden="true"></i>
+                  </article>
+
+                  <article class="royal-card border border-border-subtle rounded-lg p-3 flex items-center gap-3 bg-surface hover:border-border-strong transition-colors" data-community="BCA Dept" data-fee="paid">
+                    <img src="images/image_7.png" alt="Web Security &amp; Campus CTF Challenge" class="w-14 h-14 rounded-md object-cover shrink-0 border border-border-subtle">
+                    <div class="flex flex-col min-w-0 flex-1 gap-0.5">
+                      <span class="font-body text-[12px] text-on-surface-secondary truncate tabular-nums">Jan 12 · Seminar Hall · ₹50</span>
+                      <h3 class="font-headline text-label-md font-semibold text-on-surface truncate">Web Security &amp; Campus CTF Challenge</h3>
+                      <span class="font-body text-[12px] text-on-surface-secondary truncate">BCA Dept · Solo / Duo entry</span>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-on-surface-secondary shrink-0" aria-hidden="true"></i>
+                  </article>
+                </div>
+              </div>
+
+              <!-- Compact Card Footer -->
+              <div class="pt-2.5 border-t border-border-footer flex items-center justify-between gap-3">
+                <span class="font-body text-[12px] text-on-surface-secondary">Showing 4 more upcoming events</span>
+                <a href="#explore" class="font-label text-label-sm text-primary hover:underline">View full catalog →</a>
+              </div>
+            </section>
+
+          </div>
+
+          <!-- RIGHT COLUMN (4 of 12 cols = ~34% — Pending Approvals + My Active Passes + UPI Pool Health) -->
+          <div class="lg:col-span-4 flex flex-col gap-4">
+
+            <!-- 1. Pending Approvals (3) — Outlined Approve buttons + plain text Review links -->
+            <section class="bg-surface border border-border-subtle border-b-border-strong rounded-lg p-4 flex flex-col gap-3">
+              <div class="flex items-center justify-between">
+                <h2 class="font-headline text-label-lg font-semibold text-on-surface" data-design-text-token="label-lg">Pending Approvals</h2>
+                <span class="font-label text-[12px] text-on-surface-secondary tabular-nums">3 pending</span>
+              </div>
+
+              <div class="flex flex-col divide-y divide-border-footer">
+                <!-- Task 1 -->
+                <article class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                  <div class="flex flex-col min-w-0">
+                    <h3 class="font-headline text-label-md text-on-surface truncate">IEDC Startup Ideathon</h3>
+                    <span class="font-body text-[11px] text-on-surface-secondary truncate">Jan 4 · Awaiting Venue</span>
+                  </div>
+                  <div class="flex items-center gap-3 shrink-0">
+                    <a href="#review-iedc" class="font-label text-[12px] text-on-surface-secondary hover:text-on-surface">Review</a>
+                    <button type="button" class="h-7 px-3 rounded-md border border-primary bg-surface text-primary hover:bg-primary-container font-label text-[12px] transition-colors">Approve</button>
+                  </div>
+                </article>
+
+                <!-- Task 2 -->
+                <article class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                  <div class="flex flex-col min-w-0">
+                    <h3 class="font-headline text-label-md text-on-surface truncate">NSS Zero-Waste Drive</h3>
+                    <span class="font-body text-[11px] text-on-surface-secondary truncate">Jan 8 · Roshan Mathew</span>
+                  </div>
+                  <div class="flex items-center gap-3 shrink-0">
+                    <a href="#review-nss" class="font-label text-[12px] text-on-surface-secondary hover:text-on-surface">Review</a>
+                    <button type="button" class="h-7 px-3 rounded-md border border-primary bg-surface text-primary hover:bg-primary-container font-label text-[12px] transition-colors">Approve</button>
+                  </div>
+                </article>
+
+                <!-- Task 3 -->
+                <article class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                  <div class="flex flex-col min-w-0">
+                    <h3 class="font-headline text-label-md text-on-surface truncate">BCA Campus CTF Challenge</h3>
+                    <span class="font-body text-[11px] text-on-surface-secondary truncate">Jan 12 · Neha Mariyam</span>
+                  </div>
+                  <div class="flex items-center gap-3 shrink-0">
+                    <a href="#review-ctf" class="font-label text-[12px] text-on-surface-secondary hover:text-on-surface">Review</a>
+                    <button type="button" class="h-7 px-3 rounded-md border border-primary bg-surface text-primary hover:bg-primary-container font-label text-[12px] transition-colors">Approve</button>
+                  </div>
+                </article>
+              </div>
+            </section>
+
+            <!-- 2. My Active Passes -->
+            <section class="bg-surface border border-border-subtle border-b-border-strong rounded-lg p-4 flex flex-col gap-3">
+              <div class="flex items-center justify-between">
+                <h2 class="font-headline text-label-lg font-semibold text-on-surface" data-design-text-token="label-lg">My Active Passes</h2>
+                <a href="#tickets" class="font-label text-[12px] text-primary hover:underline">All passes</a>
+              </div>
+
+              <div class="flex flex-col divide-y divide-border-footer">
+                <div class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2.5">
+                  <div class="flex flex-col min-w-0">
+                    <span class="font-headline text-label-md text-on-surface truncate">TechFest 2026</span>
+                    <span class="font-body text-[11px] text-on-surface-secondary truncate">QR Ready · Dual-Session</span>
+                  </div>
+                  <a href="#qr-techfest" class="font-label text-[12px] text-primary hover:underline shrink-0">Open QR</a>
+                </div>
+
+                <div class="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2.5">
+                  <div class="flex flex-col min-w-0">
+                    <span class="font-headline text-label-md text-on-surface truncate">LLM Agents Lab</span>
+                    <span class="font-body text-[11px] text-on-surface-secondary truncate">Confirmed · Lab 2</span>
+                  </div>
+                  <a href="#qr-ai-lab" class="font-label text-[12px] text-primary hover:underline shrink-0">Open QR</a>
+                </div>
+              </div>
+            </section>
+
+            <!-- 3. UPI Pool Health -->
+            <section class="bg-surface border border-border-subtle border-b-border-strong rounded-lg p-4 flex flex-col gap-2">
+              <div class="flex items-center justify-between">
+                <span class="font-headline text-label-md font-semibold text-on-surface">UPI Pool Health</span>
+                <span class="font-label text-[11px] uppercase tracking-wide text-on-surface-secondary tabular-nums">75% cap</span>
+              </div>
+              <p class="font-body text-[12px] text-on-surface-secondary tabular-nums">Desk 1: 15/18 today · Desk 2: 12/18 today</p>
+              <div class="w-full h-1.5 rounded-md bg-blue-100 overflow-hidden">
+                <div class="h-full rounded-md bg-primary" style="width: 75%"></div>
+              </div>
+            </section>
+
+          </div>
+
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+
+      let activeCommunity = 'all';
+      let freeOnly = false;
+      let searchQuery = '';
+
+      const cards = Array.from(document.querySelectorAll('.royal-card'));
+      const communitySelect = document.getElementById('community-select');
+      const freeOnlyBtn = document.getElementById('free-only-toggle');
+      const searchInput = document.getElementById('search-input-01');
+      const timelineTabs = Array.from(document.querySelectorAll('.timeline-tab'));
+
+      function applyFilters() {
+        cards.forEach((card) => {
+          const comm = card.dataset.community || '';
+          const fee = card.dataset.fee || '';
+          const text = card.textContent.toLowerCase();
+          const matchComm = activeCommunity === 'all' || comm === activeCommunity;
+          const matchFee = !freeOnly || fee === 'free';
+          const matchSearch = !searchQuery || text.includes(searchQuery);
+          card.hidden = !(matchComm && matchFee && matchSearch);
+        });
+      }
+
+      if (communitySelect) {
+        communitySelect.addEventListener('change', (e) => {
+          activeCommunity = e.target.value;
+          applyFilters();
+        });
+      }
+
+      if (freeOnlyBtn) {
+        freeOnlyBtn.addEventListener('click', () => {
+          freeOnly = !freeOnly;
+          freeOnlyBtn.setAttribute('aria-pressed', String(freeOnly));
+          freeOnlyBtn.classList.toggle('bg-primary-container', freeOnly);
+          freeOnlyBtn.classList.toggle('border-primary', freeOnly);
+          freeOnlyBtn.classList.toggle('text-primary', freeOnly);
+          applyFilters();
+        });
+      }
+
+      timelineTabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          timelineTabs.forEach((t) => {
+            const isSelected = t === tab;
+            t.setAttribute('aria-selected', String(isSelected));
+            t.className = isSelected
+              ? 'timeline-tab px-3 py-1 rounded bg-primary text-on-primary font-label text-label-sm transition-colors'
+              : 'timeline-tab px-3 py-1 rounded font-label text-label-sm text-on-surface-secondary hover:text-on-surface transition-colors';
+          });
+        });
+      });
+
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          searchQuery = e.target.value.trim().toLowerCase();
+          applyFilters();
+        });
+      }
+    });
+  </script>
+
+
+</body></html>

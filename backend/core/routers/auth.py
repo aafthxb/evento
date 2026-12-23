@@ -1,0 +1,325 @@
+"""Authentication and student profile router (JWT via django-ninja-jwt)."""
+import json
+import logging
+import urllib.request
+
+from django.conf import settings
+from django.contrib.auth import authenticate
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.mail import send_mail
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from ninja import Router
+from ninja.errors import HttpError
+from ninja_jwt.authentication import JWTAuth
+from ninja_jwt.exceptions import TokenError
+from ninja_jwt.tokens import RefreshToken
+
+from config.permissions import get_effective_permissions
+from core.models import (
+    BaseRole,
+    Community,
+    CommunityKind,
+    EventCollaborator,
+    Profile,
+    Role,
+    ScopeType,
+    UserRole,
+)
+from core.schemas import (
+    AuthTokenOut,
+    ForgotPasswordIn,
+    LoginIn,
+    MessageOut,
+    ProfileOut,
+    ProfileUpdateIn,
+    ResetPasswordIn,
+    SignupIn,
+    TokenRefreshIn,
+    TokenRefreshOut,
+    UserRoleOut,
+)
+
+logger = logging.getLogger(__name__)
+
+router = Router(tags=["Auth"])
+
+
+def _resolve_department(department_id=None, department_name: str | None = None) -> tuple[Community | None, str]:
+    if department_id:
+        dept = Community.objects.filter(id=department_id, kind=CommunityKind.DEPARTMENT).first()
+        if dept is None:
+            raise HttpError(400, "Selected department does not exist.")
+        return dept, dept.name
+    if department_name:
+        cleaned = department_name.strip()
+        dept = (
+            Community.objects.filter(kind=CommunityKind.DEPARTMENT)
+            .filter(Q(name__iexact=cleaned) | Q(slug__iexact=cleaned))
+            .first()
+        )
+        if dept:
+            return dept, dept.name
+        return None, cleaned
+    return None, ""
+
+
+def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
+    assignments = UserRole.objects.filter(user=user).select_related("role")
+    roles_out = [
+        UserRoleOut(
+            id=a.id,
+            role_id=a.role_id,
+            role_slug=a.role.slug,
+            role_name=a.role.name,
+            scope_type=a.scope_type,
+            scope_id=a.scope_id,
+        )
+        for a in assignments
+    ]
+    permissions = sorted(get_effective_permissions(user, community_id=user.department_id))
+    return ProfileOut(
+        id=user.id,
+        full_name=user.full_name,
+        email=user.email,
+        phone=user.phone,
+        avatar_url=user.avatar_url,
+        program_level=user.program_level,
+        department_id=user.department_id,
+        department_name=user.department_name or (user.department.name if user.department_id else ""),
+        year_of_study=user.year_of_study,
+        register_no=user.register_no,
+        base_role=user.base_role,
+        academic_label=user.academic_label,
+        roles=roles_out,
+        permissions=permissions,
+        linked_collaborations_count=linked_count,
+        created_at=user.created_at,
+    )
+
+
+def _issue_tokens(user: Profile, linked_count: int = 0) -> AuthTokenOut:
+    refresh = RefreshToken.for_user(user)
+    return AuthTokenOut(
+        access=str(refresh.access_token),
+        refresh=str(refresh),
+        user=serialize_profile(user, linked_count=linked_count),
+    )
+
+
+@router.post("/signup", response={201: AuthTokenOut, 400: MessageOut, 403: MessageOut, 409: MessageOut})
+def signup(request, payload: SignupIn):
+    """Open student registration (PRD Section 29 default: no hard domain block)."""
+    allowed_domains = getattr(settings, "ALLOWED_SIGNUP_DOMAINS", [])
+    if not getattr(settings, "ALLOW_OPEN_SIGNUP", True) and allowed_domains:
+        domain = payload.email.split("@")[-1].lower()
+        if domain not in allowed_domains:
+            return 403, {"detail": f"Signup is restricted to: {', '.join(allowed_domains)}."}
+
+    if Profile.objects.filter(email__iexact=payload.email).exists():
+        return 409, {"detail": "An account with this email already exists."}
+
+    if payload.register_no and Profile.objects.filter(register_no__iexact=payload.register_no).exists():
+        return 409, {"detail": "This register number is already linked to another account."}
+
+    dept_obj, dept_name = _resolve_department(payload.department_id, payload.department)
+
+    try:
+        with transaction.atomic():
+            user = Profile(
+                full_name=payload.full_name,
+                email=payload.email,
+                phone=payload.phone,
+                avatar_url=payload.avatar_url or None,
+                program_level=payload.program_level,
+                department=dept_obj,
+                department_name=dept_name,
+                year_of_study=payload.year_of_study,
+                register_no=payload.register_no,
+                base_role=BaseRole.STUDENT,
+            )
+            user.set_password(payload.password)
+            user.full_clean(exclude=["password"])
+            user.save()
+
+            # Assign default built-in student role if seeded
+            student_role = Role.objects.filter(slug="student").first()
+            if student_role:
+                UserRole.objects.get_or_create(
+                    user=user,
+                    role=student_role,
+                    scope_type=ScopeType.GLOBAL,
+                    defaults={"scope_id": None},
+                )
+
+            # Auto-link any pending pre-signup event collaborator invites matching email
+            linked_count = EventCollaborator.objects.filter(
+                email__iexact=user.email,
+                user__isnull=True,
+            ).update(user=user)
+    except DjangoValidationError as exc:
+        raise HttpError(400, "; ".join(exc.messages))
+    except IntegrityError:
+        return 409, {"detail": "Account with this email or register number already exists."}
+
+    return 201, _issue_tokens(user, linked_count=linked_count)
+
+
+@router.post("/login", response={200: AuthTokenOut, 401: MessageOut})
+def login(request, payload: LoginIn):
+    user = authenticate(request, username=payload.email, password=payload.password)
+    if user is None:
+        user = authenticate(request, email=payload.email, password=payload.password)
+    if user is None or not user.is_active:
+        return 401, {"detail": "Invalid email or password."}
+    linked_count = EventCollaborator.objects.filter(
+        email__iexact=user.email,
+        user__isnull=True,
+    ).update(user=user)
+    return 200, _issue_tokens(user, linked_count=linked_count)
+
+
+@router.post("/refresh", response={200: TokenRefreshOut, 401: MessageOut})
+def refresh_token(request, payload: TokenRefreshIn):
+    try:
+        token = RefreshToken(payload.refresh)
+        return 200, TokenRefreshOut(access=str(token.access_token))
+    except TokenError:
+        return 401, {"detail": "Invalid or expired refresh token."}
+
+
+def _send_password_reset_email(recipient: str, full_name: str, reset_url: str) -> None:
+    """Send password reset link via Resend API when configured, else Django send_mail."""
+    app_name = getattr(settings, "APP_NAME", "Evento")
+    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", f"{app_name} <noreply@evento.local>")
+    subject = f"[{app_name}] Reset your password"
+    body = (
+        f"Hi {full_name or 'there'},\n\n"
+        f"We received a request to reset your {app_name} password.\n"
+        f"Click the link below to set a new password:\n\n"
+        f"{reset_url}\n\n"
+        f"If you did not request a password reset, you can safely ignore this email.\n"
+    )
+
+    use_resend = (
+        getattr(settings, "EMAIL_PROVIDER", "resend").strip().lower() == "resend"
+        and bool((getattr(settings, "RESEND_API_KEY", "") or "").strip())
+    )
+
+    if use_resend:
+        api_key = settings.RESEND_API_KEY.strip()
+        req_payload = {
+            "from": from_email,
+            "to": [recipient],
+            "subject": subject,
+            "text": body,
+        }
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=json.dumps(req_payload).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "Evento-Auth/1.0",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status not in (200, 201, 202):
+                raise RuntimeError(f"Resend API returned status {resp.status}.")
+        return
+
+    send_mail(
+        subject=subject,
+        message=body,
+        from_email=from_email,
+        recipient_list=[recipient],
+        fail_silently=False,
+    )
+
+
+@router.post("/forgot-password", response={200: MessageOut})
+def forgot_password(request, payload: ForgotPasswordIn):
+    """Send a password reset link without revealing whether the email exists."""
+    generic_message = "If an account exists with that email, a reset link has been sent."
+    user = Profile.objects.filter(email__iexact=payload.email, is_active=True).first()
+    if user is not None:
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        token = default_token_generator.make_token(user)
+        frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000").rstrip("/")
+        reset_url = f"{frontend_url}/reset-password?uid={uid}&token={token}"
+        try:
+            _send_password_reset_email(user.email, user.full_name, reset_url)
+        except Exception:
+            logger.exception("Failed to send password reset email to %s", user.email)
+
+    return 200, {"detail": generic_message}
+
+
+@router.post("/reset-password", response={200: MessageOut, 400: MessageOut})
+def reset_password(request, payload: ResetPasswordIn):
+    """Validate uid + token and update the user's password."""
+    if len(payload.new_password) < 8:
+        return 400, {"detail": "Password must be at least 8 characters long."}
+
+    user = None
+    try:
+        user_id = force_str(urlsafe_base64_decode(payload.uid))
+        user = Profile.objects.filter(pk=user_id, is_active=True).first()
+    except (TypeError, ValueError, OverflowError, DjangoValidationError):
+        user = None
+
+    if user is None or not default_token_generator.check_token(user, payload.token):
+        return 400, {"detail": "This password reset link is invalid or has expired."}
+
+    user.set_password(payload.new_password)
+    user.save(update_fields=["password", "updated_at"])
+    return 200, {"detail": "Your password has been reset successfully."}
+
+
+@router.get("/me", response=ProfileOut, auth=JWTAuth())
+def get_me(request):
+    user: Profile = request.auth
+    return serialize_profile(user)
+
+
+@router.patch("/me", response={200: ProfileOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
+def update_me(request, payload: ProfileUpdateIn):
+    user: Profile = request.auth
+    data = payload.model_dump(exclude_unset=True)
+
+    if "full_name" in data and data["full_name"] is not None:
+        user.full_name = data["full_name"].strip()
+    if "phone" in data and data["phone"] is not None:
+        user.phone = data["phone"].strip()
+    if "avatar_url" in data:
+        user.avatar_url = data["avatar_url"] or None
+    if "program_level" in data:
+        user.program_level = data["program_level"]
+    if "year_of_study" in data:
+        user.year_of_study = data["year_of_study"]
+    if "department_id" in data or "department" in data:
+        dept_obj, dept_name = _resolve_department(
+            data.get("department_id"),
+            data.get("department"),
+        )
+        user.department = dept_obj
+        user.department_name = dept_name
+    if "register_no" in data:
+        reg = data["register_no"]
+        if reg and Profile.objects.filter(register_no__iexact=reg).exclude(id=user.id).exists():
+            return 409, {"detail": "This register number is already linked to another account."}
+        user.register_no = reg
+
+    try:
+        user.full_clean(exclude=["password"])
+        user.save()
+    except DjangoValidationError as exc:
+        return 400, {"detail": "; ".join(exc.messages)}
+    except IntegrityError:
+        return 409, {"detail": "Profile update conflicted with an existing record."}
+
+    return 200, serialize_profile(user)

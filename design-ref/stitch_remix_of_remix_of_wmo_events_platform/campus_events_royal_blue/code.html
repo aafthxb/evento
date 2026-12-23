@@ -1,0 +1,467 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Campus Events — WMO Events</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1D4ED8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1E40AF',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1D4ED8',
+        'surface-canvas': '#EAF2FF',
+        'surface': '#F8FBFF',
+        'surface-subtle': '#E2EDFF',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#475569',
+        'on-surface-muted': '#506078',
+        'border-subtle': '#C7DBFA',
+        'border-sidebar': '#C7DBFA',
+        'border-footer': '#DCE8FC',
+        'border-strong': '#93C5FD',
+        'status-live': '#15803D',
+        'status-live-bg': '#ECFDF5',
+        'status-warning': '#B45309',
+        'status-warning-bg': '#FFFBEB',
+        'status-danger': '#BE123C',
+        'status-danger-bg': '#FFF1F2',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #EAF2FF;
+      background-image:
+        radial-gradient(at 10% 15%, rgba(96, 165, 250, 0.36) 0px, transparent 52%),
+        radial-gradient(at 88% 12%, rgba(56, 189, 248, 0.30) 0px, transparent 48%),
+        radial-gradient(at 78% 85%, rgba(37, 99, 235, 0.24) 0px, transparent 52%),
+        radial-gradient(at 18% 88%, rgba(147, 197, 253, 0.38) 0px, transparent 50%);
+      background-attachment: fixed;
+    }
+    aside.w-\[240px\],
+    #upi-payment-drawer {
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.72) 0%, rgba(235, 244, 255, 0.56) 100%) !important;
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border-color: rgba(255, 255, 255, 0.78) !important;
+      box-shadow: 4px 0 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    section.bg-surface,
+    article.bg-surface,
+    aside.bg-surface,
+    div.bg-surface,
+    form.bg-surface {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.76) 0%, rgba(235, 244, 255, 0.58) 100%) !important;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border-color: rgba(255, 255, 255, 0.82) !important;
+      box-shadow: 0 8px 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    }
+    input.bg-surface,
+    select.bg-surface,
+    textarea.bg-surface,
+    button.bg-surface,
+    a.bg-surface,
+    span.bg-surface {
+      background: rgba(255, 255, 255, 0.72) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+      border-color: rgba(191, 219, 254, 0.85) !important;
+      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    .bg-surface-subtle {
+      background-color: rgba(219, 234, 254, 0.52) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+    }
+    main .bg-surface-canvas,
+    footer.bg-surface-canvas {
+      background-color: rgba(239, 246, 255, 0.48) !important;
+    }
+  </style>
+</head>
+<body class="bg-surface-canvas text-on-surface font-body antialiased">
+
+  <div class="flex h-[1024px] overflow-hidden w-full" data-stitch-vh="h-[1024px]===h-screen">
+    <!-- Fixed, Non-Scrolling Left Sidebar (240px) -->
+    <aside class="w-[240px] h-[1024px] shrink-0 overflow-hidden flex flex-col justify-between bg-surface border-r border-border-sidebar" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="flex flex-col">
+        <!-- Top Brand Block -->
+        <div class="px-gutter-lg pt-gutter-xl pb-gutter-lg flex flex-col gap-0.5">
+          <span class="font-headline text-headline-md text-on-surface leading-tight" data-design-text-token="headline-md">WMO Events</span>
+          <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Muttil, Wayanad</span>
+        </div>
+
+        <!-- Primary Action inside Sidebar -->
+        <div class="px-gutter-lg pb-gutter-lg">
+          <!-- COMPONENT: button-with-icon -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
+            <i data-lucide="plus" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">New Event</span>
+          </button>
+        </div>
+
+        <!-- Clean Navigation Links -->
+        <nav aria-label="Main navigation" class="px-gutter-md flex flex-col gap-1">
+          <a href="#dashboard" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#explore" aria-current="page" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded bg-primary-container text-primary transition-colors duration-state-change ease-state-change">
+            <i data-lucide="compass" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Explore Events</span>
+          </a>
+          <a href="#tickets" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="ticket" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">My Tickets</span>
+          </a>
+          <a href="#certificates" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="award" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Certificates</span>
+          </a>
+
+          <hr class="my-2 border-t border-border-sidebar">
+
+          <a href="#managed" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="calendar-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Managed Events</span>
+          </a>
+          <a href="#approvals" class="flex items-center justify-between px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <span class="flex items-center gap-gutter-md">
+              <i data-lucide="shield-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+              <span class="font-label text-label-lg" data-design-text-token="label-lg">Approval Queue</span>
+            </span>
+            <span class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm tabular-nums" data-design-text-token="label-sm">3</span>
+          </a>
+          <a href="#communities" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <i data-lucide="users" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Communities &amp; Roles</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Anchored User Footer -->
+      <div class="border-t border-border-sidebar p-3 mt-auto">
+        <button type="button" aria-label="Account menu for Aafthab Rahman" class="w-full flex items-center justify-between gap-1.5 rounded py-0.5 hover:bg-surface-canvas transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary text-left">
+          <span class="flex items-center gap-2 min-w-0">
+            <img src="images/image_1.png" alt="Aafthab Rahman" class="w-8 h-8 rounded-full object-cover border border-border-subtle shrink-0">
+            <span class="flex flex-col min-w-0">
+              <span class="font-label text-label-md font-semibold text-on-surface leading-tight whitespace-nowrap" data-design-text-token="label-md">Aafthab Rahman</span>
+              <span class="font-body text-[10.5px] text-on-surface-muted leading-tight whitespace-nowrap">Community Lead · BCA Sem 5</span>
+            </span>
+          </span>
+          <i data-lucide="chevrons-up-down" class="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Scrollable Main Content Pane -->
+    <main class="flex-1 h-[1024px] overflow-y-auto bg-transparent" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="max-w-6xl mx-auto px-8 py-8 flex flex-col gap-6">
+
+        <!-- Single Clean Header Row -->
+        <header class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex flex-col gap-1">
+            <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Campus Events</h1>
+            <p class="font-body text-body-md text-on-surface-secondary" data-design-text-token="body-md">Discover workshops, fests, and department programs.</p>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <!-- COMPONENT: searchbar-standard -->
+            <form id="royal-search-form" data-component-id="searchbar-standard" data-component-type="searchbar" data-component-variant="standard" role="search" class="relative w-64">
+              <i data-lucide="search" class="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true"></i>
+              <input id="search-input-01" type="search" aria-label="Search events" placeholder="Search events..." class="w-full h-9 pl-9 pr-3 rounded bg-surface border border-border-subtle font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors duration-state-change ease-state-change">
+            </form>
+
+            <!-- COMPONENT: button-icon -->
+            <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications" class="w-9 h-9 inline-flex items-center justify-center rounded border border-border-subtle bg-surface text-on-surface-secondary hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <i data-lucide="bell" class="w-4 h-4" aria-hidden="true"></i>
+            </button>
+          </div>
+        </header>
+
+        <!-- Compact Filter Bar -->
+        <section aria-label="Event filters" class="flex flex-wrap items-center justify-between gap-4">
+          <!-- Segmented Pill Toggle -->
+          <!-- COMPONENT: tabs-horizontal -->
+          <div data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal">
+            <div role="tablist" aria-label="Event timeline" class="inline-flex items-center p-1 rounded bg-surface-subtle border border-border-subtle gap-gutter-xs">
+              <button role="tab" id="tab-ongoing" data-timeline="ongoing" aria-selected="false" tabindex="-1" type="button" class="timeline-tab px-3 py-1 rounded-sm font-label text-label-md text-on-surface-secondary hover:text-on-surface transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-md">Ongoing</span>
+              </button>
+              <button role="tab" id="tab-upcoming" data-timeline="upcoming" aria-selected="true" tabindex="0" type="button" class="timeline-tab px-3 py-1 rounded-sm bg-surface text-on-surface shadow-[0_1px_2px_rgba(0,0,0,0.04)] font-label text-label-md transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-md">Upcoming</span>
+              </button>
+              <button role="tab" id="tab-past" data-timeline="past" aria-selected="false" tabindex="-1" type="button" class="timeline-tab px-3 py-1 rounded-sm font-label text-label-md text-on-surface-secondary hover:text-on-surface transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-md">Past</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Right: Community Dropdown + Free Only Chip -->
+          <div class="flex items-center gap-3">
+            <label for="community-select" class="sr-only">Filter by community</label>
+            <select id="community-select" class="h-9 pl-3 pr-8 rounded bg-surface border border-border-subtle font-label text-label-md text-on-surface-secondary focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors duration-state-change ease-state-change">
+              <option value="all">All Communities</option>
+              <option value="μLearn WMO">μLearn WMO</option>
+              <option value="BCA Dept">BCA Dept</option>
+              <option value="IEDC">IEDC</option>
+              <option value="NSS">NSS</option>
+            </select>
+
+            <button id="free-only-toggle" type="button" aria-pressed="false" class="h-9 px-3 rounded bg-surface border border-border-subtle inline-flex items-center gap-2 font-label text-label-md text-on-surface-secondary hover:text-on-surface hover:border-border-strong transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span data-design-text-token="label-md">Free only</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 3-Column Event Card Grid (6 cards in 2 rows of 3) -->
+        <section aria-label="Campus events grid">
+          <div id="royal-events-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+
+            <!-- Card 1 -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-community="μLearn WMO" data-fee="paid" class="royal-card bg-surface border border-border-subtle rounded-md shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col justify-between h-full">
+              <div class="relative aspect-[16/10] bg-surface-subtle overflow-hidden">
+                <img src="images/image_2.png" alt="TechFest 2026 stage at Main Auditorium" class="w-full h-full object-cover">
+                <span class="absolute top-2.5 right-2.5 inline-flex items-center px-2 py-0.5 rounded-sm bg-surface border border-border-subtle font-label text-label-sm text-on-surface tabular-nums" data-design-text-token="label-sm">₹100</span>
+              </div>
+              <div class="p-4 flex flex-col gap-1.5 flex-1">
+                <span class="font-label text-label-sm text-primary tabular-nums" data-design-text-token="label-sm">Sat, Dec 28 · 9:00 AM</span>
+                <h2 class="font-headline text-headline-sm text-on-surface text-balance" data-design-text-token="headline-sm">TechFest 2026: Full-Stack &amp; AI Summit</h2>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Main Auditorium · μLearn WMO</p>
+              </div>
+              <footer class="px-4 py-3 border-t border-border-footer flex items-center justify-between">
+                <span class="font-body text-body-sm text-on-surface-muted tabular-nums" data-design-text-token="body-sm">72 / 100 going</span>
+                <a href="#register-techfest" class="font-label text-label-md text-primary hover:text-primary-hover transition-colors duration-state-change ease-state-change" data-design-text-token="label-md">Register →</a>
+              </footer>
+            </article>
+
+            <!-- Card 2 -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-community="BCA Dept" data-fee="paid" class="royal-card bg-surface border border-border-subtle rounded-md shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col justify-between h-full">
+              <div class="relative aspect-[16/10] bg-surface-subtle overflow-hidden">
+                <img src="images/image_3.png" alt="Students collaborating during Prompt Engineering &amp; LLM Agents Lab" class="w-full h-full object-cover">
+                <span class="absolute top-2.5 right-2.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-surface border border-border-subtle font-label text-label-sm text-on-surface">
+                  <span class="w-1.5 h-1.5 rounded-full bg-status-live" aria-hidden="true"></span>
+                  <span data-design-text-token="label-sm">Live</span>
+                </span>
+              </div>
+              <div class="p-4 flex flex-col gap-1.5 flex-1">
+                <span class="font-label text-label-sm text-primary tabular-nums" data-design-text-token="label-sm">Mon, Dec 21 · 2:00 PM</span>
+                <h2 class="font-headline text-headline-sm text-on-surface text-balance" data-design-text-token="headline-sm">Prompt Engineering &amp; LLM Agents Lab</h2>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Computer Lab 2 · BCA Dept</p>
+              </div>
+              <footer class="px-4 py-3 border-t border-border-footer flex items-center justify-between">
+                <span class="font-body text-body-sm text-on-surface-muted tabular-nums" data-design-text-token="body-sm">34 / 40 going</span>
+                <a href="#register-ai-lab" class="font-label text-label-md text-primary hover:text-primary-hover transition-colors duration-state-change ease-state-change" data-design-text-token="label-md">Register →</a>
+              </footer>
+            </article>
+
+            <!-- Card 3 -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-community="IEDC" data-fee="free" class="royal-card bg-surface border border-border-subtle rounded-md shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col justify-between h-full">
+              <div class="aspect-[16/10] bg-surface-subtle overflow-hidden">
+                <img src="images/image_4.png" alt="Student team pitching at Wayanad Campus Startup Ideathon" class="w-full h-full object-cover">
+              </div>
+              <div class="p-4 flex flex-col gap-1.5 flex-1">
+                <span class="font-label text-label-sm text-primary tabular-nums" data-design-text-token="label-sm">Sun, Jan 4 · 10:00 AM</span>
+                <h2 class="font-headline text-headline-sm text-on-surface text-balance" data-design-text-token="headline-sm">Wayanad Campus Startup Ideathon 2026</h2>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Seminar Hall · IEDC</p>
+              </div>
+              <footer class="px-4 py-3 border-t border-border-footer flex items-center justify-between">
+                <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Free entry</span>
+                <a href="#register-ideathon" class="font-label text-label-md text-primary hover:text-primary-hover transition-colors duration-state-change ease-state-change" data-design-text-token="label-md">Register →</a>
+              </footer>
+            </article>
+
+            <!-- Card 4 -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-community="μLearn WMO" data-fee="free" class="royal-card bg-surface border border-border-subtle rounded-md shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col justify-between h-full">
+              <div class="relative aspect-[16/10] bg-surface-subtle overflow-hidden">
+                <img src="images/image_5.png" alt="Laptop and developer notebook for Git and Open Source Sprint" class="w-full h-full object-cover">
+                <span class="absolute top-2.5 right-2.5 inline-flex items-center px-2 py-0.5 rounded-sm bg-surface border border-border-subtle font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Invite only</span>
+              </div>
+              <div class="p-4 flex flex-col gap-1.5 flex-1">
+                <span class="font-label text-label-sm text-primary tabular-nums" data-design-text-token="label-sm">Tue, Jan 6 · 3:30 PM</span>
+                <h2 class="font-headline text-headline-sm text-on-surface text-balance" data-design-text-token="headline-sm">Git, GitHub &amp; Open Source Sprint</h2>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Online · μLearn WMO</p>
+              </div>
+              <footer class="px-4 py-3 border-t border-border-footer flex items-center justify-between">
+                <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Free entry</span>
+                <a href="#register-git" class="font-label text-label-md text-primary hover:text-primary-hover transition-colors duration-state-change ease-state-change" data-design-text-token="label-md">Register →</a>
+              </footer>
+            </article>
+
+            <!-- Card 5 -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-community="NSS" data-fee="free" class="royal-card bg-surface border border-border-subtle rounded-md shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col justify-between h-full">
+              <div class="aspect-[16/10] bg-surface-subtle overflow-hidden">
+                <img src="images/image_6.png" alt="NSS volunteers organizing Green Campus and Zero-Waste Drive" class="w-full h-full object-cover">
+              </div>
+              <div class="p-4 flex flex-col gap-1.5 flex-1">
+                <span class="font-label text-label-sm text-primary tabular-nums" data-design-text-token="label-sm">Thu, Jan 8 · 8:30 AM</span>
+                <h2 class="font-headline text-headline-sm text-on-surface text-balance" data-design-text-token="headline-sm">Green Campus &amp; Zero-Waste Drive</h2>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">College Quadrangle · NSS</p>
+              </div>
+              <footer class="px-4 py-3 border-t border-border-footer flex items-center justify-between">
+                <span class="font-body text-body-sm text-on-surface-muted tabular-nums" data-design-text-token="body-sm">58 / 80 going</span>
+                <a href="#register-nss" class="font-label text-label-md text-primary hover:text-primary-hover transition-colors duration-state-change ease-state-change" data-design-text-token="label-md">Register →</a>
+              </footer>
+            </article>
+
+            <!-- Card 6 -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" data-community="BCA Dept" data-fee="paid" class="royal-card bg-surface border border-border-subtle rounded-md shadow-[0_1px_2px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col justify-between h-full">
+              <div class="relative aspect-[16/10] bg-surface-subtle overflow-hidden">
+                <img src="images/image_7.png" alt="Students attending Web Security and Campus CTF Challenge" class="w-full h-full object-cover">
+                <span class="absolute top-2.5 right-2.5 inline-flex items-center px-2 py-0.5 rounded-sm bg-surface border border-border-subtle font-label text-label-sm text-on-surface tabular-nums" data-design-text-token="label-sm">₹50</span>
+              </div>
+              <div class="p-4 flex flex-col gap-1.5 flex-1">
+                <span class="font-label text-label-sm text-primary tabular-nums" data-design-text-token="label-sm">Mon, Jan 12 · 1:30 PM</span>
+                <h2 class="font-headline text-headline-sm text-on-surface text-balance" data-design-text-token="headline-sm">Web Security &amp; Campus CTF Challenge</h2>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Seminar Hall · BCA Dept</p>
+              </div>
+              <footer class="px-4 py-3 border-t border-border-footer flex items-center justify-between">
+                <span class="font-body text-body-sm text-on-surface-muted tabular-nums" data-design-text-token="body-sm">41 / 60 going</span>
+                <a href="#register-ctf" class="font-label text-label-md text-primary hover:text-primary-hover transition-colors duration-state-change ease-state-change" data-design-text-token="label-md">Register →</a>
+              </footer>
+            </article>
+
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) {
+        lucide.createIcons();
+      }
+
+      let activeCommunity = 'all';
+      let freeOnly = false;
+      let searchQuery = '';
+
+      const cards = Array.from(document.querySelectorAll('.royal-card'));
+      const communitySelect = document.getElementById('community-select');
+      const freeOnlyBtn = document.getElementById('free-only-toggle');
+      const searchInput = document.getElementById('search-input-01');
+      const searchForm = document.getElementById('royal-search-form');
+      const timelineTabs = Array.from(document.querySelectorAll('.timeline-tab'));
+
+      function applyFilters() {
+        cards.forEach((card) => {
+          const comm = card.dataset.community || '';
+          const fee = card.dataset.fee || '';
+          const text = card.textContent.toLowerCase();
+
+          const matchComm = activeCommunity === 'all' || comm === activeCommunity;
+          const matchFee = !freeOnly || fee === 'free';
+          const matchSearch = !searchQuery || text.includes(searchQuery);
+
+          card.classList.toggle('hidden', !(matchComm && matchFee && matchSearch));
+        });
+      }
+
+      if (communitySelect) {
+        communitySelect.addEventListener('change', (e) => {
+          activeCommunity = e.target.value;
+          applyFilters();
+        });
+      }
+
+      if (freeOnlyBtn) {
+        freeOnlyBtn.addEventListener('click', () => {
+          freeOnly = !freeOnly;
+          freeOnlyBtn.setAttribute('aria-pressed', String(freeOnly));
+          freeOnlyBtn.classList.toggle('bg-primary-container', freeOnly);
+          freeOnlyBtn.classList.toggle('border-primary', freeOnly);
+          freeOnlyBtn.classList.toggle('text-primary', freeOnly);
+          freeOnlyBtn.classList.toggle('bg-surface', !freeOnly);
+          freeOnlyBtn.classList.toggle('border-border-subtle', !freeOnly);
+          freeOnlyBtn.classList.toggle('text-on-surface-secondary', !freeOnly);
+          applyFilters();
+        });
+      }
+
+      timelineTabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          timelineTabs.forEach((t) => {
+            const isSelected = t === tab;
+            t.setAttribute('aria-selected', String(isSelected));
+            t.setAttribute('tabindex', isSelected ? '0' : '-1');
+            t.classList.toggle('bg-surface', isSelected);
+            t.classList.toggle('text-on-surface', isSelected);
+            t.classList.toggle('shadow-[0_1px_2px_rgba(0,0,0,0.04)]', isSelected);
+            t.classList.toggle('text-on-surface-secondary', !isSelected);
+          });
+        });
+      });
+
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          searchQuery = e.target.value.trim().toLowerCase();
+          applyFilters();
+        });
+      }
+
+      if (searchForm) {
+        searchForm.addEventListener('submit', (e) => e.preventDefault());
+      }
+    });
+  </script>
+
+
+</body></html>

@@ -1,0 +1,702 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Manage Event — TechFest 2026 — WMO Events</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1D4ED8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1E40AF',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1D4ED8',
+        'surface-canvas': '#EAF2FF',
+        'surface': '#F8FBFF',
+        'surface-subtle': '#E2EDFF',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#475569',
+        'on-surface-muted': '#506078',
+        'border-subtle': '#C7DBFA',
+        'border-sidebar': '#C7DBFA',
+        'border-footer': '#DCE8FC',
+        'border-strong': '#93C5FD',
+        'status-live': '#15803D',
+        'status-live-bg': '#ECFDF5',
+        'status-warning': '#B45309',
+        'status-warning-bg': '#FFFBEB',
+        'status-danger': '#BE123C',
+        'status-danger-bg': '#FFF1F2',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #EAF2FF;
+      background-image:
+        radial-gradient(at 10% 15%, rgba(96, 165, 250, 0.36) 0px, transparent 52%),
+        radial-gradient(at 88% 12%, rgba(56, 189, 248, 0.30) 0px, transparent 48%),
+        radial-gradient(at 78% 85%, rgba(37, 99, 235, 0.24) 0px, transparent 52%),
+        radial-gradient(at 18% 88%, rgba(147, 197, 253, 0.38) 0px, transparent 50%);
+      background-attachment: fixed;
+    }
+    aside.w-\[240px\] {
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.72) 0%, rgba(235, 244, 255, 0.56) 100%) !important;
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border-color: rgba(255, 255, 255, 0.78) !important;
+      box-shadow: 4px 0 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    section.bg-surface,
+    article.bg-surface,
+    aside.bg-surface,
+    div.bg-surface,
+    form.bg-surface {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.76) 0%, rgba(235, 244, 255, 0.58) 100%) !important;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border-color: rgba(255, 255, 255, 0.82) !important;
+      box-shadow: 0 8px 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    }
+    input.bg-surface,
+    select.bg-surface,
+    textarea.bg-surface,
+    button.bg-surface,
+    a.bg-surface,
+    span.bg-surface {
+      background: rgba(255, 255, 255, 0.72) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+      border-color: rgba(191, 219, 254, 0.85) !important;
+      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    .bg-surface-subtle {
+      background-color: rgba(219, 234, 254, 0.52) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+    }
+    main .bg-surface-canvas,
+    footer.bg-surface-canvas {
+      background-color: rgba(239, 246, 255, 0.48) !important;
+    }
+  </style>
+</head>
+<body class="bg-surface-canvas text-on-surface font-body antialiased">
+
+  <div class="flex h-[1024px] overflow-hidden w-full" data-stitch-vh="h-[1024px]===h-screen">
+    <!-- Fixed Left Sidebar (240px) -->
+    <aside class="w-[240px] h-[1024px] shrink-0 overflow-hidden flex flex-col justify-between bg-surface border-r border-border-sidebar" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="flex flex-col">
+        <div class="px-gutter-lg pt-gutter-xl pb-gutter-lg flex flex-col gap-0.5">
+          <span class="font-headline text-headline-md text-on-surface leading-tight" data-design-text-token="headline-md">WMO Events</span>
+          <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Muttil, Wayanad</span>
+        </div>
+
+        <div class="px-gutter-lg pb-gutter-lg">
+          <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors">
+            <i data-lucide="plus" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">New Event</span>
+          </button>
+        </div>
+
+        <nav aria-label="Main navigation" class="px-gutter-md flex flex-col gap-1">
+          <a href="#dashboard" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#explore" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="compass" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Explore Events</span>
+          </a>
+          <a href="#tickets" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="ticket" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">My Tickets</span>
+          </a>
+          <a href="#certificates" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="award" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Certificates</span>
+          </a>
+
+          <hr class="my-2 border-t border-border-sidebar">
+
+          <a href="#managed" aria-current="page" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded bg-primary-container text-primary transition-colors">
+            <i data-lucide="calendar-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Managed Events</span>
+          </a>
+          <a href="#approvals" class="flex items-center justify-between px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <span class="flex items-center gap-gutter-md">
+              <i data-lucide="shield-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+              <span class="font-label text-label-lg" data-design-text-token="label-lg">Approval Queue</span>
+            </span>
+            <span class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm tabular-nums" data-design-text-token="label-sm">3</span>
+          </a>
+          <a href="#communities" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="users" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Communities &amp; Roles</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="border-t border-border-sidebar p-3 mt-auto">
+        <button type="button" aria-label="Account menu for Aafthab Rahman" class="w-full flex items-center justify-between gap-1.5 rounded py-0.5 hover:bg-surface-canvas transition-colors text-left">
+          <span class="flex items-center gap-2 min-w-0">
+            <img src="images/image_1.png" alt="Aafthab Rahman" class="w-8 h-8 rounded-full object-cover border border-border-subtle shrink-0">
+            <span class="flex flex-col min-w-0">
+              <span class="font-label text-label-md text-on-surface leading-tight whitespace-nowrap" data-design-text-token="label-md">Aafthab Rahman</span>
+              <span class="font-body text-[10.5px] text-on-surface-muted leading-tight whitespace-nowrap">Community Lead · BCA Sem 5</span>
+            </span>
+          </span>
+          <i data-lucide="chevrons-up-down" class="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Scrollable Main Pane -->
+    <main class="flex-1 h-[1024px] overflow-y-auto bg-transparent" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="max-w-6xl mx-auto px-8 py-8 flex flex-col gap-6">
+
+        <!-- Header -->
+        <header class="flex flex-col gap-1">
+          <span class="font-mono text-mono-sm text-primary" data-design-text-token="mono-sm">/manage/techfest-2026</span>
+          <div class="flex items-center justify-between gap-4">
+            <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">TechFest 2026: Full-Stack &amp; AI Summit</h1>
+            <span class="px-2.5 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm shrink-0">Published</span>
+          </div>
+        </header>
+
+        <!-- Management Sub-Tabs -->
+        <div role="tablist" aria-label="Event management sections" class="flex flex-wrap items-center gap-1 border-b border-border-subtle">
+          <button role="tab" aria-selected="false" data-panel="m-overview" class="manage-tab px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Overview</button>
+          <button role="tab" aria-selected="false" data-panel="m-edit" class="manage-tab px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Edit Event</button>
+          <button role="tab" aria-selected="false" data-panel="m-guests" class="manage-tab px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Guests</button>
+          <button role="tab" aria-selected="false" data-panel="m-payments" class="manage-tab px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Payments &amp; Waitlist</button>
+          <button role="tab" aria-selected="false" data-panel="m-team" class="manage-tab px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Team &amp; Collaborators</button>
+          <button role="tab" aria-selected="true" data-panel="m-builder" class="manage-tab px-3 py-2.5 border-b-2 border-primary font-label text-label-md text-primary whitespace-nowrap">Ticket &amp; Cert Builder</button>
+          <button role="tab" aria-selected="false" data-panel="m-scanner" class="manage-tab px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">QR Scanner</button>
+          <button role="tab" aria-selected="false" data-panel="m-od" class="manage-tab px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">OD Letters &amp; Report</button>
+        </div>
+
+        <!-- PANEL: Payments & Waitlist -->
+        <section id="m-payments" role="tabpanel" hidden class="manage-panel flex flex-col gap-5">
+          <!-- Per-UPI Subtotal Cards -->
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-1">
+              <span class="font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">farhan.wmo@okaxis</span>
+              <span class="font-headline text-headline-md text-on-surface tabular-nums" data-design-text-token="headline-md">₹3,800</span>
+              <span class="font-body text-body-sm text-on-surface-secondary tabular-nums">38 verified · Pool #1</span>
+            </div>
+            <div class="bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-1">
+              <span class="font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">aafthab.wmo@okicici</span>
+              <span class="font-headline text-headline-md text-on-surface tabular-nums" data-design-text-token="headline-md">₹3,400</span>
+              <span class="font-body text-body-sm text-on-surface-secondary tabular-nums">34 verified · Pool #2</span>
+            </div>
+            <div class="bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-1">
+              <span class="font-label text-label-sm text-status-warning">Pending Review</span>
+              <span class="font-headline text-headline-md text-on-surface tabular-nums" data-design-text-token="headline-md">₹600</span>
+              <span class="font-body text-body-sm text-on-surface-secondary tabular-nums">6 UTRs awaiting check</span>
+            </div>
+          </div>
+
+          <!-- Table + Right-Side Screenshot/UTR Review Drawer -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div class="lg:col-span-8 bg-surface border border-border-subtle rounded-md overflow-hidden">
+              <div class="p-3 border-b border-border-subtle flex items-center justify-between gap-3">
+                <input type="search" placeholder="Search Register No, Name, or UTR..." class="w-64 h-8 px-3 rounded border border-border-subtle font-body text-body-sm focus:border-primary focus:ring-1 focus:ring-primary">
+                <span class="font-body text-body-sm text-on-surface-muted">Showing 4 of 78</span>
+              </div>
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-border-subtle bg-surface-canvas font-label text-label-sm text-on-surface-secondary">
+                    <th class="py-2.5 px-4">Student</th>
+                    <th class="py-2.5 px-3">Register No</th>
+                    <th class="py-2.5 px-3">UTR</th>
+                    <th class="py-2.5 px-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border-footer font-body text-body-sm">
+                  <tr class="bg-primary-container/50">
+                    <td class="py-3 px-4 font-medium text-on-surface">Fathima Hanna</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-on-surface">WMAYBCA019</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-on-surface-secondary">435619284710</td>
+                    <td class="py-3 px-3"><span class="px-2 py-0.5 rounded-sm bg-status-warning-bg text-status-warning font-label text-label-sm">Pending</span></td>
+                  </tr>
+                  <tr>
+                    <td class="py-3 px-4 font-medium text-on-surface">Muhammed Shamil</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-on-surface">WMAYBCA007</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-on-surface-secondary">435618002194</td>
+                    <td class="py-3 px-3"><span class="px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">Verified</span></td>
+                  </tr>
+                  <tr>
+                    <td class="py-3 px-4 font-medium text-on-surface">Neha Krishnan</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-on-surface">WMAYCOM042</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-on-surface-secondary">435617441002</td>
+                    <td class="py-3 px-3"><span class="px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">Verified</span></td>
+                  </tr>
+                  <tr>
+                    <td class="py-3 px-4 font-medium text-on-surface">Roshan Mathew</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-on-surface">WMAYBSC011</td>
+                    <td class="py-3 px-3 font-mono text-mono-sm text-on-surface-secondary">435615998123</td>
+                    <td class="py-3 px-3"><span class="px-2 py-0.5 rounded-sm bg-status-danger-bg text-status-danger font-label text-label-sm">Mismatch</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Right-Side Screenshot / UTR Review Drawer -->
+            <aside class="lg:col-span-4 bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-3.5">
+              <div class="flex items-center justify-between border-b border-border-footer pb-2.5">
+                <div>
+                  <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Fathima Hanna</h2>
+                  <span class="font-mono text-mono-sm text-on-surface-muted">WMAYBCA019 · BCA Sem 5</span>
+                </div>
+                <span class="px-2 py-0.5 rounded-sm bg-status-warning-bg text-status-warning font-label text-label-sm">Pending</span>
+              </div>
+              <div class="bg-surface-canvas border border-border-subtle rounded p-3 flex flex-col gap-1.5 font-body text-body-sm">
+                <div class="flex justify-between"><span class="text-on-surface-muted">UPI Pool</span><span class="font-mono text-mono-sm">aafthab.wmo@okicici</span></div>
+                <div class="flex justify-between"><span class="text-on-surface-muted">UTR Ref</span><span class="font-mono text-mono-sm">435619284710</span></div>
+                <div class="flex justify-between"><span class="text-on-surface-muted">Amount</span><span class="font-semibold tabular-nums">₹100.00</span></div>
+              </div>
+              <!-- Simulated Receipt Preview -->
+              <div class="border border-border-subtle rounded bg-surface-canvas p-4 flex flex-col items-center gap-1.5 text-center">
+                <i data-lucide="file-check-2" class="w-6 h-6 text-primary" aria-hidden="true"></i>
+                <span class="font-label text-label-sm text-on-surface">GPay Receipt · Dec 21, 11:42 AM</span>
+                <span class="font-mono text-mono-sm text-on-surface-muted">To: Aafthab Rahman · ₹100</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5 pt-1">
+                <button type="button" class="py-2 px-3 rounded border border-border-subtle bg-status-danger-bg text-status-danger font-label text-label-sm">Reject UTR</button>
+                <button type="button" class="py-2 px-3 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Verify &amp; Issue</button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- PANEL: Overview -->
+        <section id="m-overview" role="tabpanel" hidden class="manage-panel grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-surface border border-border-subtle rounded-md p-5"><span class="text-body-sm text-on-surface-muted">Registrations</span><p class="font-headline text-headline-lg mt-1 tabular-nums">78 / 100</p></div>
+          <div class="bg-surface border border-border-subtle rounded-md p-5"><span class="text-body-sm text-on-surface-muted">Verified Revenue</span><p class="font-headline text-headline-lg mt-1 tabular-nums">₹7,200</p></div>
+          <div class="bg-surface border border-border-subtle rounded-md p-5"><span class="text-body-sm text-on-surface-muted">Attendance Mode</span><p class="font-headline text-headline-lg mt-1">Dual-Session QR</p></div>
+        </section>
+
+        <!-- PANEL: Team & Collaborators -->
+        <section id="m-team" role="tabpanel" hidden class="manage-panel bg-surface border border-border-subtle rounded-md p-5 flex flex-col gap-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <input type="email" placeholder="Invite by college email (e.g., shamil@wmocollege.ac.in)" class="flex-1 min-w-[240px] h-9 px-3 rounded border border-border-subtle font-body text-body-sm">
+            <select class="h-9 px-3 rounded border border-border-subtle font-label text-label-sm">
+              <option>Editor</option><option>Scanner</option><option>Verifier</option><option>Co-Organizer</option>
+            </select>
+            <button type="button" class="h-9 px-4 rounded bg-primary text-on-primary font-label text-label-sm">Send Invite</button>
+          </div>
+          <div class="divide-y divide-border-footer font-body text-body-sm">
+            <div class="py-2.5 flex items-center justify-between"><span>Farhan P. (farhan@wmocollege.ac.in)</span><span class="font-label text-label-sm text-on-surface-secondary">Co-Organizer · Active</span></div>
+            <div class="py-2.5 flex items-center justify-between"><span>fidha.k@wmocollege.ac.in</span><span class="font-label text-label-sm text-status-warning">Scanner · Pending signup</span></div>
+          </div>
+        </section>
+
+        <!-- PANEL: Ticket & Cert Builder (Active) -->
+        <section id="m-builder" role="tabpanel" class="manage-panel flex flex-col gap-4">
+          <!-- Top Action Strip -->
+          <div class="bg-surface border border-border-subtle rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <!-- Left: Segmented Toggle -->
+            <div class="inline-flex p-0.5 rounded bg-surface-subtle border border-border-subtle">
+              <button type="button" class="px-3 py-1.5 rounded-sm font-label text-label-sm text-on-surface-secondary hover:text-on-surface transition-colors">Ticket Template</button>
+              <button type="button" class="px-3 py-1.5 rounded-sm bg-surface text-primary font-label text-label-sm border border-border-subtle">Certificate Template</button>
+            </div>
+
+            <!-- Right: Preview Selector + Actions -->
+            <div class="flex flex-wrap items-center gap-2.5">
+              <div class="flex items-center gap-2">
+                <label for="preview-student" class="font-label text-label-sm text-on-surface-muted whitespace-nowrap">Preview with:</label>
+                <select id="preview-student" class="h-8 pl-2.5 pr-7 rounded border border-border-subtle bg-surface font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                  <option selected>Aafthab Rahman (WMAYBCA007)</option>
+                  <option>Fathima Hanna (WMAYBCA019)</option>
+                  <option>Muhammed Shamil (WMAYBCA007)</option>
+                </select>
+              </div>
+              <button type="button" class="h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface-secondary hover:text-on-surface font-label text-label-sm inline-flex items-center gap-1.5">
+                <i data-lucide="download" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                <span>Download Sample PDF</span>
+              </button>
+              <button type="button" class="h-8 px-3.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Save Template</button>
+            </div>
+          </div>
+
+          <!-- 2-Column Split Workspace (65% Left Canvas / 35% Right Inspector) -->
+          <div class="grid grid-cols-1 lg:grid-cols-[65fr_35fr] gap-5 items-start">
+
+            <!-- Left Column: Live Interactive Canvas -->
+            <div class="bg-surface border border-border-subtle rounded-md overflow-hidden flex flex-col">
+              <!-- Dotted Grid Canvas Area -->
+              <div class="p-6 bg-surface-subtle flex items-center justify-center min-h-[480px]" style="background-image: radial-gradient(#CBD5E1 1px, transparent 1px); background-size: 16px 16px;">
+                <!-- Landscape A4 Certificate Preview -->
+                <div class="w-full max-w-[660px] aspect-[1.414/1] bg-surface border border-border-strong rounded-sm p-7 flex flex-col justify-between relative">
+                  <!-- Decorative Inner Collegiate Frame -->
+                  <div class="absolute inset-3 border border-border-subtle pointer-events-none"></div>
+
+                  <!-- Certificate Top Header -->
+                  <div class="relative flex items-start justify-between gap-4 z-10">
+                    <div class="flex flex-col gap-0.5">
+                      <span class="font-label text-[10px] uppercase tracking-wider text-primary">WMO Arts &amp; Science College · Muttil, Wayanad</span>
+                      <span class="font-headline text-headline-sm text-on-surface">Certificate of Participation</span>
+                    </div>
+                    <!-- Softly Outlined Cert ID -->
+                    <div class="px-2 py-1 border border-dashed border-border-strong rounded-sm bg-surface-canvas/60 text-right">
+                      <span class="block font-mono text-[9px] text-on-surface-muted leading-none mb-0.5">{{Cert_ID}}</span>
+                      <span class="font-mono text-[11px] text-on-surface">WMO-CERT-2026-0842</span>
+                    </div>
+                  </div>
+
+                  <!-- Certificate Center Body -->
+                  <div class="relative flex flex-col items-center text-center gap-3 my-auto py-4 z-10">
+                    <span class="font-body text-body-sm text-on-surface-secondary">This is proudly presented to</span>
+
+                    <!-- Selected & Dragged Field: {{Attendee_Name}} with bounding box, corner handles, and coordinate tooltip -->
+                    <div class="relative inline-block px-5 py-1.5 border-[1.5px] border-primary bg-primary-container/25">
+                      <!-- Floating Mini Tooltip -->
+                      <div class="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-sm bg-on-surface text-surface font-mono text-[10px] whitespace-nowrap">
+                        {{Attendee_Name}} · X: 420 · Y: 280
+                      </div>
+                      <!-- 4 Corner Resize Handles -->
+                      <span class="absolute -top-1 -left-1 w-2 h-2 bg-surface border-[1.5px] border-primary"></span>
+                      <span class="absolute -top-1 -right-1 w-2 h-2 bg-surface border-[1.5px] border-primary"></span>
+                      <span class="absolute -bottom-1 -left-1 w-2 h-2 bg-surface border-[1.5px] border-primary"></span>
+                      <span class="absolute -bottom-1 -right-1 w-2 h-2 bg-surface border-[1.5px] border-primary"></span>
+                      <span class="font-headline text-[28px] font-bold text-on-surface leading-tight tracking-tight">Aafthab Rahman</span>
+                    </div>
+
+                    <!-- Register No & Department Placeholders -->
+                    <div class="flex flex-wrap items-center justify-center gap-2.5 mt-1">
+                      <div class="px-2 py-0.5 border border-dashed border-border-strong rounded-sm bg-surface-canvas/60">
+                        <span class="font-mono text-[10px] text-on-surface-muted mr-1">{{Register_No}}</span>
+                        <span class="font-mono text-mono-sm text-on-surface">WMAYBCA007</span>
+                      </div>
+                      <div class="px-2 py-0.5 border border-dashed border-border-strong rounded-sm bg-surface-canvas/60">
+                        <span class="font-mono text-[10px] text-on-surface-muted mr-1">{{Department}}</span>
+                        <span class="font-body text-body-sm text-on-surface">BCA · Semester 5</span>
+                      </div>
+                    </div>
+
+                    <!-- Event Title Placeholder -->
+                    <p class="font-body text-body-sm text-on-surface-secondary max-w-md mt-1">
+                      for active participation in
+                      <span class="inline-block px-2 py-0.5 border border-dashed border-border-strong rounded-sm bg-surface-canvas/60 font-label text-label-md text-on-surface">
+                        <span class="font-mono text-[10px] text-on-surface-muted mr-1">{{Event_Title}}</span>TechFest 2026: Full-Stack &amp; AI Summit
+                      </span>
+                    </p>
+                  </div>
+
+                  <!-- Certificate Bottom Footer -->
+                  <div class="relative flex items-end justify-between gap-4 pt-2 z-10">
+                    <div class="px-2 py-1 border border-dashed border-border-strong rounded-sm bg-surface-canvas/60">
+                      <span class="block font-mono text-[9px] text-on-surface-muted">{{Issue_Date}}</span>
+                      <span class="font-body text-body-sm text-on-surface">Dec 28, 2026</span>
+                    </div>
+
+                    <div class="flex items-end gap-6">
+                      <div class="text-center">
+                        <div class="w-24 border-b border-border-strong mb-1"></div>
+                        <span class="font-label text-[10px] text-on-surface-secondary">Principal</span>
+                      </div>
+                      <div class="text-center">
+                        <div class="w-24 border-b border-border-strong mb-1"></div>
+                        <span class="font-label text-[10px] text-on-surface-secondary">Event Coordinator</span>
+                      </div>
+                      <div class="w-10 h-10 border border-dashed border-border-strong rounded-sm bg-surface-canvas flex items-center justify-center">
+                        <i data-lucide="qr-code" class="w-6 h-6 text-on-surface-secondary" aria-hidden="true"></i>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Compact Bottom Bar Under Canvas -->
+              <div class="px-4 py-2.5 bg-surface border-t border-border-subtle flex flex-wrap items-center justify-between gap-3">
+                <div class="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface-canvas p-0.5">
+                  <button type="button" class="px-2 py-0.5 rounded-sm font-mono text-mono-sm text-on-surface-secondary hover:text-on-surface">75%</button>
+                  <button type="button" class="px-2 py-0.5 rounded-sm bg-surface text-primary font-mono text-mono-sm border border-border-subtle">100%</button>
+                  <button type="button" class="px-2 py-0.5 rounded-sm font-label text-label-sm text-on-surface-secondary hover:text-on-surface">Fit</button>
+                </div>
+
+                <div class="flex items-center gap-4">
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="snap-grid-toggle" role="switch" aria-checked="true" aria-labelledby="snap-grid-label" class="relative inline-flex h-4 w-8 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-150">
+                      <span class="pointer-events-none inline-block h-3 w-3 translate-x-4 rounded-full bg-white shadow-sm transition duration-150"></span>
+                    </button>
+                    <span id="snap-grid-label" class="font-label text-label-sm text-on-surface-secondary cursor-pointer">Snap to grid</span>
+                  </div>
+                  <button type="button" class="font-label text-label-sm text-on-surface-secondary hover:text-primary transition-colors">Reset Layout</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Column: White Bordered Inspector Card -->
+            <aside class="bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-4">
+
+              <!-- Section 1: Background Artwork -->
+              <div class="flex flex-col gap-2.5">
+                <h3 class="font-headline text-label-lg text-on-surface">Background Artwork</h3>
+                <div class="grid grid-cols-3 gap-2">
+                  <button type="button" class="h-11 rounded border-2 border-primary bg-surface-canvas flex flex-col items-center justify-center p-1">
+                    <span class="w-full h-1.5 bg-primary/20 rounded-sm mb-1"></span>
+                    <span class="font-label text-[10px] text-primary">Collegiate</span>
+                  </button>
+                  <button type="button" class="h-11 rounded border border-border-subtle bg-surface flex flex-col items-center justify-center p-1 hover:border-border-strong">
+                    <span class="w-full h-1.5 bg-surface-subtle rounded-sm mb-1"></span>
+                    <span class="font-label text-[10px] text-on-surface-secondary">Minimal</span>
+                  </button>
+                  <button type="button" class="h-11 rounded border border-border-subtle bg-surface-canvas flex flex-col items-center justify-center p-1 hover:border-border-strong">
+                    <span class="w-full h-1.5 border border-border-strong rounded-sm mb-1"></span>
+                    <span class="font-label text-[10px] text-on-surface-secondary">Classic</span>
+                  </button>
+                </div>
+                <div class="border border-dashed border-border-strong rounded bg-surface-canvas p-3 flex flex-col items-center justify-center text-center gap-1 cursor-pointer hover:border-primary transition-colors">
+                  <i data-lucide="upload" class="w-4 h-4 text-primary" aria-hidden="true"></i>
+                  <span class="font-label text-label-sm text-on-surface">Upload Custom Background</span>
+                  <span class="font-body text-[10px] text-on-surface-muted">PNG, JPG, or PDF · drag &amp; drop or browse</span>
+                </div>
+                <div class="border border-border-subtle rounded bg-surface p-2 flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <img src="images/image_2.png" alt="techfest-cert-bg.png preview" class="w-8 h-6 rounded-sm object-cover border border-border-subtle shrink-0">
+                    <span class="font-mono text-[11px] text-on-surface truncate">techfest-cert-bg.png</span>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" class="font-label text-[11px] text-primary hover:underline">Replace</button>
+                    <button type="button" class="font-label text-[11px] text-status-danger hover:underline">Remove</button>
+                  </div>
+                </div>
+              </div>
+
+              <hr class="border-t border-border-subtle">
+
+              <!-- Section 2: Dynamic Fields -->
+              <div class="flex flex-col gap-2">
+                <h3 class="font-headline text-label-lg text-on-surface">Dynamic Fields</h3>
+                <div class="flex flex-col gap-1">
+                  <!-- Attendee Name (ON, selected in #EFF6FF) -->
+                  <div class="flex items-center justify-between px-2 py-1.5 rounded bg-primary-container text-primary">
+                    <span class="flex items-center gap-2">
+                      <i data-lucide="grip-vertical" class="w-3.5 h-3.5 shrink-0" aria-hidden="true"></i>
+                      <span class="font-label text-label-sm">Attendee Name</span>
+                    </span>
+                    <input type="checkbox" checked aria-label="Toggle Attendee Name" class="rounded border-border-strong text-primary focus:ring-primary">
+                  </div>
+                  <!-- Register No — Monospace (ON) -->
+                  <div class="flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-canvas text-on-surface">
+                    <span class="flex items-center gap-2">
+                      <i data-lucide="grip-vertical" class="w-3.5 h-3.5 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+                      <span class="font-body text-body-sm">Register No — Monospace</span>
+                    </span>
+                    <input type="checkbox" checked aria-label="Toggle Register No" class="rounded border-border-strong text-primary focus:ring-primary">
+                  </div>
+                  <!-- Department & Semester (ON) -->
+                  <div class="flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-canvas text-on-surface">
+                    <span class="flex items-center gap-2">
+                      <i data-lucide="grip-vertical" class="w-3.5 h-3.5 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+                      <span class="font-body text-body-sm">Department &amp; Semester</span>
+                    </span>
+                    <input type="checkbox" checked aria-label="Toggle Department &amp; Semester" class="rounded border-border-strong text-primary focus:ring-primary">
+                  </div>
+                  <!-- Competition Tier (OFF) -->
+                  <div class="flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-canvas text-on-surface-secondary">
+                    <span class="flex items-center gap-2">
+                      <i data-lucide="grip-vertical" class="w-3.5 h-3.5 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+                      <span class="font-body text-body-sm">Competition Tier</span>
+                    </span>
+                    <input type="checkbox" aria-label="Toggle Competition Tier" class="rounded border-border-strong text-primary focus:ring-primary">
+                  </div>
+                  <!-- Issue Date (ON) -->
+                  <div class="flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-canvas text-on-surface">
+                    <span class="flex items-center gap-2">
+                      <i data-lucide="grip-vertical" class="w-3.5 h-3.5 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+                      <span class="font-body text-body-sm">Issue Date</span>
+                    </span>
+                    <input type="checkbox" checked aria-label="Toggle Issue Date" class="rounded border-border-strong text-primary focus:ring-primary">
+                  </div>
+                  <!-- Verification QR / Cert ID (ON) -->
+                  <div class="flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-canvas text-on-surface">
+                    <span class="flex items-center gap-2">
+                      <i data-lucide="grip-vertical" class="w-3.5 h-3.5 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+                      <span class="font-body text-body-sm">Verification QR / Cert ID</span>
+                    </span>
+                    <input type="checkbox" checked aria-label="Toggle Verification QR / Cert ID" class="rounded border-border-strong text-primary focus:ring-primary">
+                  </div>
+                </div>
+              </div>
+
+              <hr class="border-t border-border-subtle">
+
+              <!-- Section 3: Selected Field Style ("Attendee Name") -->
+              <div class="flex flex-col gap-2.5">
+                <div class="flex items-center justify-between">
+                  <h3 class="font-headline text-label-lg text-on-surface">Field Style</h3>
+                  <span class="font-label text-label-sm text-primary">Attendee Name</span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="flex flex-col gap-1">
+                    <label class="font-label text-[11px] text-on-surface-muted">Font</label>
+                    <select class="h-8 px-2 rounded border border-border-subtle bg-surface font-body text-body-sm text-on-surface">
+                      <option selected>Plus Jakarta Sans</option>
+                      <option>JetBrains Mono</option>
+                      <option>Inter</option>
+                    </select>
+                  </div>
+                  <div class="flex flex-col gap-1">
+                    <label class="font-label text-[11px] text-on-surface-muted">Weight</label>
+                    <select class="h-8 px-2 rounded border border-border-subtle bg-surface font-body text-body-sm text-on-surface">
+                      <option>Regular</option>
+                      <option>Semibold</option>
+                      <option selected>Bold</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2 items-end">
+                  <div class="flex flex-col gap-1">
+                    <label class="font-label text-[11px] text-on-surface-muted">Size</label>
+                    <input type="text" value="36px" class="h-8 px-2 rounded border border-border-subtle font-mono text-mono-sm text-on-surface">
+                  </div>
+                  <div class="flex flex-col gap-1">
+                    <label class="font-label text-[11px] text-on-surface-muted">Color</label>
+                    <div class="h-8 px-2 rounded border border-border-subtle flex items-center gap-1.5 bg-surface">
+                      <span class="w-3.5 h-3.5 rounded-sm bg-on-surface shrink-0"></span>
+                      <span class="font-mono text-[11px] text-on-surface">#0F172A</span>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-1">
+                    <label class="font-label text-[11px] text-on-surface-muted">Align</label>
+                    <div class="h-8 grid grid-cols-3 rounded border border-border-subtle overflow-hidden bg-surface-canvas">
+                      <button type="button" aria-label="Align left" class="flex items-center justify-center text-on-surface-secondary hover:text-on-surface"><i data-lucide="align-left" class="w-3.5 h-3.5"></i></button>
+                      <button type="button" aria-label="Align center" class="flex items-center justify-center bg-primary-container text-primary"><i data-lucide="align-center" class="w-3.5 h-3.5"></i></button>
+                      <button type="button" aria-label="Align right" class="flex items-center justify-center text-on-surface-secondary hover:text-on-surface"><i data-lucide="align-right" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="flex items-center rounded border border-border-subtle bg-surface overflow-hidden h-8">
+                    <span class="px-2 font-mono text-[11px] text-on-surface-muted border-r border-border-subtle">X</span>
+                    <input type="number" value="420" aria-label="X position" class="w-full h-full px-2 border-0 font-mono text-mono-sm text-on-surface focus:ring-0">
+                  </div>
+                  <div class="flex items-center rounded border border-border-subtle bg-surface overflow-hidden h-8">
+                    <span class="px-2 font-mono text-[11px] text-on-surface-muted border-r border-border-subtle">Y</span>
+                    <input type="number" value="280" aria-label="Y position" class="w-full h-full px-2 border-0 font-mono text-mono-sm text-on-surface focus:ring-0">
+                  </div>
+                </div>
+              </div>
+
+              <!-- Bottom Compact Row -->
+              <button type="button" class="w-full py-2 px-3 rounded border border-border-subtle bg-surface text-on-surface hover:border-primary hover:text-primary font-label text-label-sm transition-colors">
+                Send Test Certificate to My Email
+              </button>
+            </aside>
+          </div>
+        </section>
+
+        <!-- PANEL: OD Letters & Report -->
+        <section id="m-od" role="tabpanel" hidden class="manage-panel grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div class="lg:col-span-4 bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-3">
+            <h2 class="font-headline text-headline-sm">Select Departments</h2>
+            <label class="flex items-center gap-2 text-body-sm"><input type="checkbox" checked class="rounded text-primary"> BCA Department (32 students)</label>
+            <label class="flex items-center gap-2 text-body-sm"><input type="checkbox" checked class="rounded text-primary"> BSc Computer Science (18 students)</label>
+            <label class="flex items-center gap-2 text-body-sm"><input type="checkbox" class="rounded text-primary"> BCom CA (14 students)</label>
+            <button type="button" class="mt-2 py-2 px-3 rounded bg-primary text-on-primary font-label text-label-sm">Download HOD OD PDF</button>
+          </div>
+          <div class="lg:col-span-8 bg-surface border border-border-strong rounded-md p-6 flex flex-col gap-3">
+            <span class="font-label text-label-sm text-primary">LIVE A4 HOD DUTY-LEAVE PREVIEW</span>
+            <h3 class="font-headline text-headline-md">WMO Arts &amp; Science College, Muttil</h3>
+            <p class="font-body text-body-sm text-on-surface-secondary">To: The Head of Department (BCA). Subject: Duty Leave Request for TechFest 2026 on Dec 28, 2026 (9:00 AM – 4:30 PM).</p>
+          </div>
+        </section>
+
+        <!-- PANEL: Edit Event -->
+        <section id="m-edit" role="tabpanel" hidden class="manage-panel bg-surface border border-border-subtle rounded-md p-5 flex flex-col gap-3">
+          <h2 class="font-headline text-headline-sm text-on-surface">Edit Event Details</h2>
+          <p class="font-body text-body-sm text-on-surface-secondary">Update event media, venue, registration controls, competition tiers, and Multi-UPI round-robin pool settings.</p>
+        </section>
+
+        <!-- PANEL: QR Scanner -->
+        <section id="m-scanner" role="tabpanel" hidden class="manage-panel bg-surface border border-border-subtle rounded-md p-5 flex flex-col gap-3">
+          <h2 class="font-headline text-headline-sm text-on-surface">Dual-Session QR Scanner</h2>
+          <p class="font-body text-body-sm text-on-surface-secondary">Scan student QR passes for Morning Session (9:00 AM) and Afternoon Session (1:30 PM) attendance verification.</p>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+      const tabs = Array.from(document.querySelectorAll('.manage-tab'));
+      const panels = Array.from(document.querySelectorAll('.manage-panel'));
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          tabs.forEach((t) => {
+            const active = t === tab;
+            t.setAttribute('aria-selected', String(active));
+            t.classList.toggle('border-primary', active);
+            t.classList.toggle('text-primary', active);
+            t.classList.toggle('border-transparent', !active);
+            t.classList.toggle('text-on-surface-secondary', !active);
+          });
+          panels.forEach((p) => { p.hidden = p.id !== tab.dataset.panel; });
+        });
+      });
+    });
+  </script>
+
+
+</body></html>

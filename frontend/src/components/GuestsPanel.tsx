@@ -1,0 +1,1814 @@
+"use client";
+
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
+import Image from "next/image";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  Award,
+  Check,
+  CheckCircle2,
+  Clock,
+  Download,
+  ExternalLink,
+  Eye,
+  Mail,
+  Phone,
+  Plus,
+  Search,
+  Send,
+  ShieldAlert,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+  XCircle,
+} from "lucide-react";
+
+import { Skeleton } from "@/components/ui/Skeleton";
+import { SlidingTabs, type SlidingTabOption } from "@/components/ui/SlidingTabs";
+import {
+  FALLBACK_DEPARTMENTS,
+  PROGRAM_LEVELS,
+  YEAR_OPTIONS_BY_LEVEL,
+  type ProgramLevel,
+} from "@/config/brand";
+import {
+  ApiError,
+  attendanceApi,
+  eventsApi,
+  getAccessToken,
+  registrationsApi,
+  type AttendanceMode,
+  type EventDetail,
+  type EventSummary,
+  type RegistrationStatus,
+} from "@/lib/api";
+
+type GuestStatusFilter =
+  | "all"
+  | "confirmed"
+  | "checked_in"
+  | "waitlisted"
+  | "pending_verification"
+  | "cancelled";
+
+type ProgramFilter = "all" | "UG" | "PG";
+type YearFilter = "all" | "1" | "2" | "3" | "4";
+
+export interface GuestRecord {
+  id: string;
+  event_id: string;
+  event_slug: string;
+  event_title: string;
+  attendance_mode: AttendanceMode;
+  student_name: string;
+  student_email: string;
+  student_phone: string;
+  student_register_no: string | null;
+  department_name: string;
+  program_level: ProgramLevel | null;
+  year_of_study: number | null;
+  academic_label: string;
+  ticket_name: string | null;
+  amount: number;
+  status: RegistrationStatus;
+  utr_number: string | null;
+  payment_screenshot_url: string | null;
+  assigned_upi_label: string | null;
+  qr_token: string | null;
+  morning_scanned_at: string | null;
+  afternoon_scanned_at: string | null;
+  certificate_sent_at: string | null;
+  created_at: string;
+  is_mock?: boolean;
+}
+
+const STATUS_TABS: readonly SlidingTabOption<GuestStatusFilter>[] = [
+  { value: "all", label: "All" },
+  { value: "confirmed", label: "Confirmed" },
+  { value: "checked_in", label: "Checked In" },
+  { value: "waitlisted", label: "Waitlisted" },
+  { value: "pending_verification", label: "Pending Review" },
+  { value: "cancelled", label: "Cancelled" },
+];
+
+// TODO(backend): Remove or disable fallback sample guests once all organizers have live registrations.
+const FALLBACK_EVENTS: { id: string; slug: string; title: string; attendance_mode: AttendanceMode }[] = [
+  { id: "demo-ev-1", slug: "techfest-2026", title: "TechFest 2026 — AI & Web Summit", attendance_mode: "dual" },
+  { id: "demo-ev-2", slug: "commerce-conclave", title: "Annual Commerce Conclave", attendance_mode: "single" },
+  { id: "demo-ev-3", slug: "code-sprint", title: "Campus Code Sprint 24h", attendance_mode: "single" },
+];
+
+const FALLBACK_GUESTS: GuestRecord[] = [
+  {
+    id: "g-101",
+    event_id: "demo-ev-1",
+    event_slug: "techfest-2026",
+    event_title: "TechFest 2026 — AI & Web Summit",
+    attendance_mode: "dual",
+    student_name: "Aisha Mariyam",
+    student_email: "aisha.m@campus.edu",
+    student_phone: "+91 98470 11204",
+    student_register_no: "WMO24BCA012",
+    department_name: "BCA",
+    program_level: "UG",
+    year_of_study: 3,
+    academic_label: "BCA · 3rd Year",
+    ticket_name: "General Pass",
+    amount: 150,
+    status: "attended",
+    utr_number: "435198204112",
+    payment_screenshot_url: "https://placehold.co/600x800/DBEAFE/1D4ED8?text=UPI+Receipt+%E2%82%B9150",
+    assigned_upi_label: "Tech Club UPI",
+    qr_token: "EV-TF26-AISHA-101",
+    morning_scanned_at: "2026-12-23T09:14:00+05:30",
+    afternoon_scanned_at: "2026-12-23T14:05:00+05:30",
+    certificate_sent_at: "2026-12-23T17:30:00+05:30",
+    created_at: "2026-12-18T10:15:00+05:30",
+    is_mock: true,
+  },
+  {
+    id: "g-102",
+    event_id: "demo-ev-1",
+    event_slug: "techfest-2026",
+    event_title: "TechFest 2026 — AI & Web Summit",
+    attendance_mode: "dual",
+    student_name: "Muhammed Nihal",
+    student_email: "nihal.k@campus.edu",
+    student_phone: "+91 97452 88319",
+    student_register_no: "WMO25CS008",
+    department_name: "Computer Science",
+    program_level: "PG",
+    year_of_study: 1,
+    academic_label: "Computer Science · PG 1st Year",
+    ticket_name: "Workshop + Summit",
+    amount: 250,
+    status: "payment_pending",
+    utr_number: "435281994021",
+    payment_screenshot_url: "https://placehold.co/600x800/DBEAFE/1D4ED8?text=UPI+Proof+%E2%82%B9250",
+    assigned_upi_label: "Tech Club UPI",
+    qr_token: null,
+    morning_scanned_at: null,
+    afternoon_scanned_at: null,
+    certificate_sent_at: null,
+    created_at: "2026-12-21T16:40:00+05:30",
+    is_mock: true,
+  },
+  {
+    id: "g-103",
+    event_id: "demo-ev-2",
+    event_slug: "commerce-conclave",
+    event_title: "Annual Commerce Conclave",
+    attendance_mode: "single",
+    student_name: "Fathima Sana",
+    student_email: "sana.f@campus.edu",
+    student_phone: "+91 99612 44018",
+    student_register_no: null,
+    department_name: "Commerce",
+    program_level: "UG",
+    year_of_study: 2,
+    academic_label: "Commerce · 2nd Year",
+    ticket_name: "Free Student Pass",
+    amount: 0,
+    status: "registered",
+    utr_number: null,
+    payment_screenshot_url: null,
+    assigned_upi_label: null,
+    qr_token: "EV-CC26-SANA-103",
+    morning_scanned_at: null,
+    afternoon_scanned_at: null,
+    certificate_sent_at: null,
+    created_at: "2026-12-20T11:05:00+05:30",
+    is_mock: true,
+  },
+  {
+    id: "g-104",
+    event_id: "demo-ev-3",
+    event_slug: "code-sprint",
+    event_title: "Campus Code Sprint 24h",
+    attendance_mode: "single",
+    student_name: "Arjun Krishnan",
+    student_email: "arjun.kr@campus.edu",
+    student_phone: "+91 94471 55209",
+    student_register_no: "WMO23BCA041",
+    department_name: "BCA",
+    program_level: "UG",
+    year_of_study: 4,
+    academic_label: "BCA · 4th Year",
+    ticket_name: "Team Lead Pass",
+    amount: 300,
+    status: "waitlisted",
+    utr_number: null,
+    payment_screenshot_url: null,
+    assigned_upi_label: null,
+    qr_token: null,
+    morning_scanned_at: null,
+    afternoon_scanned_at: null,
+    certificate_sent_at: null,
+    created_at: "2026-12-22T09:20:00+05:30",
+    is_mock: true,
+  },
+  {
+    id: "g-105",
+    event_id: "demo-ev-1",
+    event_slug: "techfest-2026",
+    event_title: "TechFest 2026 — AI & Web Summit",
+    attendance_mode: "dual",
+    student_name: "Sneha Varghese",
+    student_email: "sneha.v@campus.edu",
+    student_phone: "+91 98950 61233",
+    student_register_no: "WMO25ENG019",
+    department_name: "English",
+    program_level: "PG",
+    year_of_study: 2,
+    academic_label: "English · PG 2nd Year",
+    ticket_name: "General Pass",
+    amount: 150,
+    status: "partial",
+    utr_number: "435100882319",
+    payment_screenshot_url: null,
+    assigned_upi_label: "Tech Club UPI",
+    qr_token: "EV-TF26-SNEHA-105",
+    morning_scanned_at: "2026-12-23T09:32:00+05:30",
+    afternoon_scanned_at: null,
+    certificate_sent_at: null,
+    created_at: "2026-12-19T14:12:00+05:30",
+    is_mock: true,
+  },
+  {
+    id: "g-106",
+    event_id: "demo-ev-2",
+    event_slug: "commerce-conclave",
+    event_title: "Annual Commerce Conclave",
+    attendance_mode: "single",
+    student_name: "Rohan Dev",
+    student_email: "rohan.d@campus.edu",
+    student_phone: "+91 95390 77812",
+    student_register_no: null,
+    department_name: "Physics",
+    program_level: "UG",
+    year_of_study: 1,
+    academic_label: "Physics · 1st Year",
+    ticket_name: "Free Student Pass",
+    amount: 0,
+    status: "rejected",
+    utr_number: null,
+    payment_screenshot_url: null,
+    assigned_upi_label: null,
+    qr_token: null,
+    morning_scanned_at: null,
+    afternoon_scanned_at: null,
+    certificate_sent_at: null,
+    created_at: "2026-12-17T18:05:00+05:30",
+    is_mock: true,
+  },
+];
+
+function parseAcademicLabel(label: string): {
+  department: string;
+  level: ProgramLevel | null;
+  year: number | null;
+} {
+  if (!label) return { department: "General", level: null, year: null };
+  const parts = label.split("·").map((p) => p.trim());
+  const department = parts[0] || "General";
+  const rest = parts.slice(1).join(" ");
+  let level: ProgramLevel | null = null;
+  if (/\bPG\b/i.test(rest)) level = "PG";
+  else if (/\bUG\b/i.test(rest) || /\bYear\b/i.test(rest)) level = "UG";
+  const yearMatch = rest.match(/([1-4])/);
+  const year = yearMatch ? Number(yearMatch[1]) : null;
+  return { department, level, year };
+}
+
+function formatStatusBadge(status: RegistrationStatus): { label: string; className: string } {
+  switch (status) {
+    case "attended":
+      return {
+        label: "Checked In",
+        className: "bg-emerald-50/90 text-emerald-700 border-emerald-200/70",
+      };
+    case "partial":
+      return {
+        label: "Partial",
+        className: "bg-blue-50/90 text-blue-700 border-blue-200/70",
+      };
+    case "registered":
+      return {
+        label: "Confirmed",
+        className: "bg-blue-50/90 text-blue-700 border-blue-200/70",
+      };
+    case "waitlisted":
+      return {
+        label: "Waitlisted",
+        className: "bg-amber-50/90 text-amber-700 border-amber-200/70",
+      };
+    case "payment_pending":
+      return {
+        label: "Pending Review",
+        className: "bg-amber-50/90 text-amber-700 border-amber-200/70",
+      };
+    case "rejected":
+      return {
+        label: "Cancelled",
+        className: "bg-rose-50/90 text-rose-700 border-rose-200/70",
+      };
+  }
+}
+
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "")
+    .join("");
+}
+
+function formatTime(iso: string | null): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export interface GuestsPanelProps {
+  event?: EventDetail;
+}
+
+export function GuestsPanel({ event }: GuestsPanelProps) {
+  const isEventScoped = Boolean(event);
+  const [mounted, setMounted] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [usingFallback, setUsingFallback] = useState(false);
+  const [toast, setToast] = useState<{ kind: "success" | "info" | "error"; text: string } | null>(
+    null
+  );
+
+  const [events, setEvents] = useState<
+    { id: string; slug: string; title: string; attendance_mode: AttendanceMode }[]
+  >([]);
+  const [guests, setGuests] = useState<GuestRecord[]>([]);
+
+  // Filters
+  const [selectedEventId, setSelectedEventId] = useState<string>(event?.id || "all");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<GuestStatusFilter>("all");
+  const [programFilter, setProgramFilter] = useState<ProgramFilter>("all");
+  const [yearFilter, setYearFilter] = useState<YearFilter>("all");
+
+  // Modals / Drawers
+  const [activeGuest, setActiveGuest] = useState<GuestRecord | null>(null);
+  const [previewScreenshotUrl, setPreviewScreenshotUrl] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+
+  // Add Guest form state
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPhone, setNewPhone] = useState("");
+  const [newDept, setNewDept] = useState<string>(FALLBACK_DEPARTMENTS[0].name);
+  const [newLevel, setNewLevel] = useState<ProgramLevel>("UG");
+  const [newYear, setNewYear] = useState<number>(1);
+  const [newEventId, setNewEventId] = useState<string>("");
+  const [newStatus, setNewStatus] = useState<RegistrationStatus>("registered");
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadGuests() {
+      setLoading(true);
+      const token = getAccessToken();
+
+      if (event) {
+        const scopedMeta = {
+          id: event.id,
+          slug: event.slug,
+          title: event.title,
+          attendance_mode: event.attendance_mode || ("single" as AttendanceMode),
+        };
+        setEvents([scopedMeta]);
+        setSelectedEventId(event.id);
+        setNewEventId(event.id);
+
+        if (!token) {
+          if (!active) return;
+          setGuests([]);
+          setUsingFallback(false);
+          setLoading(false);
+          return;
+        }
+
+        try {
+          const [queueRes, rosterRes] = await Promise.all([
+            registrationsApi.verificationQueue(event.id).catch(() => null),
+            attendanceApi.roster(event.id).catch(() => null),
+          ]);
+          if (!active) return;
+
+          const resolvedMode: AttendanceMode =
+            rosterRes?.attendance_mode || event.attendance_mode || "single";
+          const rosterMap = new Map(
+            (rosterRes?.entries || []).map((entry) => [entry.registration_id, entry])
+          );
+
+          const mapped: GuestRecord[] = (queueRes?.registrations || []).map((reg) => {
+            const rosterEntry = rosterMap.get(reg.id);
+            const parsed = parseAcademicLabel(reg.student_academic_label);
+            return {
+              id: reg.id,
+              event_id: event.id,
+              event_slug: event.slug,
+              event_title: event.title,
+              attendance_mode: reg.attendance_mode || resolvedMode,
+              student_name: reg.student_name,
+              student_email: reg.student_email,
+              student_phone: reg.student_phone,
+              student_register_no: reg.student_register_no,
+              department_name: rosterEntry?.department_name || parsed.department,
+              program_level:
+                (rosterEntry?.program_level as ProgramLevel | null) || parsed.level,
+              year_of_study: rosterEntry?.year_of_study ?? parsed.year,
+              academic_label: reg.student_academic_label,
+              ticket_name: reg.ticket_name,
+              amount: Number(reg.amount || 0),
+              status: reg.status,
+              utr_number: reg.utr_number,
+              payment_screenshot_url: reg.payment_screenshot_url,
+              assigned_upi_label: reg.assigned_upi_label,
+              qr_token: reg.qr_token,
+              morning_scanned_at: reg.morning_scanned_at,
+              afternoon_scanned_at: reg.afternoon_scanned_at,
+              certificate_sent_at: reg.certificate_sent_at,
+              created_at: reg.created_at,
+            };
+          });
+
+          setGuests(mapped);
+          setUsingFallback(false);
+        } catch {
+          if (!active) return;
+          setGuests([]);
+          setUsingFallback(false);
+        } finally {
+          if (active) setLoading(false);
+        }
+        return;
+      }
+
+      if (!token) {
+        if (!active) return;
+        setEvents(FALLBACK_EVENTS);
+        setGuests(FALLBACK_GUESTS);
+        setNewEventId(FALLBACK_EVENTS[0].id);
+        setUsingFallback(true);
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const managed: EventSummary[] = await eventsApi.listManaged();
+        if (!active) return;
+
+        if (managed.length === 0) {
+          setEvents(FALLBACK_EVENTS);
+          setGuests(FALLBACK_GUESTS);
+          setNewEventId(FALLBACK_EVENTS[0].id);
+          setUsingFallback(true);
+          setLoading(false);
+          return;
+        }
+
+        const eventMeta = managed.map((ev) => ({
+          id: ev.id,
+          slug: ev.slug,
+          title: ev.title,
+          attendance_mode: "single" as AttendanceMode,
+        }));
+        setEvents(eventMeta);
+        setNewEventId(eventMeta[0].id);
+
+        // Fetch verification queue + attendance roster for up to 8 managed events in parallel
+        const targetEvents = managed.slice(0, 8);
+        const perEventResults = await Promise.all(
+          targetEvents.map(async (ev) => {
+            const [queueRes, rosterRes] = await Promise.all([
+              registrationsApi.verificationQueue(ev.id).catch(() => null),
+              attendanceApi.roster(ev.id).catch(() => null),
+            ]);
+
+            const resolvedMode: AttendanceMode = rosterRes?.attendance_mode || "single";
+            const rosterMap = new Map(
+              (rosterRes?.entries || []).map((entry) => [entry.registration_id, entry])
+            );
+
+            const fromQueue: GuestRecord[] = (queueRes?.registrations || []).map((reg) => {
+              const rosterEntry = rosterMap.get(reg.id);
+              const parsed = parseAcademicLabel(reg.student_academic_label);
+              return {
+                id: reg.id,
+                event_id: ev.id,
+                event_slug: ev.slug,
+                event_title: ev.title,
+                attendance_mode: reg.attendance_mode || resolvedMode,
+                student_name: reg.student_name,
+                student_email: reg.student_email,
+                student_phone: reg.student_phone,
+                student_register_no: reg.student_register_no,
+                department_name: rosterEntry?.department_name || parsed.department,
+                program_level:
+                  (rosterEntry?.program_level as ProgramLevel | null) || parsed.level,
+                year_of_study: rosterEntry?.year_of_study ?? parsed.year,
+                academic_label: reg.student_academic_label,
+                ticket_name: reg.ticket_name,
+                amount: Number(reg.amount || 0),
+                status: reg.status,
+                utr_number: reg.utr_number,
+                payment_screenshot_url: reg.payment_screenshot_url,
+                assigned_upi_label: reg.assigned_upi_label,
+                qr_token: reg.qr_token,
+                morning_scanned_at: reg.morning_scanned_at,
+                afternoon_scanned_at: reg.afternoon_scanned_at,
+                certificate_sent_at: reg.certificate_sent_at,
+                created_at: reg.created_at,
+              };
+            });
+
+            return fromQueue;
+          })
+        );
+
+        if (!active) return;
+        const merged = perEventResults.flat();
+        if (merged.length === 0) {
+          setGuests(FALLBACK_GUESTS);
+          setEvents(FALLBACK_EVENTS);
+          setNewEventId(FALLBACK_EVENTS[0].id);
+          setUsingFallback(true);
+        } else {
+          setGuests(merged);
+          setUsingFallback(false);
+        }
+      } catch {
+        if (!active) return;
+        setEvents(FALLBACK_EVENTS);
+        setGuests(FALLBACK_GUESTS);
+        setNewEventId(FALLBACK_EVENTS[0].id);
+        setUsingFallback(true);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    loadGuests();
+    return () => {
+      active = false;
+    };
+  }, [event]);
+
+  // Scoped by selected event first for summary stats
+  const eventScopedGuests = useMemo(() => {
+    if (selectedEventId === "all") return guests;
+    return guests.filter((g) => g.event_id === selectedEventId);
+  }, [guests, selectedEventId]);
+
+  const summaryStats = useMemo(() => {
+    const total = eventScopedGuests.filter((g) => g.status !== "rejected").length;
+    const checkedIn = eventScopedGuests.filter(
+      (g) => g.status === "attended" || g.status === "partial"
+    ).length;
+    const waitlisted = eventScopedGuests.filter((g) => g.status === "waitlisted").length;
+    const pendingPayment = eventScopedGuests.filter((g) => g.status === "payment_pending").length;
+    const pct = total > 0 ? Math.round((checkedIn / total) * 100) : 0;
+    return { total, checkedIn, pct, waitlisted, pendingPayment };
+  }, [eventScopedGuests]);
+
+  const filteredGuests = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return eventScopedGuests.filter((g) => {
+      if (statusFilter === "confirmed" && g.status !== "registered") return false;
+      if (statusFilter === "checked_in" && g.status !== "attended" && g.status !== "partial")
+        return false;
+      if (statusFilter === "waitlisted" && g.status !== "waitlisted") return false;
+      if (statusFilter === "pending_verification" && g.status !== "payment_pending") return false;
+      if (statusFilter === "cancelled" && g.status !== "rejected") return false;
+
+      if (programFilter !== "all" && g.program_level !== programFilter) return false;
+      if (yearFilter !== "all" && String(g.year_of_study ?? "") !== yearFilter) return false;
+
+      if (q) {
+        const haystack = [
+          g.student_name,
+          g.student_email,
+          g.student_phone,
+          g.department_name,
+          g.event_title,
+          g.student_register_no || "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [eventScopedGuests, search, statusFilter, programFilter, yearFilter]);
+
+  const selectedEventObj = useMemo(
+    () => events.find((e) => e.id === selectedEventId) || null,
+    [events, selectedEventId]
+  );
+
+  const showToast = (kind: "success" | "info" | "error", text: string) => {
+    setToast({ kind, text });
+  };
+
+  const updateGuestLocal = (id: string, patch: Partial<GuestRecord>) => {
+    setGuests((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
+    setActiveGuest((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
+  };
+
+  const handleApprove = async (guest: GuestRecord) => {
+    const action = guest.status === "payment_pending" ? "verify_payment" : "approve_waitlist";
+    if (!guest.is_mock && getAccessToken()) {
+      try {
+        const updated = await registrationsApi.review(guest.event_id, guest.id, action);
+        updateGuestLocal(guest.id, {
+          status: updated.status,
+          qr_token: updated.qr_token,
+        });
+        showToast("success", `${guest.student_name} approved.`);
+        return;
+      } catch (err) {
+        showToast("error", err instanceof ApiError ? err.message : "Could not approve guest.");
+        return;
+      }
+    }
+    updateGuestLocal(guest.id, {
+      status: "registered",
+      qr_token: guest.qr_token || `EV-${guest.id.toUpperCase()}`,
+    });
+    showToast("success", `${guest.student_name} approved.`);
+  };
+
+  const handleRejectPayment = async (guest: GuestRecord) => {
+    if (!guest.is_mock && getAccessToken()) {
+      try {
+        const updated = await registrationsApi.review(
+          guest.event_id,
+          guest.id,
+          guest.status === "payment_pending" ? "reject_payment" : "reject_waitlist"
+        );
+        updateGuestLocal(guest.id, { status: updated.status });
+        showToast("info", `${guest.student_name} marked as cancelled.`);
+        return;
+      } catch (err) {
+        showToast("error", err instanceof ApiError ? err.message : "Action failed.");
+        return;
+      }
+    }
+    updateGuestLocal(guest.id, { status: "rejected" });
+    showToast("info", `${guest.student_name} marked as cancelled.`);
+  };
+
+  const handleMoveToWaitlist = (guest: GuestRecord) => {
+    // TODO(backend): Wire dedicated move-to-waitlist endpoint when available on Django Ninja.
+    updateGuestLocal(guest.id, { status: "waitlisted" });
+    showToast("info", `${guest.student_name} moved to waitlist.`);
+  };
+
+  const handleRemoveGuest = (guest: GuestRecord) => {
+    // TODO(backend): Wire DELETE /events/{id}/registrations/{reg_id} when available.
+    setGuests((prev) => prev.filter((g) => g.id !== guest.id));
+    if (activeGuest?.id === guest.id) setActiveGuest(null);
+    showToast("info", `${guest.student_name} removed from list.`);
+  };
+
+  const handleToggleCheckIn = async (
+    guest: GuestRecord,
+    session: "auto" | "morning" | "afternoon" = "auto"
+  ) => {
+    const nowIso = new Date().toISOString();
+
+    if (!guest.is_mock && getAccessToken()) {
+      try {
+        const res = await attendanceApi.scan(guest.event_id, {
+          registration_id: guest.id,
+          session,
+          source: "manual",
+        });
+        updateGuestLocal(guest.id, {
+          status: res.status,
+          morning_scanned_at: res.morning_scanned_at,
+          afternoon_scanned_at: res.afternoon_scanned_at,
+        });
+        showToast("success", res.message || `Checked in ${guest.student_name}.`);
+        return;
+      } catch (err) {
+        showToast("error", err instanceof ApiError ? err.message : "Check-in failed.");
+        return;
+      }
+    }
+
+    if (guest.attendance_mode === "dual" && session !== "auto") {
+      const nextMorning =
+        session === "morning"
+          ? guest.morning_scanned_at
+            ? null
+            : nowIso
+          : guest.morning_scanned_at;
+      const nextAfternoon =
+        session === "afternoon"
+          ? guest.afternoon_scanned_at
+            ? null
+            : nowIso
+          : guest.afternoon_scanned_at;
+      const nextStatus: RegistrationStatus =
+        nextMorning && nextAfternoon
+          ? "attended"
+          : nextMorning || nextAfternoon
+          ? "partial"
+          : "registered";
+      updateGuestLocal(guest.id, {
+        morning_scanned_at: nextMorning,
+        afternoon_scanned_at: nextAfternoon,
+        status: nextStatus,
+      });
+      showToast("success", `Updated ${session} check-in for ${guest.student_name}.`);
+      return;
+    }
+
+    const isChecked = guest.status === "attended";
+    updateGuestLocal(guest.id, {
+      status: isChecked ? "registered" : "attended",
+      morning_scanned_at: isChecked ? null : nowIso,
+      afternoon_scanned_at:
+        guest.attendance_mode === "dual" ? (isChecked ? null : nowIso) : null,
+    });
+    showToast(
+      "success",
+      isChecked ? `Reverted check-in for ${guest.student_name}.` : `Checked in ${guest.student_name}.`
+    );
+  };
+
+  const handleSendTicket = (guest: GuestRecord) => {
+    // TODO(backend): Wire single-recipient ticket/certificate resend endpoint.
+    showToast("success", `Ticket & pass queued for ${guest.student_email}.`);
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      "Name",
+      "Email",
+      "Phone",
+      "Register No",
+      "Department",
+      "Program",
+      "Year",
+      "Event",
+      "Ticket",
+      "Amount (INR)",
+      "Status",
+      "Morning Check-In",
+      "Afternoon Check-In",
+    ];
+    const rows = filteredGuests.map((g) => [
+      g.student_name,
+      g.student_email,
+      g.student_phone,
+      g.student_register_no || "",
+      g.department_name,
+      g.program_level || "",
+      g.year_of_study ? String(g.year_of_study) : "",
+      g.event_title,
+      g.ticket_name || "",
+      String(g.amount),
+      g.status,
+      g.morning_scanned_at || "",
+      g.afternoon_scanned_at || "",
+    ]);
+    const csv = [headers, ...rows]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `evento-guests-${selectedEventObj?.slug || "all"}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("success", `Exported ${filteredGuests.length} guest records to CSV.`);
+  };
+
+  const handleAddGuestSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const targetEv = events.find((ev) => ev.id === newEventId) || events[0];
+    if (!targetEv) return;
+
+    // TODO(backend): Wire POST /events/{id}/registrations/manual when available on Django Ninja.
+    const created: GuestRecord = {
+      id: `local-${Date.now()}`,
+      event_id: targetEv.id,
+      event_slug: targetEv.slug,
+      event_title: targetEv.title,
+      attendance_mode: targetEv.attendance_mode,
+      student_name: newName.trim(),
+      student_email: newEmail.trim(),
+      student_phone: newPhone.trim(),
+      student_register_no: null,
+      department_name: newDept,
+      program_level: newLevel,
+      year_of_study: newYear,
+      academic_label: `${newDept} · ${newLevel} ${newYear}${
+        newYear === 1 ? "st" : newYear === 2 ? "nd" : newYear === 3 ? "rd" : "th"
+      } Year`,
+      ticket_name: "Walk-in / Manual",
+      amount: 0,
+      status: newStatus,
+      utr_number: null,
+      payment_screenshot_url: null,
+      assigned_upi_label: null,
+      qr_token: newStatus === "registered" ? `EV-WALKIN-${Date.now().toString().slice(-5)}` : null,
+      morning_scanned_at: null,
+      afternoon_scanned_at: null,
+      certificate_sent_at: null,
+      created_at: new Date().toISOString(),
+      is_mock: true,
+    };
+
+    setGuests((prev) => [created, ...prev]);
+    setAddOpen(false);
+    setNewName("");
+    setNewEmail("");
+    setNewPhone("");
+    showToast("success", `Added ${created.student_name} to ${targetEv.title}.`);
+  };
+
+  if (loading) {
+    return (
+      <div className="flex flex-col gap-6" aria-busy="true">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Skeleton className="h-8 w-36" />
+            <Skeleton className="h-4 w-72 max-w-full" />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton className="h-10 w-44 rounded-md" />
+            <Skeleton className="h-10 w-28 rounded-md" />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="glass-panel rounded-lg p-5 flex flex-col gap-3">
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="h-8 w-16" />
+            </div>
+          ))}
+        </div>
+        <div className="glass-panel rounded-lg p-4 flex flex-col gap-3">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-14 w-full rounded-md" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-50 glass-popover text-white px-4 py-3 rounded-lg flex items-center gap-2.5 text-body-sm font-label animate-fade-in-up"
+        >
+          {toast.kind === "error" ? (
+            <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+
+      {/* Header & Event Selector */}
+      <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2.5">
+            <h1 className="font-headline text-headline-lg text-on-surface">Guests</h1>
+            {usingFallback && (
+              <span className="px-2.5 py-0.5 rounded-full glass-subtle text-[11px] font-label text-primary">
+                Preview Roster
+              </span>
+            )}
+          </div>
+          <p className="font-body text-body-md text-on-surface-secondary">
+            {isEventScoped
+              ? "Manage registrations, verify UPI proofs, and track QR check-ins for this event."
+              : "Manage registrations, verify UPI proofs, and track QR check-ins across events."}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {!isEventScoped && (
+            <select
+              aria-label="Filter by event"
+              value={selectedEventId}
+              onChange={(e) => setSelectedEventId(e.target.value)}
+              className="h-10 px-3 rounded-md glass-input font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            >
+              <option value="all">All Events ({events.length})</option>
+              {events.map((ev) => (
+                <option key={ev.id} value={ev.id}>
+                  {ev.title}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="h-10 px-3.5 rounded-md bg-primary text-on-primary border border-white/20 shadow-[0_4px_14px_rgba(29,78,216,0.22),inset_0_1px_0_rgba(255,255,255,0.25)] hover:bg-primary-hover hover:-translate-y-px active:scale-[0.98] transition-all duration-300 ease-out font-label text-label-md inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <UserPlus className="w-4 h-4" aria-hidden="true" />
+            <span>Add Guest</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="h-10 px-3.5 rounded-md glass-input font-label text-label-md text-on-surface hover:text-primary hover:border-primary/50 hover:-translate-y-px active:scale-[0.98] transition-all duration-300 ease-out inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Summary Strip */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="font-label text-label-sm text-on-surface-secondary">
+              Total Registered
+            </span>
+            <span className="w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary flex items-center justify-center">
+              <Users className="w-4 h-4" aria-hidden="true" />
+            </span>
+          </div>
+          <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+            {summaryStats.total}
+          </span>
+          <span className="font-body text-body-sm text-on-surface-muted">
+            Active seats across selection
+          </span>
+        </div>
+
+        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="font-label text-label-sm text-on-surface-secondary">
+              Checked In
+            </span>
+            <span className="w-9 h-9 rounded-md bg-status-live-bg/90 border border-white/40 text-status-live flex items-center justify-center">
+              <UserCheck className="w-4 h-4" aria-hidden="true" />
+            </span>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+              {summaryStats.checkedIn}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-status-live-bg text-status-live font-label text-label-sm tabular-nums">
+              {summaryStats.pct}%
+            </span>
+          </div>
+          <span className="font-body text-body-sm text-on-surface-muted">
+            Verified QR &amp; manual scans
+          </span>
+        </div>
+
+        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="font-label text-label-sm text-on-surface-secondary">
+              Waitlisted
+            </span>
+            <span className="w-9 h-9 rounded-md bg-status-warning-bg/90 border border-white/40 text-status-warning flex items-center justify-center">
+              <Clock className="w-4 h-4" aria-hidden="true" />
+            </span>
+          </div>
+          <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+            {summaryStats.waitlisted}
+          </span>
+          <span className="font-body text-body-sm text-on-surface-muted">
+            Awaiting seat release
+          </span>
+        </div>
+
+        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="font-label text-label-sm text-on-surface-secondary">
+              Pending Payment
+            </span>
+            <span className="w-9 h-9 rounded-md bg-status-warning-bg/90 border border-white/40 text-status-warning flex items-center justify-center">
+              <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+            </span>
+          </div>
+          <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+            {summaryStats.pendingPayment}
+          </span>
+          <span className="font-body text-body-sm text-on-surface-muted">
+            UPI screenshots to verify
+          </span>
+        </div>
+      </section>
+
+      {/* Filter & Search Toolbar */}
+      <section className="glass-panel rounded-lg p-4 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[230px]">
+            <Search
+              className="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, email, phone, or department..."
+              className="w-full h-10 pl-9 pr-3 rounded-md glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+          </div>
+
+          <select
+            aria-label="Filter by UG or PG"
+            value={programFilter}
+            onChange={(e) => setProgramFilter(e.target.value as ProgramFilter)}
+            className="h-10 px-3 rounded-md glass-input font-label text-label-md text-on-surface focus:outline-none focus:border-primary"
+          >
+            <option value="all">All Levels (UG/PG)</option>
+            <option value="UG">UG Only</option>
+            <option value="PG">PG Only</option>
+          </select>
+
+          <select
+            aria-label="Filter by study year"
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value as YearFilter)}
+            className="h-10 px-3 rounded-md glass-input font-label text-label-md text-on-surface focus:outline-none focus:border-primary"
+          >
+            <option value="all">All Years</option>
+            <option value="1">1st Year</option>
+            <option value="2">2nd Year</option>
+            <option value="3">3rd Year</option>
+            <option value="4">4th Year</option>
+          </select>
+        </div>
+
+        <div className="overflow-x-auto pb-1">
+          <SlidingTabs
+            options={STATUS_TABS}
+            value={statusFilter}
+            onChange={setStatusFilter}
+            ariaLabel="Filter guests by registration status"
+          />
+        </div>
+      </section>
+
+      {/* Empty State */}
+      {filteredGuests.length === 0 ? (
+        <section className="glass-panel rounded-lg p-10 flex flex-col items-center text-center gap-3">
+          <div className="w-12 h-12 rounded-full bg-primary-container/80 border border-white/40 text-primary flex items-center justify-center">
+            <Users className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-headline text-headline-md text-on-surface">
+            {eventScopedGuests.length === 0 ? "No guests registered yet" : "No matching guests"}
+          </h2>
+          <p className="font-body text-body-md text-on-surface-secondary max-w-md">
+            {eventScopedGuests.length === 0
+              ? "Registrations for this event will appear here once attendees sign up, or you can add a walk-in guest directly."
+              : "Try clearing your search or status filters, or add a walk-in guest directly."}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-1">
+            {eventScopedGuests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setStatusFilter("all");
+                  setProgramFilter("all");
+                  setYearFilter("all");
+                }}
+                className="px-4 py-2 rounded-md glass-input font-label text-label-md text-on-surface hover:text-primary"
+              >
+                Reset Filters
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-all duration-300 ease-out"
+            >
+              Add Guest
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
+          {/* Desktop Glass Data Table */}
+          <section className="hidden lg:block glass-panel rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-white/40 bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                    <th className="py-3.5 px-4">Attendee</th>
+                    <th className="py-3.5 px-4">Event</th>
+                    <th className="py-3.5 px-4">Department &amp; Year</th>
+                    <th className="py-3.5 px-4">Status</th>
+                    <th className="py-3.5 px-4">Payment / UPI</th>
+                    <th className="py-3.5 px-4">Check-In</th>
+                    <th className="py-3.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/35">
+                  {filteredGuests.map((guest) => {
+                    const badge = formatStatusBadge(guest.status);
+                    return (
+                      <tr
+                        key={guest.id}
+                        onClick={() => setActiveGuest(guest)}
+                        className="cursor-pointer hover:bg-surface/65 transition-all duration-300 ease-out"
+                      >
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-9 h-9 rounded-full bg-primary-container/85 border border-white/50 text-primary font-label text-label-sm font-semibold flex items-center justify-center shrink-0">
+                              {getInitials(guest.student_name)}
+                            </span>
+                            <div className="flex flex-col min-w-0">
+                              <span className="font-label text-label-md font-semibold text-on-surface truncate">
+                                {guest.student_name}
+                              </span>
+                              <span className="font-body text-body-sm text-on-surface-muted truncate">
+                                {guest.student_email}
+                              </span>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 max-w-[200px]">
+                          <span className="font-body text-body-sm text-on-surface line-clamp-1">
+                            {guest.event_title}
+                          </span>
+                          {guest.ticket_name && (
+                            <span className="font-body text-[11px] text-on-surface-muted block truncate">
+                              {guest.ticket_name}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="font-body text-body-sm text-on-surface">
+                            {guest.academic_label || guest.department_name}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full border text-[11px] font-label font-medium ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </td>
+                        <td
+                          className="py-3.5 px-4"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {guest.amount > 0 ? (
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-mono-sm text-on-surface tabular-nums whitespace-nowrap">
+                                ₹{guest.amount}
+                              </span>
+                              {guest.payment_screenshot_url && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewScreenshotUrl(guest.payment_screenshot_url)
+                                  }
+                                  className="whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-blue-50/80 text-blue-700 border border-blue-200/70 hover:bg-blue-100/80 transition-colors"
+                                >
+                                  <Eye className="w-3 h-3 shrink-0" />
+                                  <span>Proof</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-slate-100/80 text-on-surface-muted border border-slate-200/70">
+                              Free
+                            </span>
+                          )}
+                        </td>
+                        <td
+                          className="py-3.5 px-4"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {guest.attendance_mode === "dual" ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCheckIn(guest, "morning")}
+                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 ${
+                                  guest.morning_scanned_at
+                                    ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
+                                    : "glass-input border-slate-200/80 text-on-surface-muted hover:text-primary hover:border-blue-200/70"
+                                }`}
+                              >
+                                <span>AM</span>
+                                {guest.morning_scanned_at && <Check className="w-3 h-3 shrink-0" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCheckIn(guest, "afternoon")}
+                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 ${
+                                  guest.afternoon_scanned_at
+                                    ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
+                                    : "glass-input border-slate-200/80 text-on-surface-muted hover:text-primary hover:border-blue-200/70"
+                                }`}
+                              >
+                                <span>PM</span>
+                                {guest.afternoon_scanned_at && <Check className="w-3 h-3 shrink-0" />}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCheckIn(guest, "auto")}
+                              className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 ${
+                                guest.status === "attended"
+                                  ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
+                                  : "glass-input border-slate-200/80 text-on-surface-secondary hover:text-primary hover:border-blue-200/70"
+                              }`}
+                            >
+                              {guest.status === "attended" ? (
+                                <>
+                                  <span>Checked In</span>
+                                  <Check className="w-3 h-3 shrink-0" />
+                                </>
+                              ) : (
+                                "Mark In"
+                              )}
+                            </button>
+                          )}
+                        </td>
+                        <td
+                          className="py-3.5 px-4 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {(guest.status === "waitlisted" ||
+                              guest.status === "payment_pending") && (
+                              <button
+                                type="button"
+                                title="Approve"
+                                onClick={() => handleApprove(guest)}
+                                className="p-1.5 rounded-md glass-input text-status-live hover:border-status-live/50"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {guest.status === "registered" && (
+                              <button
+                                type="button"
+                                title="Move to Waitlist"
+                                onClick={() => handleMoveToWaitlist(guest)}
+                                className="p-1.5 rounded-md glass-input text-status-warning hover:border-status-warning/50"
+                              >
+                                <Clock className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              title="Send Ticket"
+                              onClick={() => handleSendTicket(guest)}
+                              className="p-1.5 rounded-md glass-input text-primary hover:border-primary/50"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Remove"
+                              onClick={() => handleRemoveGuest(guest)}
+                              className="p-1.5 rounded-md glass-input text-status-danger hover:border-status-danger/50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Mobile Stacked Glass Cards */}
+          <section className="lg:hidden flex flex-col gap-3">
+            {filteredGuests.map((guest) => {
+              const badge = formatStatusBadge(guest.status);
+              return (
+                <article
+                  key={guest.id}
+                  onClick={() => setActiveGuest(guest)}
+                  className="glass-card-interactive rounded-lg p-4 flex flex-col gap-3 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-10 h-10 rounded-full bg-primary-container/85 border border-white/50 text-primary font-label text-label-sm font-semibold flex items-center justify-center shrink-0">
+                        {getInitials(guest.student_name)}
+                      </span>
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-label text-label-md font-semibold text-on-surface truncate">
+                          {guest.student_name}
+                        </span>
+                        <span className="font-body text-body-sm text-on-surface-muted truncate">
+                          {guest.student_email}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full border text-[11px] font-label font-medium ${badge.className}`}
+                    >
+                      {badge.label}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-body-sm text-on-surface-secondary border-t border-white/35 pt-2.5">
+                    <span className="truncate">{guest.event_title}</span>
+                    <span className="font-label text-label-sm text-on-surface">
+                      {guest.academic_label}
+                    </span>
+                  </div>
+
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 pt-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center gap-2">
+                      {guest.amount > 0 ? (
+                        <span className="font-mono text-mono-sm text-on-surface">
+                          ₹{guest.amount}
+                        </span>
+                      ) : (
+                        <span className="whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-slate-100/80 text-on-surface-muted border border-slate-200/70">
+                          Free
+                        </span>
+                      )}
+                      {guest.payment_screenshot_url && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewScreenshotUrl(guest.payment_screenshot_url)}
+                          className="whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-blue-50/80 text-blue-700 border border-blue-200/70 hover:bg-blue-100/80"
+                        >
+                          <Eye className="w-3 h-3 shrink-0" />
+                          <span>Proof</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCheckIn(guest, "auto")}
+                        className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 ${
+                          guest.status === "attended"
+                            ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
+                            : "glass-input border-slate-200/80 text-primary"
+                        }`}
+                      >
+                        {guest.status === "attended" ? (
+                          <>
+                            <span>Checked In</span>
+                            <Check className="w-3 h-3 shrink-0" />
+                          </>
+                        ) : (
+                          "Mark In"
+                        )}
+                      </button>
+                      {(guest.status === "waitlisted" || guest.status === "payment_pending") && (
+                        <button
+                          type="button"
+                          onClick={() => handleApprove(guest)}
+                          className="whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full bg-emerald-600 text-white border border-emerald-700/20 text-[11px] font-label font-medium"
+                        >
+                          Approve
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        </>
+      )}
+
+      {/* Guest Detail Slide-Over Drawer */}
+      {mounted &&
+        activeGuest &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setActiveGuest(null);
+            }}
+            className="fixed inset-0 z-[100] flex justify-end bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
+          >
+            <aside
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Details for ${activeGuest.student_name}`}
+              className="w-full max-w-md h-full overflow-y-auto glass-modal border-l border-white/50 p-6 flex flex-col gap-5 animate-fade-in-up"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-white/40 pb-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-11 h-11 rounded-full bg-primary-container border border-white/50 text-primary font-headline font-bold flex items-center justify-center shrink-0">
+                    {getInitials(activeGuest.student_name)}
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="font-headline text-headline-md text-on-surface truncate">
+                      {activeGuest.student_name}
+                    </h2>
+                    <p className="font-body text-body-sm text-on-surface-secondary truncate">
+                      {activeGuest.academic_label}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveGuest(null)}
+                  aria-label="Close drawer"
+                  className="p-1.5 rounded-full glass-input text-on-surface-secondary hover:text-on-surface"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Contact & Registration Info */}
+              <div className="glass-subtle rounded-lg p-4 flex flex-col gap-2.5 text-body-sm">
+                <div className="flex items-center gap-2 text-on-surface">
+                  <Mail className="w-4 h-4 text-primary shrink-0" />
+                  <span className="truncate">{activeGuest.student_email}</span>
+                </div>
+                <div className="flex items-center gap-2 text-on-surface">
+                  <Phone className="w-4 h-4 text-primary shrink-0" />
+                  <span>{activeGuest.student_phone || "No phone provided"}</span>
+                </div>
+                {activeGuest.student_register_no && (
+                  <div className="flex items-center justify-between pt-1 border-t border-white/35">
+                    <span className="text-on-surface-secondary">Register No</span>
+                    <span className="font-mono text-mono-sm text-on-surface">
+                      {activeGuest.student_register_no}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between pt-1 border-t border-white/35">
+                  <span className="text-on-surface-secondary">Event</span>
+                  <span className="font-label text-label-sm text-on-surface text-right">
+                    {activeGuest.event_title}
+                  </span>
+                </div>
+              </div>
+
+              {/* QR Ticket Preview */}
+              <div className="glass-panel rounded-lg p-4 flex flex-col items-center gap-3">
+                <div className="w-full flex items-center justify-between">
+                  <span className="font-label text-label-md text-on-surface">QR Ticket Preview</span>
+                  <span className="font-mono text-[11px] text-on-surface-muted">
+                    {activeGuest.qr_token || "Pending confirmation"}
+                  </span>
+                </div>
+                {activeGuest.qr_token ? (
+                  <div className="p-3 rounded-lg bg-white border border-border-subtle shadow-sm">
+                    <QRCodeSVG value={activeGuest.qr_token} size={136} level="M" />
+                  </div>
+                ) : (
+                  <div className="py-6 text-center font-body text-body-sm text-on-surface-muted">
+                    QR code is generated once payment or waitlist is approved.
+                  </div>
+                )}
+              </div>
+
+              {/* UPI Payment Proof */}
+              {activeGuest.amount > 0 && (
+                <div className="glass-panel rounded-lg p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-label text-label-md text-on-surface">
+                      UPI Payment Proof
+                    </span>
+                    <span className="font-mono text-mono-sm font-semibold text-on-surface">
+                      ₹{activeGuest.amount}
+                    </span>
+                  </div>
+                  {activeGuest.utr_number && (
+                    <div className="flex items-center justify-between text-body-sm">
+                      <span className="text-on-surface-secondary">UTR</span>
+                      <span className="font-mono text-mono-sm text-on-surface">
+                        {activeGuest.utr_number}
+                      </span>
+                    </div>
+                  )}
+                  {activeGuest.payment_screenshot_url && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewScreenshotUrl(activeGuest.payment_screenshot_url)}
+                      className="w-full py-2 rounded-md glass-input font-label text-label-sm text-primary inline-flex items-center justify-center gap-1.5 hover:border-primary"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Open Payment Screenshot
+                    </button>
+                  )}
+                  {activeGuest.status === "payment_pending" && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleApprove(activeGuest)}
+                        className="py-2 rounded-md bg-status-live text-white font-label text-label-sm hover:opacity-95"
+                      >
+                        Approve Payment
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRejectPayment(activeGuest)}
+                        className="py-2 rounded-md bg-status-danger text-white font-label text-label-sm hover:opacity-95"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Check-in Timestamps */}
+              <div className="glass-panel rounded-lg p-4 flex flex-col gap-2.5 text-body-sm">
+                <span className="font-label text-label-md text-on-surface">
+                  Check-In Timestamps
+                </span>
+                <div className="flex items-center justify-between">
+                  <span className="text-on-surface-secondary">
+                    {activeGuest.attendance_mode === "dual" ? "Morning Session" : "Check-In"}
+                  </span>
+                  <span className="font-mono text-mono-sm text-on-surface">
+                    {formatTime(activeGuest.morning_scanned_at)}
+                  </span>
+                </div>
+                {activeGuest.attendance_mode === "dual" && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-on-surface-secondary">Afternoon Session</span>
+                    <span className="font-mono text-mono-sm text-on-surface">
+                      {formatTime(activeGuest.afternoon_scanned_at)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Drawer Actions */}
+              <div className="mt-auto pt-3 border-t border-white/40 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleCheckIn(activeGuest, "auto")}
+                  className="w-full py-2.5 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-all duration-300 ease-out"
+                >
+                  {activeGuest.status === "attended" ? "Revert Check-In" : "Check In Now"}
+                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSendTicket(activeGuest)}
+                    className="py-2 rounded-md glass-input font-label text-label-sm text-on-surface hover:text-primary inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Resend Ticket
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSendTicket(activeGuest)}
+                    className="py-2 rounded-md glass-input font-label text-label-sm text-on-surface hover:text-primary inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    Send Cert
+                  </button>
+                </div>
+              </div>
+            </aside>
+          </div>,
+          document.body
+        )}
+
+      {/* Payment Screenshot Lightbox Modal */}
+      {mounted &&
+        previewScreenshotUrl &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPreviewScreenshotUrl(null);
+            }}
+            className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-on-surface/40 backdrop-blur-sm animate-backdrop-fade"
+          >
+            <div className="glass-modal rounded-xl p-4 max-w-md w-full flex flex-col gap-3 animate-modal-pop">
+              <div className="flex items-center justify-between">
+                <h3 className="font-headline text-headline-sm text-on-surface">
+                  UPI Payment Screenshot
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setPreviewScreenshotUrl(null)}
+                  className="p-1.5 rounded-full glass-input text-on-surface-secondary"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <Image
+                src={previewScreenshotUrl}
+                alt="UPI payment proof"
+                width={600}
+                height={800}
+                unoptimized
+                className="w-full max-h-[65vh] object-contain rounded-lg border border-white/40 bg-white/60"
+              />
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Add Guest Modal */}
+      {mounted &&
+        addOpen &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setAddOpen(false);
+            }}
+            className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="glass-modal rounded-xl p-6 max-w-lg w-full flex flex-col gap-4 animate-modal-pop"
+            >
+              <div className="flex items-center justify-between border-b border-white/40 pb-3">
+                <h2 className="font-headline text-headline-md text-on-surface">Add Walk-In Guest</h2>
+                <button
+                  type="button"
+                  onClick={() => setAddOpen(false)}
+                  className="p-1.5 rounded-full glass-input text-on-surface-secondary"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleAddGuestSubmit} className="flex flex-col gap-3.5">
+                {!isEventScoped && (
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Event</label>
+                    <select
+                      required
+                      value={newEventId}
+                      onChange={(e) => setNewEventId(e.target.value)}
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                    >
+                      {events.map((ev) => (
+                        <option key={ev.id} value={ev.id}>
+                          {ev.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Full Name</label>
+                    <input
+                      required
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      placeholder="Student full name"
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Email</label>
+                    <input
+                      required
+                      type="email"
+                      value={newEmail}
+                      onChange={(e) => setNewEmail(e.target.value)}
+                      placeholder="student@campus.edu"
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Phone</label>
+                    <input
+                      value={newPhone}
+                      onChange={(e) => setNewPhone(e.target.value)}
+                      placeholder="+91 98..."
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Department</label>
+                    <select
+                      value={newDept}
+                      onChange={(e) => setNewDept(e.target.value)}
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                    >
+                      {FALLBACK_DEPARTMENTS.map((d) => (
+                        <option key={d.slug} value={d.name}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Program</label>
+                    <select
+                      value={newLevel}
+                      onChange={(e) => {
+                        const lvl = e.target.value as ProgramLevel;
+                        setNewLevel(lvl);
+                        setNewYear(1);
+                      }}
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                    >
+                      {PROGRAM_LEVELS.map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {lvl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Year</label>
+                    <select
+                      value={newYear}
+                      onChange={(e) => setNewYear(Number(e.target.value))}
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                    >
+                      {YEAR_OPTIONS_BY_LEVEL[newLevel].map((yr) => (
+                        <option key={yr.value} value={yr.value}>
+                          {yr.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Status</label>
+                    <select
+                      value={newStatus}
+                      onChange={(e) => setNewStatus(e.target.value as RegistrationStatus)}
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                    >
+                      <option value="registered">Confirmed</option>
+                      <option value="waitlisted">Waitlisted</option>
+                      <option value="attended">Checked In</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddOpen(false)}
+                    className="px-4 py-2 rounded-md glass-input font-label text-label-md text-on-surface-secondary"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-all duration-300 ease-out inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Guest
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}

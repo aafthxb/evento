@@ -1,0 +1,485 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Managed Events — WMO Events</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1D4ED8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1E40AF',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1D4ED8',
+        'surface-canvas': '#EAF2FF',
+        'surface': '#F8FBFF',
+        'surface-subtle': '#E2EDFF',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#475569',
+        'on-surface-muted': '#506078',
+        'border-subtle': '#C7DBFA',
+        'border-sidebar': '#C7DBFA',
+        'border-footer': '#DCE8FC',
+        'border-strong': '#93C5FD',
+        'status-live': '#15803D',
+        'status-live-bg': '#ECFDF5',
+        'status-warning': '#B45309',
+        'status-warning-bg': '#FFFBEB',
+        'status-danger': '#BE123C',
+        'status-danger-bg': '#FFF1F2',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #EAF2FF;
+      background-image:
+        radial-gradient(at 10% 15%, rgba(96, 165, 250, 0.36) 0px, transparent 52%),
+        radial-gradient(at 88% 12%, rgba(56, 189, 248, 0.30) 0px, transparent 48%),
+        radial-gradient(at 78% 85%, rgba(37, 99, 235, 0.24) 0px, transparent 52%),
+        radial-gradient(at 18% 88%, rgba(147, 197, 253, 0.38) 0px, transparent 50%);
+      background-attachment: fixed;
+    }
+    aside.w-\[240px\],
+    #upi-payment-drawer {
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.72) 0%, rgba(235, 244, 255, 0.56) 100%) !important;
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border-color: rgba(255, 255, 255, 0.78) !important;
+      box-shadow: 4px 0 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    section.bg-surface,
+    article.bg-surface,
+    aside.bg-surface,
+    div.bg-surface,
+    form.bg-surface {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.76) 0%, rgba(235, 244, 255, 0.58) 100%) !important;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border-color: rgba(255, 255, 255, 0.82) !important;
+      box-shadow: 0 8px 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    }
+    input.bg-surface,
+    select.bg-surface,
+    textarea.bg-surface,
+    button.bg-surface,
+    a.bg-surface,
+    span.bg-surface {
+      background: rgba(255, 255, 255, 0.72) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+      border-color: rgba(191, 219, 254, 0.85) !important;
+      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    .bg-surface-subtle {
+      background-color: rgba(219, 234, 254, 0.52) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+    }
+    main .bg-surface-canvas,
+    footer.bg-surface-canvas {
+      background-color: rgba(239, 246, 255, 0.48) !important;
+    }
+  </style>
+</head>
+<body class="bg-surface-canvas text-on-surface font-body antialiased">
+
+  <div class="flex h-[1024px] overflow-hidden w-full" data-stitch-vh="h-[1024px]===h-screen">
+    <!-- Fixed Left Sidebar (240px) -->
+    <aside class="w-[240px] h-[1024px] shrink-0 overflow-hidden flex flex-col justify-between bg-surface border-r border-border-sidebar" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="flex flex-col">
+        <div class="px-gutter-lg pt-gutter-xl pb-gutter-lg flex flex-col gap-0.5">
+          <span class="font-headline text-headline-md text-on-surface leading-tight" data-design-text-token="headline-md">WMO Events</span>
+          <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Muttil, Wayanad</span>
+        </div>
+
+        <div class="px-gutter-lg pb-gutter-lg">
+          <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors">
+            <i data-lucide="plus" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">New Event</span>
+          </button>
+        </div>
+
+        <nav aria-label="Main navigation" class="px-gutter-md flex flex-col gap-1">
+          <a href="#dashboard" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#explore" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="compass" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Explore Events</span>
+          </a>
+          <a href="#tickets" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="ticket" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">My Tickets</span>
+          </a>
+          <a href="#certificates" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="award" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Certificates</span>
+          </a>
+
+          <hr class="my-2 border-t border-border-sidebar">
+
+          <a href="#managed" aria-current="page" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded bg-primary-container text-primary transition-colors">
+            <i data-lucide="calendar-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Managed Events</span>
+          </a>
+          <a href="#approvals" class="flex items-center justify-between px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <span class="flex items-center gap-gutter-md">
+              <i data-lucide="shield-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+              <span class="font-label text-label-lg" data-design-text-token="label-lg">Approval Queue</span>
+            </span>
+            <span class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm tabular-nums" data-design-text-token="label-sm">3</span>
+          </a>
+          <a href="#communities" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="users" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Communities &amp; Roles</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="border-t border-border-sidebar p-3 mt-auto">
+        <button type="button" aria-label="Account menu for Aafthab Rahman" class="w-full flex items-center justify-between gap-1.5 rounded py-0.5 hover:bg-surface-canvas transition-colors text-left">
+          <span class="flex items-center gap-2 min-w-0">
+            <img src="images/image_1.png" alt="Aafthab Rahman" class="w-8 h-8 rounded-full object-cover border border-border-subtle shrink-0">
+            <span class="flex flex-col min-w-0">
+              <span class="font-label text-label-md text-on-surface leading-tight whitespace-nowrap" data-design-text-token="label-md">Aafthab Rahman</span>
+              <span class="font-body text-[10.5px] text-on-surface-muted leading-tight whitespace-nowrap">Community Lead · BCA Sem 5</span>
+            </span>
+          </span>
+          <i data-lucide="chevrons-up-down" class="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Scrollable Main Pane -->
+    <main class="flex-1 h-[1024px] overflow-y-auto bg-transparent" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="max-w-6xl mx-auto px-8 py-8 flex flex-col gap-6">
+
+        <!-- Page Header -->
+        <header class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex flex-col gap-1">
+            <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Managed Events</h1>
+            <p class="font-body text-body-md text-on-surface-secondary" data-design-text-token="body-md">Track ongoing registrations, finish event drafts, and export reports for completed events.</p>
+          </div>
+          <button type="button" class="inline-flex items-center gap-1.5 h-9 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md whitespace-nowrap">
+            <i data-lucide="plus" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span>Create Event</span>
+          </button>
+        </header>
+
+        <!-- Filter Tabs & Search -->
+        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-3">
+          <div role="tablist" aria-label="Filter managed events by status" class="flex flex-wrap items-center gap-1.5">
+            <button type="button" role="tab" aria-selected="true" data-filter="all" class="status-tab px-3 py-1.5 rounded bg-primary-container text-primary font-label text-label-md whitespace-nowrap">All (6)</button>
+            <button type="button" role="tab" aria-selected="false" data-filter="ongoing" class="status-tab px-3 py-1.5 rounded text-on-surface-secondary hover:bg-surface-subtle hover:text-on-surface font-label text-label-md whitespace-nowrap">Ongoing (2)</button>
+            <button type="button" role="tab" aria-selected="false" data-filter="draft" class="status-tab px-3 py-1.5 rounded text-on-surface-secondary hover:bg-surface-subtle hover:text-on-surface font-label text-label-md whitespace-nowrap">Drafts (2)</button>
+            <button type="button" role="tab" aria-selected="false" data-filter="completed" class="status-tab px-3 py-1.5 rounded text-on-surface-secondary hover:bg-surface-subtle hover:text-on-surface font-label text-label-md whitespace-nowrap">Completed (2)</button>
+          </div>
+
+          <div class="relative w-64 max-w-full">
+            <i data-lucide="search" class="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true"></i>
+            <input id="event-search" type="search" placeholder="Search managed events..." class="w-full h-9 pl-9 pr-3 rounded border border-border-subtle bg-surface font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+          </div>
+        </div>
+
+        <!-- Managed Events Grid -->
+        <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+
+          <!-- Card 1: Ongoing -->
+          <article class="managed-card bg-surface border border-border-subtle rounded-md overflow-hidden flex flex-col justify-between" data-status="ongoing">
+            <div>
+              <div class="relative h-40 w-full bg-surface-subtle overflow-hidden border-b border-border-subtle">
+                <img src="images/image_2.png" alt="TechFest 2026: Full-Stack &amp; AI Summit" class="w-full h-full object-cover">
+              </div>
+              <div class="p-4 flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">Ongoing</span>
+                  <span class="font-label text-label-sm text-on-surface-muted">Lead Organiser</span>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <h2 class="font-headline text-headline-sm text-on-surface leading-snug" data-design-text-token="headline-sm">TechFest 2026: Full-Stack &amp; AI Summit</h2>
+                  <p class="font-body text-body-sm text-on-surface-secondary">Nov 18, 2026 · Main Auditorium</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-border-footer">
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Registrations</span>
+                    <span class="font-label text-label-md text-on-surface tabular-nums">128 / 150</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Collected</span>
+                    <span class="font-label text-label-md text-on-surface tabular-nums">₹7,800</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="px-4 py-3 bg-surface-canvas border-t border-border-subtle flex items-center gap-2">
+              <button type="button" class="flex-1 h-8 px-3 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Manage Event</button>
+              <button type="button" class="h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface-secondary hover:text-on-surface font-label text-label-sm">Guests</button>
+            </div>
+          </article>
+
+          <!-- Card 2: Ongoing -->
+          <article class="managed-card bg-surface border border-border-subtle rounded-md overflow-hidden flex flex-col justify-between" data-status="ongoing">
+            <div>
+              <div class="relative h-40 w-full bg-surface-subtle overflow-hidden border-b border-border-subtle">
+                <img src="images/image_3.png" alt="Applied GenAI &amp; RAG Hands-on Lab" class="w-full h-full object-cover">
+              </div>
+              <div class="p-4 flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">Ongoing</span>
+                  <span class="font-label text-label-sm text-on-surface-muted">Collaborator</span>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <h2 class="font-headline text-headline-sm text-on-surface leading-snug" data-design-text-token="headline-sm">Applied GenAI &amp; RAG Hands-on Lab</h2>
+                  <p class="font-body text-body-sm text-on-surface-secondary">Nov 24, 2026 · CS Seminar Hall</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-border-footer">
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Registrations</span>
+                    <span class="font-label text-label-md text-on-surface tabular-nums">46 / 60</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Ticket</span>
+                    <span class="font-label text-label-md text-on-surface">Free · Waitlist</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="px-4 py-3 bg-surface-canvas border-t border-border-subtle flex items-center gap-2">
+              <button type="button" class="flex-1 h-8 px-3 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Manage Event</button>
+              <button type="button" class="h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface-secondary hover:text-on-surface font-label text-label-sm">Guests</button>
+            </div>
+          </article>
+
+          <!-- Card 3: Draft -->
+          <article class="managed-card bg-surface border border-border-subtle rounded-md overflow-hidden flex flex-col justify-between" data-status="draft">
+            <div>
+              <div class="relative h-40 w-full bg-surface-subtle overflow-hidden border-b border-border-subtle">
+                <img src="images/image_4.png" alt="IEDC Campus Ideathon 2026" class="w-full h-full object-cover">
+              </div>
+              <div class="p-4 flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2 py-0.5 rounded-sm bg-status-warning-bg text-status-warning font-label text-label-sm">Draft</span>
+                  <span class="font-label text-label-sm text-on-surface-muted">Lead Organiser</span>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <h2 class="font-headline text-headline-sm text-on-surface leading-snug" data-design-text-token="headline-sm">IEDC Campus Ideathon 2026</h2>
+                  <p class="font-body text-body-sm text-on-surface-secondary">Dec 06, 2026 · Innovation Hub</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-border-footer">
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Visibility</span>
+                    <span class="font-label text-label-md text-on-surface">Unpublished</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Last Edited</span>
+                    <span class="font-label text-label-md text-on-surface">2 hours ago</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="px-4 py-3 bg-surface-canvas border-t border-border-subtle flex items-center gap-2">
+              <button type="button" class="flex-1 h-8 px-3 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Continue Editing</button>
+              <button type="button" class="h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface-secondary hover:text-on-surface font-label text-label-sm">Publish</button>
+            </div>
+          </article>
+
+          <!-- Card 4: Draft -->
+          <article class="managed-card bg-surface border border-border-subtle rounded-md overflow-hidden flex flex-col justify-between" data-status="draft">
+            <div>
+              <div class="relative h-40 w-full bg-surface-subtle overflow-hidden border-b border-border-subtle">
+                <img src="images/image_5.png" alt="Figma &amp; UI Systems Clinic" class="w-full h-full object-cover">
+              </div>
+              <div class="p-4 flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2 py-0.5 rounded-sm bg-status-warning-bg text-status-warning font-label text-label-sm">Draft</span>
+                  <span class="font-label text-label-sm text-on-surface-muted">Lead Organiser</span>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <h2 class="font-headline text-headline-sm text-on-surface leading-snug" data-design-text-token="headline-sm">Figma &amp; UI Systems Clinic</h2>
+                  <p class="font-body text-body-sm text-on-surface-secondary">Date TBD · BCA Lab 2</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-border-footer">
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Visibility</span>
+                    <span class="font-label text-label-md text-on-surface">Unpublished</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Last Edited</span>
+                    <span class="font-label text-label-md text-on-surface">Yesterday</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="px-4 py-3 bg-surface-canvas border-t border-border-subtle flex items-center gap-2">
+              <button type="button" class="flex-1 h-8 px-3 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Continue Editing</button>
+              <button type="button" class="h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface-secondary hover:text-on-surface font-label text-label-sm">Publish</button>
+            </div>
+          </article>
+
+          <!-- Card 5: Completed -->
+          <article class="managed-card bg-surface border border-border-subtle rounded-md overflow-hidden flex flex-col justify-between" data-status="completed">
+            <div>
+              <div class="relative h-40 w-full bg-surface-subtle overflow-hidden border-b border-border-subtle">
+                <img src="images/image_6.png" alt="Git &amp; Open Source Bootcamp" class="w-full h-full object-cover">
+              </div>
+              <div class="p-4 flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2 py-0.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm">Completed</span>
+                  <span class="font-label text-label-sm text-on-surface-muted">Lead Organiser</span>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <h2 class="font-headline text-headline-sm text-on-surface leading-snug" data-design-text-token="headline-sm">Git &amp; Open Source Bootcamp</h2>
+                  <p class="font-body text-body-sm text-on-surface-secondary">Oct 12, 2026 · CS Lab 1</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-border-footer">
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Attended</span>
+                    <span class="font-label text-label-md text-on-surface tabular-nums">94 / 100</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Certificates</span>
+                    <span class="font-label text-label-md text-status-live">94 Issued</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="px-4 py-3 bg-surface-canvas border-t border-border-subtle flex items-center gap-2">
+              <button type="button" class="flex-1 h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-sm">OD &amp; Report</button>
+              <button type="button" class="h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface-secondary hover:text-on-surface font-label text-label-sm">Guests</button>
+            </div>
+          </article>
+
+          <!-- Card 6: Completed -->
+          <article class="managed-card bg-surface border border-border-subtle rounded-md overflow-hidden flex flex-col justify-between" data-status="completed">
+            <div>
+              <div class="relative h-40 w-full bg-surface-subtle overflow-hidden border-b border-border-subtle">
+                <img src="images/image_7.png" alt="Cybersecurity &amp; CTF Briefing" class="w-full h-full object-cover">
+              </div>
+              <div class="p-4 flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="px-2 py-0.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm">Completed</span>
+                  <span class="font-label text-label-sm text-on-surface-muted">Collaborator</span>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <h2 class="font-headline text-headline-sm text-on-surface leading-snug" data-design-text-token="headline-sm">Cybersecurity &amp; CTF Briefing</h2>
+                  <p class="font-body text-body-sm text-on-surface-secondary">Sep 28, 2026 · Seminar Hall</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-border-footer">
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Attended</span>
+                    <span class="font-label text-label-md text-on-surface tabular-nums">72 / 80</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span class="font-body text-body-sm text-on-surface-muted">Certificates</span>
+                    <span class="font-label text-label-md text-status-live">72 Issued</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="px-4 py-3 bg-surface-canvas border-t border-border-subtle flex items-center gap-2">
+              <button type="button" class="flex-1 h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-sm">OD &amp; Report</button>
+              <button type="button" class="h-8 px-3 rounded border border-border-subtle bg-surface text-on-surface-secondary hover:text-on-surface font-label text-label-sm">Guests</button>
+            </div>
+          </article>
+
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+
+      const tabs = Array.from(document.querySelectorAll('.status-tab'));
+      const cards = Array.from(document.querySelectorAll('.managed-card'));
+      const searchInput = document.getElementById('event-search');
+      let activeFilter = 'all';
+
+      const applyFilter = () => {
+        const q = (searchInput.value || '').trim().toLowerCase();
+        cards.forEach((card) => {
+          const status = card.dataset.status;
+          const text = card.textContent.toLowerCase();
+          const matchesStatus = activeFilter === 'all' || status === activeFilter;
+          const matchesQuery = !q || text.includes(q);
+          card.hidden = !(matchesStatus && matchesQuery);
+        });
+      };
+
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          activeFilter = tab.dataset.filter || 'all';
+          tabs.forEach((t) => {
+            const isActive = t === tab;
+            t.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            t.className = isActive
+              ? 'status-tab px-3 py-1.5 rounded bg-primary-container text-primary font-label text-label-md whitespace-nowrap'
+              : 'status-tab px-3 py-1.5 rounded text-on-surface-secondary hover:bg-surface-subtle hover:text-on-surface font-label text-label-md whitespace-nowrap';
+          });
+          applyFilter();
+        });
+      });
+
+      searchInput.addEventListener('input', applyFilter);
+    });
+  </script>
+
+
+</body></html>

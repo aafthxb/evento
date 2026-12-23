@@ -1,0 +1,1398 @@
+/**
+ * Typed Django Ninja API client with automatic single-flight JWT refresh.
+ */
+import type { ProgramLevel } from "@/config/brand";
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api"
+).replace(/\/+$/, "");
+
+const ACCESS_TOKEN_KEY = "evento_access_token";
+const REFRESH_TOKEN_KEY = "evento_refresh_token";
+
+export interface UserRoleInfo {
+  id: string;
+  role_id: string;
+  role_slug: string;
+  role_name: string;
+  scope_type: string;
+  scope_id: string | null;
+}
+
+export interface Profile {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  avatar_url: string | null;
+  program_level: ProgramLevel | null;
+  department_id: string | null;
+  department_name: string;
+  year_of_study: number | null;
+  register_no: string | null;
+  base_role: string;
+  academic_label: string;
+  roles: UserRoleInfo[];
+  permissions: string[];
+  linked_collaborations_count: number;
+  created_at: string;
+}
+
+export interface AuthTokenResponse {
+  access: string;
+  refresh: string;
+  user: Profile;
+}
+
+export interface SignupPayload {
+  full_name: string;
+  email: string;
+  phone: string;
+  password: string;
+  avatar_url?: string | null;
+  program_level: ProgramLevel;
+  department_id?: string | null;
+  department?: string | null;
+  year_of_study: number;
+  register_no?: string | null;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export interface ProfileUpdatePayload {
+  full_name?: string;
+  phone?: string;
+  avatar_url?: string | null;
+  program_level?: ProgramLevel;
+  department_id?: string | null;
+  department?: string | null;
+  year_of_study?: number;
+  register_no?: string | null;
+}
+
+export type CommunityKind = "department" | "club";
+
+export interface Community {
+  id: string;
+  name: string;
+  slug: string;
+  kind: CommunityKind;
+  description: string;
+  logo_url: string | null;
+  is_active: boolean;
+  coordinator_id: string | null;
+  coordinator_name: string | null;
+  lead_user_ids: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  data: unknown;
+
+  constructor(message: string, status: number, data?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.data = data;
+  }
+}
+
+export function getAccessToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(ACCESS_TOKEN_KEY);
+}
+
+export function getRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(REFRESH_TOKEN_KEY);
+}
+
+export function setTokens(access: string, refresh?: string): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(ACCESS_TOKEN_KEY, access);
+  if (refresh) {
+    window.localStorage.setItem(REFRESH_TOKEN_KEY, refresh);
+  }
+}
+
+export function clearTokens(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+  window.localStorage.removeItem(REFRESH_TOKEN_KEY);
+}
+
+let inFlightRefresh: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (inFlightRefresh) return inFlightRefresh;
+
+  inFlightRefresh = (async () => {
+    const refresh = getRefreshToken();
+    if (!refresh) return null;
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!response.ok) {
+        clearTokens();
+        return null;
+      }
+      const data = (await response.json()) as { access: string };
+      setTokens(data.access);
+      return data.access;
+    } catch {
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
+}
+
+function extractErrorMessage(data: unknown, fallback: string): string {
+  if (!data || typeof data !== "object") return fallback;
+  const record = data as Record<string, unknown>;
+  if (typeof record.detail === "string") return record.detail;
+  if (Array.isArray(record.detail) && record.detail.length > 0) {
+    const first = record.detail[0] as Record<string, unknown>;
+    if (typeof first?.msg === "string") return first.msg;
+  }
+  return fallback;
+}
+
+interface RequestOptions extends Omit<RequestInit, "body"> {
+  body?: unknown;
+  auth?: boolean;
+  retryOnUnauthorized?: boolean;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {}
+): Promise<T> {
+  const { body, auth = false, retryOnUnauthorized = true, headers, ...rest } = options;
+
+  const requestHeaders = new Headers(headers);
+  if (body !== undefined && !requestHeaders.has("Content-Type")) {
+    requestHeaders.set("Content-Type", "application/json");
+  }
+
+  if (auth) {
+    const token = getAccessToken();
+    if (token) {
+      requestHeaders.set("Authorization", `Bearer ${token}`);
+    }
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...rest,
+    headers: requestHeaders,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  if (response.status === 401 && auth && retryOnUnauthorized) {
+    const newAccess = await refreshAccessToken();
+    if (newAccess) {
+      return apiRequest<T>(path, {
+        ...options,
+        retryOnUnauthorized: false,
+      });
+    }
+  }
+
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      extractErrorMessage(parsed, `Request failed (${response.status})`),
+      response.status,
+      parsed
+    );
+  }
+
+  return parsed as T;
+}
+
+export const authApi = {
+  async signup(payload: SignupPayload): Promise<AuthTokenResponse> {
+    const res = await apiRequest<AuthTokenResponse>("/auth/signup", {
+      method: "POST",
+      body: payload,
+    });
+    setTokens(res.access, res.refresh);
+    return res;
+  },
+
+  async login(payload: LoginPayload): Promise<AuthTokenResponse> {
+    const res = await apiRequest<AuthTokenResponse>("/auth/login", {
+      method: "POST",
+      body: payload,
+    });
+    setTokens(res.access, res.refresh);
+    return res;
+  },
+
+  async me(): Promise<Profile> {
+    return apiRequest<Profile>("/auth/me", { method: "GET", auth: true });
+  },
+
+  async updateMe(payload: ProfileUpdatePayload): Promise<Profile> {
+    return apiRequest<Profile>("/auth/me", {
+      method: "PATCH",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async forgotPassword(email: string): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>("/auth/forgot-password", {
+      method: "POST",
+      body: { email },
+    });
+  },
+
+  async resetPassword(payload: {
+    uid: string;
+    token: string;
+    new_password: string;
+  }): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>("/auth/reset-password", {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  logout(): void {
+    clearTokens();
+    if (typeof window !== "undefined") {
+      import("@/lib/offline-qr")
+        .then((mod) => mod.clearOfflineTickets())
+        .catch(() => undefined);
+    }
+  },
+};
+
+export const communitiesApi = {
+  async list(params?: {
+    kind?: CommunityKind;
+    activeOnly?: boolean;
+    search?: string;
+  }): Promise<Community[]> {
+    const query = new URLSearchParams();
+    if (params?.kind) query.set("kind", params.kind);
+    if (params?.activeOnly !== undefined) {
+      query.set("active_only", String(params.activeOnly));
+    }
+    if (params?.search) query.set("search", params.search);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return apiRequest<Community[]>(`/communities/${suffix}`, { method: "GET" });
+  },
+
+  async get(slugOrId: string): Promise<Community> {
+    return apiRequest<Community>(`/communities/${encodeURIComponent(slugOrId)}`, {
+      method: "GET",
+    });
+  },
+
+  async create(payload: CommunityCreatePayload): Promise<Community> {
+    return apiRequest<Community>("/communities/", {
+      method: "POST",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async update(id: string, payload: CommunityUpdatePayload): Promise<Community> {
+    return apiRequest<Community>(`/communities/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async assignLeadership(
+    id: string,
+    payload: CommunityLeadershipPayload
+  ): Promise<Community> {
+    return apiRequest<Community>(`/communities/${encodeURIComponent(id)}/leadership`, {
+      method: "POST",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async listUsers(search?: string): Promise<UserDirectoryEntry[]> {
+    const suffix = search ? `?search=${encodeURIComponent(search)}` : "";
+    return apiRequest<UserDirectoryEntry[]>(`/communities/directory/users${suffix}`, {
+      method: "GET",
+      auth: true,
+    });
+  },
+};
+
+export interface CommunityCreatePayload {
+  name: string;
+  slug?: string;
+  kind: CommunityKind;
+  description?: string;
+  logo_url?: string | null;
+  is_active?: boolean;
+}
+
+export interface CommunityUpdatePayload {
+  name?: string;
+  slug?: string;
+  kind?: CommunityKind;
+  description?: string;
+  logo_url?: string | null;
+  is_active?: boolean;
+}
+
+export interface CommunityLeadershipPayload {
+  coordinator_id?: string | null;
+  coordinator_email?: string | null;
+  lead_user_ids?: string[];
+  lead_emails?: string[];
+}
+
+export interface UserDirectoryEntry {
+  id: string;
+  full_name: string;
+  email: string;
+  base_role: string;
+  department_name: string;
+}
+
+export type TimelineBucket = "ongoing" | "upcoming" | "past";
+export type EventStatus =
+  | "draft"
+  | "pending_approval"
+  | "published"
+  | "completed"
+  | "rejected";
+export type EventMode = "in_person" | "online";
+export type AttendanceMode = "single" | "dual";
+export type CollaboratorRole = "editor" | "scanner" | "verifier" | "co_organizer";
+
+export interface MediaLinkItem {
+  label: string;
+  url: string;
+  type?: string;
+}
+
+export interface EventSummary {
+  id: string;
+  slug: string;
+  title: string;
+  logo_url: string | null;
+  banner_url: string | null;
+  event_mode: EventMode;
+  venue: string;
+  venue_details: string;
+  start_at: string;
+  end_at: string;
+  timezone: string;
+  reg_open_at: string | null;
+  reg_close_at: string | null;
+  is_registration_closed: boolean;
+  community_id: string;
+  community_name: string;
+  community_slug: string;
+  community_kind: CommunityKind;
+  status: EventStatus;
+  enable_waitlist: boolean;
+  is_paid: boolean;
+  has_multiple_tickets: boolean;
+  registration_fee: string | number;
+  max_seats: number | null;
+  registered_count: number;
+  timeline_bucket: TimelineBucket;
+}
+
+export interface EventDetail extends EventSummary {
+  description_rich_html: string;
+  meeting_url: string | null;
+  social_links_json: Record<string, string>;
+  approver_id: string | null;
+  approver_name: string | null;
+  approval_notes: string;
+  attendance_mode: AttendanceMode;
+  media_links_json: MediaLinkItem[];
+  ticket_template_url: string | null;
+  cert_template_url: string | null;
+  created_by_id: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+  can_edit: boolean;
+  can_delete: boolean;
+  can_approve: boolean;
+  can_manage_collaborators: boolean;
+  can_scan?: boolean;
+  can_verify?: boolean;
+  can_manage_certificates?: boolean;
+  can_generate_od?: boolean;
+  can_create_report?: boolean;
+  tickets?: EventTicket[];
+}
+
+export interface EventCreatePayload {
+  title: string;
+  slug?: string;
+  community_id: string;
+  description_rich_html?: string;
+  logo_url?: string | null;
+  banner_url?: string | null;
+  event_mode?: EventMode;
+  venue?: string;
+  venue_details?: string;
+  meeting_url?: string | null;
+  start_at: string;
+  end_at: string;
+  timezone?: string;
+  reg_open_at?: string | null;
+  reg_close_at?: string | null;
+  is_registration_closed?: boolean;
+  social_links_json?: Record<string, string>;
+  enable_waitlist?: boolean;
+  is_paid?: boolean;
+  has_multiple_tickets?: boolean;
+  registration_fee?: number;
+  attendance_mode?: AttendanceMode;
+  media_links_json?: MediaLinkItem[];
+  max_seats?: number | null;
+  publish?: boolean;
+}
+
+export type EventUpdatePayload = Partial<Omit<EventCreatePayload, "publish">>;
+
+export interface EventCollaborator {
+  id: string;
+  event_id: string;
+  email: string;
+  user_id: string | null;
+  user_name: string | null;
+  event_role: CollaboratorRole;
+  is_pending: boolean;
+  added_by_id: string | null;
+  created_at: string;
+}
+
+export interface PastParticipant {
+  registration_id: string;
+  student_id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  program_level: string | null;
+  department_name: string;
+  year_of_study: number | null;
+  register_no: string | null;
+  ticket_name: string | null;
+  status: string;
+  morning_scanned_at: string | null;
+  afternoon_scanned_at: string | null;
+  certificate_sent_at: string | null;
+}
+
+export async function serverApiFetch<T>(path: string): Promise<T | null> {
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) return null;
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export const eventsApi = {
+  async listPublic(params?: {
+    timeline?: "all" | TimelineBucket;
+    community?: string;
+    freeOnly?: boolean;
+    search?: string;
+  }): Promise<EventSummary[]> {
+    const query = new URLSearchParams();
+    if (params?.timeline) query.set("timeline", params.timeline);
+    if (params?.community) query.set("community", params.community);
+    if (params?.freeOnly) query.set("free_only", "true");
+    if (params?.search) query.set("search", params.search);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return apiRequest<EventSummary[]>(`/events/${suffix}`, { method: "GET" });
+  },
+
+  async listManaged(status?: string): Promise<EventSummary[]> {
+    const suffix = status ? `?status=${encodeURIComponent(status)}` : "";
+    return apiRequest<EventSummary[]>(`/events/managed${suffix}`, {
+      method: "GET",
+      auth: true,
+    });
+  },
+
+  async getBySlug(slug: string, auth = false): Promise<EventDetail> {
+    return apiRequest<EventDetail>(`/events/by-slug/${encodeURIComponent(slug)}`, {
+      method: "GET",
+      auth,
+    });
+  },
+
+  async create(payload: EventCreatePayload): Promise<EventDetail> {
+    return apiRequest<EventDetail>("/events/", {
+      method: "POST",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async update(eventId: string, payload: EventUpdatePayload): Promise<EventDetail> {
+    return apiRequest<EventDetail>(`/events/${encodeURIComponent(eventId)}`, {
+      method: "PATCH",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async transitionStatus(
+    eventId: string,
+    action: "submit" | "approve" | "reject" | "complete" | "publish",
+    approvalNotes = ""
+  ): Promise<EventDetail> {
+    return apiRequest<EventDetail>(`/events/${encodeURIComponent(eventId)}/status`, {
+      method: "POST",
+      body: { action, approval_notes: approvalNotes },
+      auth: true,
+    });
+  },
+
+  async delete(eventId: string): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>(`/events/${encodeURIComponent(eventId)}`, {
+      method: "DELETE",
+      auth: true,
+    });
+  },
+
+  async listCollaborators(eventId: string): Promise<EventCollaborator[]> {
+    return apiRequest<EventCollaborator[]>(
+      `/events/${encodeURIComponent(eventId)}/collaborators`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async inviteCollaborator(
+    eventId: string,
+    email: string,
+    eventRole: CollaboratorRole
+  ): Promise<EventCollaborator> {
+    return apiRequest<EventCollaborator>(
+      `/events/${encodeURIComponent(eventId)}/collaborators`,
+      {
+        method: "POST",
+        body: { email, event_role: eventRole },
+        auth: true,
+      }
+    );
+  },
+
+  async removeCollaborator(
+    eventId: string,
+    collaboratorId: string
+  ): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>(
+      `/events/${encodeURIComponent(eventId)}/collaborators/${encodeURIComponent(collaboratorId)}`,
+      { method: "DELETE", auth: true }
+    );
+  },
+
+  async listParticipants(
+    eventId: string,
+    params?: {
+      search?: string;
+      programLevel?: "UG" | "PG";
+      department?: string;
+      yearOfStudy?: number;
+      status?: string;
+      ticketId?: string;
+      verifiedOnly?: boolean;
+    }
+  ): Promise<PastParticipant[]> {
+    const query = new URLSearchParams();
+    if (params?.search) query.set("search", params.search);
+    if (params?.programLevel) query.set("program_level", params.programLevel);
+    if (params?.department) query.set("department", params.department);
+    if (params?.yearOfStudy) query.set("year_of_study", String(params.yearOfStudy));
+    if (params?.status) query.set("status", params.status);
+    if (params?.ticketId) query.set("ticket_id", params.ticketId);
+    if (params?.verifiedOnly) query.set("verified_only", "true");
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return apiRequest<PastParticipant[]>(
+      `/events/${encodeURIComponent(eventId)}/participants${suffix}`,
+      { method: "GET", auth: true }
+    );
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Phase 3: Ticketing, Multi-UPI Pool, Registrations, Verification & Templates
+// ---------------------------------------------------------------------------
+
+export interface EventTicket {
+  id: string;
+  event_id: string;
+  name: string;
+  description: string;
+  price: string | number;
+  capacity: number | null;
+  is_paid: boolean;
+  team_size: number;
+  is_active: boolean;
+  registered_count: number;
+  seats_remaining: number | null;
+}
+
+export interface EventTicketInput {
+  name: string;
+  description?: string;
+  price: number;
+  capacity?: number | null;
+  team_size?: number;
+  is_active?: boolean;
+}
+
+export interface EventUpiAccount {
+  id: string;
+  event_id: string;
+  label: string;
+  upi_id: string;
+  qr_image_url: string | null;
+  daily_limit: number;
+  today_count: number;
+  is_active: boolean;
+  last_assigned_at: string | null;
+}
+
+export interface EventUpiAccountInput {
+  label: string;
+  upi_id: string;
+  daily_limit?: number;
+  is_active?: boolean;
+}
+
+export interface UpiSubtotal {
+  upi_account_id: string;
+  label: string;
+  upi_id: string;
+  daily_limit: number;
+  today_count: number;
+  is_active: boolean;
+  verified_count: number;
+  verified_amount: string | number;
+  pending_count: number;
+  pending_amount: string | number;
+}
+
+export type RegistrationStatus =
+  | "waitlisted"
+  | "payment_pending"
+  | "registered"
+  | "rejected"
+  | "partial"
+  | "attended";
+
+export interface StudentRegistration {
+  id: string;
+  event_id: string;
+  event_slug: string;
+  event_title: string;
+  event_start_at: string;
+  event_end_at: string;
+  event_venue: string;
+  event_mode: EventMode;
+  community_name: string;
+  attendance_mode: AttendanceMode;
+  timeline_bucket: TimelineBucket;
+  ticket_id: string | null;
+  ticket_name: string | null;
+  team_size: number;
+  amount: string | number;
+  student_id: string;
+  student_name: string;
+  student_email: string;
+  student_phone: string;
+  student_register_no: string | null;
+  student_academic_label: string;
+  assigned_upi_id: string | null;
+  assigned_upi_label: string | null;
+  assigned_upi_vpa: string | null;
+  assigned_upi_today_count: number | null;
+  assigned_upi_daily_limit: number | null;
+  upi_deep_link: string | null;
+  utr_number: string | null;
+  payment_screenshot_url: string | null;
+  payment_note: string;
+  qr_token: string | null;
+  status: RegistrationStatus;
+  morning_scanned_at: string | null;
+  afternoon_scanned_at: string | null;
+  certificate_sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaymentQueueResponse {
+  upi_subtotals: UpiSubtotal[];
+  verified_total: string | number;
+  pending_total: string | number;
+  waitlisted_count: number;
+  payment_pending_count: number;
+  verified_count: number;
+  registrations: StudentRegistration[];
+}
+
+export interface TemplateFieldConfig {
+  key: string;
+  label: string;
+  placeholder?: string;
+  enabled: boolean;
+  x: number;
+  y: number;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: string;
+  color: string;
+  align: "left" | "center" | "right";
+}
+
+export interface TemplateConfig {
+  preset: "collegiate" | "minimal" | "classic";
+  width: number;
+  height: number;
+  background_color?: string;
+  accent_color?: string;
+  fields: TemplateFieldConfig[];
+}
+
+export interface EventTemplatesResponse {
+  event_id: string;
+  ticket_template_url: string | null;
+  ticket_config_json: TemplateConfig;
+  cert_template_url: string | null;
+  cert_config_json: TemplateConfig;
+}
+
+export interface TemplatePreviewResponse {
+  kind: "ticket" | "certificate";
+  values: Record<string, string>;
+  template_url: string | null;
+  config: TemplateConfig;
+  email_sent: boolean;
+  email_detail: string;
+}
+
+async function uploadMultipart<T>(path: string, formData: FormData): Promise<T> {
+  const token = getAccessToken();
+  const headers = new Headers();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers,
+    body: formData,
+  });
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      extractErrorMessage(parsed, `Upload failed (${response.status})`),
+      response.status,
+      parsed
+    );
+  }
+  return parsed as T;
+}
+
+export const ticketsApi = {
+  async list(eventId: string, includeInactive = false): Promise<EventTicket[]> {
+    const suffix = includeInactive ? "?include_inactive=true" : "";
+    return apiRequest<EventTicket[]>(
+      `/events/${encodeURIComponent(eventId)}/tickets${suffix}`,
+      { method: "GET", auth: includeInactive }
+    );
+  },
+
+  async create(eventId: string, payload: EventTicketInput): Promise<EventTicket> {
+    return apiRequest<EventTicket>(`/events/${encodeURIComponent(eventId)}/tickets`, {
+      method: "POST",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async update(
+    eventId: string,
+    ticketId: string,
+    payload: Partial<EventTicketInput>
+  ): Promise<EventTicket> {
+    return apiRequest<EventTicket>(
+      `/events/${encodeURIComponent(eventId)}/tickets/${encodeURIComponent(ticketId)}`,
+      { method: "PATCH", body: payload, auth: true }
+    );
+  },
+
+  async remove(eventId: string, ticketId: string): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>(
+      `/events/${encodeURIComponent(eventId)}/tickets/${encodeURIComponent(ticketId)}`,
+      { method: "DELETE", auth: true }
+    );
+  },
+};
+
+export const upiPoolApi = {
+  async list(eventId: string): Promise<EventUpiAccount[]> {
+    return apiRequest<EventUpiAccount[]>(
+      `/events/${encodeURIComponent(eventId)}/upi-accounts`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async create(eventId: string, payload: EventUpiAccountInput): Promise<EventUpiAccount> {
+    return apiRequest<EventUpiAccount>(
+      `/events/${encodeURIComponent(eventId)}/upi-accounts`,
+      { method: "POST", body: payload, auth: true }
+    );
+  },
+
+  async update(
+    eventId: string,
+    upiId: string,
+    payload: Partial<EventUpiAccountInput>
+  ): Promise<EventUpiAccount> {
+    return apiRequest<EventUpiAccount>(
+      `/events/${encodeURIComponent(eventId)}/upi-accounts/${encodeURIComponent(upiId)}`,
+      { method: "PATCH", body: payload, auth: true }
+    );
+  },
+
+  async remove(eventId: string, upiId: string): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>(
+      `/events/${encodeURIComponent(eventId)}/upi-accounts/${encodeURIComponent(upiId)}`,
+      { method: "DELETE", auth: true }
+    );
+  },
+};
+
+export const registrationsApi = {
+  async myTickets(eventId?: string): Promise<StudentRegistration[]> {
+    const suffix = eventId ? `?event_id=${encodeURIComponent(eventId)}` : "";
+    return apiRequest<StudentRegistration[]>(`/registrations/me${suffix}`, {
+      method: "GET",
+      auth: true,
+    });
+  },
+
+  async register(
+    eventId: string,
+    payload: { ticket_ids?: string[]; payment_note?: string; register_no?: string }
+  ): Promise<StudentRegistration[]> {
+    return apiRequest<StudentRegistration[]>(
+      `/events/${encodeURIComponent(eventId)}/register`,
+      { method: "POST", body: payload, auth: true }
+    );
+  },
+
+  async uploadScreenshot(
+    eventId: string,
+    file: File
+  ): Promise<{ url: string; storage_backend: string }> {
+    const formData = new FormData();
+    formData.append("file", file);
+    return uploadMultipart<{ url: string; storage_backend: string }>(
+      `/events/${encodeURIComponent(eventId)}/payments/upload-screenshot`,
+      formData
+    );
+  },
+
+  async submitPayment(
+    eventId: string,
+    payload: {
+      registration_ids: string[];
+      utr_number: string;
+      payment_screenshot_url?: string | null;
+      payment_note?: string;
+    }
+  ): Promise<StudentRegistration[]> {
+    return apiRequest<StudentRegistration[]>(
+      `/events/${encodeURIComponent(eventId)}/payments/submit`,
+      { method: "POST", body: payload, auth: true }
+    );
+  },
+
+  async verificationQueue(
+    eventId: string,
+    params?: { ticketId?: string; status?: string; search?: string }
+  ): Promise<PaymentQueueResponse> {
+    const query = new URLSearchParams();
+    if (params?.ticketId) query.set("ticket_id", params.ticketId);
+    if (params?.status) query.set("status", params.status);
+    if (params?.search) query.set("search", params.search);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return apiRequest<PaymentQueueResponse>(
+      `/events/${encodeURIComponent(eventId)}/verification-queue${suffix}`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async review(
+    eventId: string,
+    registrationId: string,
+    action: "approve_waitlist" | "reject_waitlist" | "verify_payment" | "reject_payment",
+    note = ""
+  ): Promise<StudentRegistration> {
+    return apiRequest<StudentRegistration>(
+      `/events/${encodeURIComponent(eventId)}/registrations/${encodeURIComponent(registrationId)}/review`,
+      { method: "POST", body: { action, note }, auth: true }
+    );
+  },
+};
+
+export const templatesApi = {
+  async get(eventId: string): Promise<EventTemplatesResponse> {
+    return apiRequest<EventTemplatesResponse>(
+      `/events/${encodeURIComponent(eventId)}/templates`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async update(
+    eventId: string,
+    payload: Partial<{
+      ticket_template_url: string | null;
+      ticket_config_json: TemplateConfig;
+      cert_template_url: string | null;
+      cert_config_json: TemplateConfig;
+    }>
+  ): Promise<EventTemplatesResponse> {
+    return apiRequest<EventTemplatesResponse>(
+      `/events/${encodeURIComponent(eventId)}/templates`,
+      { method: "PATCH", body: payload, auth: true }
+    );
+  },
+
+  async uploadBackground(
+    eventId: string,
+    kind: "ticket" | "certificate",
+    file: File
+  ): Promise<{ url: string; storage_backend: string }> {
+    const formData = new FormData();
+    formData.append("kind", kind);
+    formData.append("file", file);
+    return uploadMultipart<{ url: string; storage_backend: string }>(
+      `/events/${encodeURIComponent(eventId)}/templates/upload-background`,
+      formData
+    );
+  },
+
+  async preview(
+    eventId: string,
+    payload: {
+      kind: "ticket" | "certificate";
+      student_id?: string | null;
+      send_test_email?: boolean;
+      test_email?: string | null;
+    }
+  ): Promise<TemplatePreviewResponse> {
+    return apiRequest<TemplatePreviewResponse>(
+      `/events/${encodeURIComponent(eventId)}/templates/preview`,
+      { method: "POST", body: payload, auth: true }
+    );
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Phase 4 & 5: Attendance Scanner, Certificates, OD Letters & Reports
+// ---------------------------------------------------------------------------
+
+export async function apiDownloadBlob(
+  path: string,
+  retryOnUnauthorized = true
+): Promise<Blob> {
+  const headers = new Headers();
+  const token = getAccessToken();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "GET",
+    headers,
+  });
+  if (response.status === 401 && retryOnUnauthorized) {
+    const newAccess = await refreshAccessToken();
+    if (newAccess) {
+      return apiDownloadBlob(path, false);
+    }
+  }
+  if (!response.ok) {
+    const text = await response.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = text;
+      }
+    }
+    throw new ApiError(
+      extractErrorMessage(parsed, `Download failed (${response.status})`),
+      response.status,
+      parsed
+    );
+  }
+  return response.blob();
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export type ScanSessionMode = "auto" | "morning" | "afternoon";
+
+export interface AttendanceScanResponse {
+  registration_id: string;
+  student_name: string;
+  student_email: string;
+  student_phone: string;
+  student_register_no: string | null;
+  student_academic_label: string;
+  ticket_id: string | null;
+  ticket_name: string | null;
+  qr_token: string | null;
+  attendance_mode: AttendanceMode;
+  recorded_session: "single" | "morning" | "afternoon";
+  status: RegistrationStatus;
+  morning_scanned_at: string | null;
+  afternoon_scanned_at: string | null;
+  already_scanned: boolean;
+  outcome: "attended" | "partial" | "already_attended" | "already_scanned_session";
+  message: string;
+}
+
+export interface AttendanceEntry {
+  registration_id: string;
+  student_id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  register_no: string | null;
+  academic_label: string;
+  program_level: string | null;
+  department_name: string;
+  year_of_study: number | null;
+  ticket_id: string | null;
+  ticket_name: string | null;
+  qr_token: string | null;
+  status: RegistrationStatus;
+  morning_scanned_at: string | null;
+  afternoon_scanned_at: string | null;
+  certificate_sent_at: string | null;
+}
+
+export interface AttendanceRosterResponse {
+  event_id: string;
+  attendance_mode: AttendanceMode;
+  total_confirmed: number;
+  attended_count: number;
+  partial_count: number;
+  pending_scan_count: number;
+  morning_count: number;
+  afternoon_count: number;
+  tickets: EventTicket[];
+  entries: AttendanceEntry[];
+}
+
+export const attendanceApi = {
+  async roster(
+    eventId: string,
+    params?: { search?: string; ticketId?: string; status?: string }
+  ): Promise<AttendanceRosterResponse> {
+    const query = new URLSearchParams();
+    if (params?.search) query.set("search", params.search);
+    if (params?.ticketId) query.set("ticket_id", params.ticketId);
+    if (params?.status) query.set("status", params.status);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return apiRequest<AttendanceRosterResponse>(
+      `/events/${encodeURIComponent(eventId)}/attendance/roster${suffix}`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async scan(
+    eventId: string,
+    payload: {
+      qr_token?: string | null;
+      registration_id?: string | null;
+      session?: ScanSessionMode;
+      ticket_id?: string | null;
+      source?: "qr" | "manual";
+    }
+  ): Promise<AttendanceScanResponse> {
+    return apiRequest<AttendanceScanResponse>(
+      `/events/${encodeURIComponent(eventId)}/attendance/scan`,
+      { method: "POST", body: payload, auth: true }
+    );
+  },
+};
+
+export interface MyCertificateItem {
+  registration_id: string;
+  event_id: string;
+  event_slug: string;
+  event_title: string;
+  community_name: string;
+  event_start_at: string;
+  event_end_at: string;
+  ticket_name: string | null;
+  attendance_mode: AttendanceMode;
+  status: RegistrationStatus;
+  morning_scanned_at: string | null;
+  afternoon_scanned_at: string | null;
+  certificate_sent_at: string | null;
+  cert_id: string;
+  is_eligible: boolean;
+  ineligible_reason: string;
+}
+
+export interface CertificateRecipientStatus {
+  registration_id: string;
+  full_name: string;
+  email: string;
+  academic_label: string;
+  ticket_name: string | null;
+  cert_id: string;
+  certificate_sent_at: string | null;
+}
+
+export interface CertificateStatusResponse {
+  event_id: string;
+  attendance_mode: AttendanceMode;
+  total_attended: number;
+  total_partial: number;
+  total_sent: number;
+  remaining_unsent: number;
+  recipients: CertificateRecipientStatus[];
+}
+
+export interface CertificateBatchResponse {
+  event_id: string;
+  batch_size: number;
+  processed_count: number;
+  sent_count: number;
+  failed_count: number;
+  total_eligible: number;
+  total_sent: number;
+  remaining_count: number;
+  sent_emails: string[];
+  errors: { email: string; error: string }[];
+}
+
+export const certificatesApi = {
+  async myCertificates(): Promise<MyCertificateItem[]> {
+    return apiRequest<MyCertificateItem[]>("/certificates/me", {
+      method: "GET",
+      auth: true,
+    });
+  },
+
+  async downloadPdf(registrationId: string, filename?: string): Promise<void> {
+    const blob = await apiDownloadBlob(
+      `/certificates/${encodeURIComponent(registrationId)}/download`
+    );
+    triggerBlobDownload(blob, filename || `certificate-${registrationId.slice(0, 8)}.pdf`);
+  },
+
+  async eventStatus(eventId: string): Promise<CertificateStatusResponse> {
+    return apiRequest<CertificateStatusResponse>(
+      `/events/${encodeURIComponent(eventId)}/certificates/status`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async sendBatch(
+    eventId: string,
+    payload: { batch_size?: number; resend_already_sent?: boolean }
+  ): Promise<CertificateBatchResponse> {
+    return apiRequest<CertificateBatchResponse>(
+      `/events/${encodeURIComponent(eventId)}/certificates/send-batch`,
+      { method: "POST", body: payload, auth: true }
+    );
+  },
+};
+
+export interface OdStudentItem {
+  registration_id: string;
+  full_name: string;
+  register_no: string | null;
+  email: string;
+  phone: string;
+  ticket_name: string | null;
+  status: string;
+}
+
+export interface OdCohortGroup {
+  program_level: string;
+  year_of_study: number | null;
+  cohort_label: string;
+  students: OdStudentItem[];
+}
+
+export interface OdDepartmentGroup {
+  department_name: string;
+  department_slug: string;
+  attendee_count: number;
+  cohorts: OdCohortGroup[];
+}
+
+export interface OdLettersPreviewResponse {
+  event_id: string;
+  event_title: string;
+  community_name: string;
+  event_date_label: string;
+  venue: string;
+  attendance_mode: AttendanceMode;
+  total_attendees: number;
+  departments: OdDepartmentGroup[];
+}
+
+export const odLettersApi = {
+  async preview(eventId: string, department?: string): Promise<OdLettersPreviewResponse> {
+    const suffix = department ? `?department=${encodeURIComponent(department)}` : "";
+    return apiRequest<OdLettersPreviewResponse>(
+      `/events/${encodeURIComponent(eventId)}/od-letters/preview${suffix}`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async downloadPdf(
+    eventId: string,
+    eventSlug: string,
+    department?: string
+  ): Promise<void> {
+    const suffix = department ? `?department=${encodeURIComponent(department)}` : "";
+    const blob = await apiDownloadBlob(
+      `/events/${encodeURIComponent(eventId)}/od-letters/pdf${suffix}`
+    );
+    const part = department ? department.toLowerCase().replace(/\s+/g, "-") : "all-departments";
+    triggerBlobDownload(blob, `od-letters-${eventSlug}-${part}.pdf`);
+  },
+};
+
+export interface AttendanceBreakdown {
+  total_registered: number;
+  attended_count: number;
+  partial_count: number;
+  absent_count: number;
+  attendance_rate_pct: number;
+  by_department: {
+    department_name: string;
+    program_level: string;
+    year_of_study: number | null;
+    cohort_label: string;
+    count: number;
+  }[];
+  by_ticket: {
+    ticket_name: string;
+    registered: number;
+    attended: number;
+  }[];
+}
+
+export interface EventReportAnswers {
+  objectives?: string;
+  resource_person?: string;
+  resource_person_designation?: string;
+  session_summary?: string;
+  outcomes?: string;
+  follow_up_notes?: string;
+  [key: string]: string | undefined;
+}
+
+export interface EventReportResponse {
+  id: string | null;
+  event_id: string;
+  answers_json: EventReportAnswers;
+  photo_urls: string[];
+  generated_pdf_url: string | null;
+  updated_at: string | null;
+  attendance_breakdown: AttendanceBreakdown;
+}
+
+export const eventReportsApi = {
+  async get(eventId: string): Promise<EventReportResponse> {
+    return apiRequest<EventReportResponse>(
+      `/events/${encodeURIComponent(eventId)}/report`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async save(
+    eventId: string,
+    payload: { answers_json: EventReportAnswers; photo_urls: string[] }
+  ): Promise<EventReportResponse> {
+    return apiRequest<EventReportResponse>(
+      `/events/${encodeURIComponent(eventId)}/report`,
+      { method: "PUT", body: payload, auth: true }
+    );
+  },
+
+  async uploadPhoto(
+    eventId: string,
+    file: File
+  ): Promise<{ url: string; storage_backend: string }> {
+    const formData = new FormData();
+    formData.append("file", file);
+    return uploadMultipart<{ url: string; storage_backend: string }>(
+      `/events/${encodeURIComponent(eventId)}/report/upload-photo`,
+      formData
+    );
+  },
+
+  async downloadPdf(eventId: string, eventSlug: string): Promise<void> {
+    const blob = await apiDownloadBlob(
+      `/events/${encodeURIComponent(eventId)}/report/pdf`
+    );
+    triggerBlobDownload(blob, `event-report-${eventSlug}.pdf`);
+  },
+};

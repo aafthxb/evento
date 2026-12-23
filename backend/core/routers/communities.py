@@ -1,0 +1,247 @@
+"""Unified Communities router (departments & student clubs)."""
+from typing import Literal
+from uuid import UUID
+
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils.text import slugify
+from ninja import Router
+from ninja.errors import HttpError
+from ninja_jwt.authentication import JWTAuth
+
+from config.permissions import require_permission
+from core.models import Community, CommunityKind, Profile, Role, ScopeType, UserRole
+from core.schemas import (
+    CommunityCreateIn,
+    CommunityLeadershipIn,
+    CommunityOut,
+    CommunityUpdateIn,
+    MessageOut,
+    UserDirectoryOut,
+)
+
+router = Router(tags=["Communities"])
+
+
+def _serialize_community(comm: Community) -> CommunityOut:
+    return CommunityOut(
+        id=comm.id,
+        name=comm.name,
+        slug=comm.slug,
+        kind=comm.kind,
+        description=comm.description,
+        logo_url=comm.logo_url,
+        is_active=comm.is_active,
+        coordinator_id=comm.coordinator_id,
+        coordinator_name=comm.coordinator.full_name if comm.coordinator_id else None,
+        lead_user_ids=[str(uid) for uid in (comm.lead_user_ids or [])],
+        created_at=comm.created_at,
+        updated_at=comm.updated_at,
+    )
+
+
+def _sync_leadership_roles(comm: Community, coordinator_id: UUID | None, lead_ids: list[UUID]) -> None:
+    """Sync community-scoped coordinator/lead UserRole entries on handover."""
+    coord_slug = "hod" if comm.kind == CommunityKind.DEPARTMENT else "community_coordinator"
+    coord_role = Role.objects.filter(slug=coord_slug).first()
+    lead_role = Role.objects.filter(slug="community_lead").first()
+
+    if coord_role:
+        UserRole.objects.filter(
+            role=coord_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=comm.id,
+        ).delete()
+        if coordinator_id:
+            UserRole.objects.get_or_create(
+                user_id=coordinator_id,
+                role=coord_role,
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=comm.id,
+            )
+
+    if lead_role:
+        UserRole.objects.filter(
+            role=lead_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=comm.id,
+        ).delete()
+        for uid in lead_ids:
+            UserRole.objects.get_or_create(
+                user_id=uid,
+                role=lead_role,
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=comm.id,
+            )
+
+
+@router.get("/", response=list[CommunityOut])
+def list_communities(
+    request,
+    kind: Literal["department", "club"] | None = None,
+    active_only: bool = True,
+    search: str | None = None,
+):
+    qs = Community.objects.select_related("coordinator").all()
+    if kind:
+        qs = qs.filter(kind=kind)
+    if active_only:
+        qs = qs.filter(is_active=True)
+    if search:
+        term = search.strip()
+        qs = qs.filter(Q(name__icontains=term) | Q(slug__icontains=term) | Q(description__icontains=term))
+    return [_serialize_community(c) for c in qs]
+
+
+@router.get("/directory/users", response=list[UserDirectoryOut], auth=JWTAuth())
+@require_permission("communities.manage")
+def list_directory_users(request, search: str | None = None):
+    """Admin user directory helper for one-click community leadership handovers."""
+    qs = Profile.objects.filter(is_active=True).select_related("department").order_by("full_name", "email")
+    if search:
+        term = search.strip()
+        qs = qs.filter(Q(full_name__icontains=term) | Q(email__icontains=term))
+    return [
+        UserDirectoryOut(
+            id=u.id,
+            full_name=u.full_name,
+            email=u.email,
+            base_role=u.base_role,
+            department_name=u.department_name or (u.department.name if u.department_id else ""),
+        )
+        for u in qs[:100]
+    ]
+
+
+@router.get("/{slug_or_id}", response={200: CommunityOut, 404: MessageOut})
+def get_community(request, slug_or_id: str):
+    qs = Community.objects.select_related("coordinator")
+    comm = None
+    try:
+        comm_uuid = UUID(slug_or_id)
+        comm = qs.filter(id=comm_uuid).first()
+    except ValueError:
+        pass
+    if comm is None:
+        comm = qs.filter(slug=slug_or_id).first()
+    if comm is None:
+        return 404, {"detail": "Community not found."}
+    return 200, _serialize_community(comm)
+
+
+@router.post("/", response={201: CommunityOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@require_permission("communities.manage")
+def create_community(request, payload: CommunityCreateIn):
+    slug = (payload.slug or slugify(payload.name)).strip().lower()
+    if not slug:
+        return 400, {"detail": "A valid slug or name is required."}
+    if Community.objects.filter(Q(slug=slug) | Q(name__iexact=payload.name.strip())).exists():
+        return 409, {"detail": "A community with this name or slug already exists."}
+
+    coordinator = None
+    if payload.coordinator_id:
+        coordinator = Profile.objects.filter(id=payload.coordinator_id).first()
+        if coordinator is None:
+            return 400, {"detail": "Coordinator user not found."}
+
+    lead_ids: list[UUID] = []
+    if payload.lead_user_ids:
+        existing_ids = set(
+            Profile.objects.filter(id__in=payload.lead_user_ids).values_list("id", flat=True)
+        )
+        missing = [str(uid) for uid in payload.lead_user_ids if uid not in existing_ids]
+        if missing:
+            raise HttpError(400, f"Lead user(s) not found: {', '.join(missing)}")
+        lead_ids = list(dict.fromkeys(payload.lead_user_ids))
+
+    with transaction.atomic():
+        comm = Community.objects.create(
+            name=payload.name.strip(),
+            slug=slug,
+            kind=payload.kind,
+            description=payload.description.strip(),
+            logo_url=payload.logo_url or None,
+            is_active=payload.is_active,
+            coordinator=coordinator,
+            lead_user_ids=[str(uid) for uid in lead_ids],
+        )
+        _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
+
+    return 201, _serialize_community(comm)
+
+
+@router.patch("/{community_id}", response={200: CommunityOut, 409: MessageOut}, auth=JWTAuth())
+@require_permission("communities.manage")
+def update_community(request, community_id: UUID, payload: CommunityUpdateIn):
+    comm = get_object_or_404(Community, id=community_id)
+    data = payload.model_dump(exclude_unset=True)
+
+    if "name" in data and data["name"] is not None:
+        new_name = data["name"].strip()
+        if Community.objects.filter(name__iexact=new_name).exclude(id=comm.id).exists():
+            return 409, {"detail": "Another community already uses this name."}
+        comm.name = new_name
+    if "slug" in data and data["slug"] is not None:
+        new_slug = slugify(data["slug"])
+        if Community.objects.filter(slug=new_slug).exclude(id=comm.id).exists():
+            return 409, {"detail": "Another community already uses this slug."}
+        comm.slug = new_slug
+    if "kind" in data and data["kind"] is not None:
+        comm.kind = data["kind"]
+    if "description" in data and data["description"] is not None:
+        comm.description = data["description"].strip()
+    if "logo_url" in data:
+        comm.logo_url = data["logo_url"] or None
+    if "is_active" in data and data["is_active"] is not None:
+        comm.is_active = data["is_active"]
+
+    comm.save()
+    return 200, _serialize_community(comm)
+
+
+@router.post("/{community_id}/leadership", response={200: CommunityOut, 400: MessageOut}, auth=JWTAuth())
+@require_permission("communities.manage")
+def assign_leadership(request, community_id: UUID, payload: CommunityLeadershipIn):
+    """One-click annual handover for department HOD or club Coordinator & Leads (by UUID or email)."""
+    comm = get_object_or_404(Community, id=community_id)
+
+    coordinator = None
+    if payload.coordinator_id:
+        coordinator = Profile.objects.filter(id=payload.coordinator_id).first()
+        if coordinator is None:
+            return 400, {"detail": "Coordinator user not found."}
+    elif payload.coordinator_email:
+        coordinator = Profile.objects.filter(email__iexact=str(payload.coordinator_email).strip()).first()
+        if coordinator is None:
+            return 400, {"detail": f"No user found with email {payload.coordinator_email}."}
+
+    lead_ids: list[UUID] = []
+    if payload.lead_emails is not None:
+        normalized_emails = [str(e).strip().lower() for e in payload.lead_emails if str(e).strip()]
+        if normalized_emails:
+            found_users = list(Profile.objects.filter(email__in=normalized_emails))
+            found_emails = {u.email.lower() for u in found_users}
+            missing_emails = [e for e in normalized_emails if e not in found_emails]
+            if missing_emails:
+                return 400, {"detail": f"Lead user(s) not found: {', '.join(missing_emails)}"}
+            lead_ids.extend(u.id for u in found_users)
+
+    if payload.lead_user_ids:
+        existing_ids = set(
+            Profile.objects.filter(id__in=payload.lead_user_ids).values_list("id", flat=True)
+        )
+        missing = [str(uid) for uid in payload.lead_user_ids if uid not in existing_ids]
+        if missing:
+            return 400, {"detail": f"Lead user(s) not found: {', '.join(missing)}"}
+        lead_ids.extend(payload.lead_user_ids)
+
+    lead_ids = list(dict.fromkeys(lead_ids))
+
+    with transaction.atomic():
+        comm.coordinator = coordinator
+        comm.lead_user_ids = [str(uid) for uid in lead_ids]
+        comm.save(update_fields=["coordinator", "lead_user_ids", "updated_at"])
+        _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
+
+    return 200, _serialize_community(comm)

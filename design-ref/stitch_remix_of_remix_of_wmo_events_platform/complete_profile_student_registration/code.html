@@ -1,0 +1,282 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Complete Your Profile — WMO Events</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1D4ED8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1E40AF',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1D4ED8',
+        'surface-canvas': '#EAF2FF',
+        'surface': '#F8FBFF',
+        'surface-subtle': '#E2EDFF',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#475569',
+        'on-surface-muted': '#506078',
+        'border-subtle': '#C7DBFA',
+        'border-sidebar': '#C7DBFA',
+        'border-footer': '#DCE8FC',
+        'border-strong': '#93C5FD',
+        'status-live': '#15803D',
+        'status-live-bg': '#ECFDF5',
+        'status-warning': '#B45309',
+        'status-warning-bg': '#FFFBEB',
+        'status-danger': '#BE123C',
+        'status-danger-bg': '#FFF1F2',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #EAF2FF;
+      background-image:
+        radial-gradient(at 10% 15%, rgba(96, 165, 250, 0.36) 0px, transparent 52%),
+        radial-gradient(at 88% 12%, rgba(56, 189, 248, 0.30) 0px, transparent 48%),
+        radial-gradient(at 78% 85%, rgba(37, 99, 235, 0.24) 0px, transparent 52%),
+        radial-gradient(at 18% 88%, rgba(147, 197, 253, 0.38) 0px, transparent 50%);
+      background-attachment: fixed;
+    }
+    aside.w-\[240px\],
+    #upi-payment-drawer {
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.72) 0%, rgba(235, 244, 255, 0.56) 100%) !important;
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border-color: rgba(255, 255, 255, 0.78) !important;
+      box-shadow: 4px 0 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    section.bg-surface,
+    article.bg-surface,
+    aside.bg-surface,
+    div.bg-surface,
+    form.bg-surface {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.76) 0%, rgba(235, 244, 255, 0.58) 100%) !important;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border-color: rgba(255, 255, 255, 0.82) !important;
+      box-shadow: 0 8px 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    }
+    input.bg-surface,
+    select.bg-surface,
+    textarea.bg-surface,
+    button.bg-surface,
+    a.bg-surface,
+    span.bg-surface {
+      background: rgba(255, 255, 255, 0.72) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+      border-color: rgba(191, 219, 254, 0.85) !important;
+      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    .bg-surface-subtle {
+      background-color: rgba(219, 234, 254, 0.52) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+    }
+    main .bg-surface-canvas,
+    footer.bg-surface-canvas {
+      background-color: rgba(239, 246, 255, 0.48) !important;
+    }
+  </style>
+</head>
+<body class="bg-surface-canvas text-on-surface font-body antialiased">
+
+  <main class="min-h-[1024px] w-full flex flex-col items-center justify-center px-6 py-10" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <section class="w-full max-w-lg bg-surface border border-border-subtle rounded-md p-8 flex flex-col gap-6">
+
+      <!-- Top Header -->
+      <header class="flex flex-col gap-1.5">
+        <span class="font-headline text-headline-md text-primary tracking-tight" data-design-text-token="headline-md">WMO Events</span>
+        <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">Complete your profile</h1>
+        <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">Takes 20 seconds — no register number required.</p>
+      </header>
+
+      <!-- Optional Photo Upload Row -->
+      <div class="flex items-center gap-4">
+        <div class="w-14 h-14 rounded-full bg-surface-subtle border border-border-strong flex items-center justify-center shrink-0">
+          <i data-lucide="user" class="w-6 h-6 text-on-surface-muted" aria-hidden="true"></i>
+        </div>
+        <div class="flex flex-col items-start gap-1">
+          <button type="button" class="px-3 py-1.5 rounded border border-border-subtle bg-surface text-on-surface hover:border-primary hover:text-primary font-label text-label-sm transition-colors">
+            Upload Photo (Optional)
+          </button>
+          <span class="font-body text-label-sm text-on-surface-muted" data-design-text-token="label-sm">JPG or PNG · max 2MB</span>
+        </div>
+      </div>
+
+      <!-- Profile Form -->
+      <form class="flex flex-col gap-4" onsubmit="return false;">
+        <!-- Full Name -->
+        <div class="flex flex-col gap-1.5">
+          <label for="full-name" class="font-label text-label-md text-on-surface" data-design-text-token="label-md">
+            Full Name <span class="text-status-danger">*</span>
+          </label>
+          <input id="full-name" type="text" required value="Aafthab Rahman" placeholder="Enter your full name" class="h-10 px-3 rounded border border-border-subtle bg-surface font-body text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+        </div>
+
+        <!-- Email Address & Phone Number -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="flex flex-col gap-1.5">
+            <label for="email-address" class="font-label text-label-md text-on-surface" data-design-text-token="label-md">
+              Email Address <span class="text-status-danger">*</span>
+            </label>
+            <input id="email-address" type="email" required value="aafthab.bca@wmocollege.ac.in" class="h-10 px-3 rounded border border-border-subtle bg-surface-canvas font-body text-body-sm text-on-surface-secondary focus:border-primary focus:ring-1 focus:ring-primary">
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <label for="phone-number" class="font-label text-label-md text-on-surface" data-design-text-token="label-md">
+              Phone Number <span class="text-status-danger">*</span>
+            </label>
+            <input id="phone-number" type="tel" required value="+91 98470 11223" class="h-10 px-3 rounded border border-border-subtle bg-surface font-mono text-mono-sm text-on-surface tabular-nums focus:border-primary focus:ring-1 focus:ring-primary">
+          </div>
+        </div>
+
+        <!-- Program Level (Segmented Toggle Switch) -->
+        <div class="flex flex-col gap-1.5">
+          <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Program Level</span>
+          <div role="radiogroup" aria-label="Program Level" class="grid grid-cols-2 p-1 rounded bg-surface-subtle border border-border-subtle gap-1">
+            <button type="button" id="prog-ug" role="radio" aria-checked="true" class="prog-btn py-2 rounded-sm bg-primary-container text-primary font-label text-label-md transition-colors">
+              UG
+            </button>
+            <button type="button" id="prog-pg" role="radio" aria-checked="false" class="prog-btn py-2 rounded-sm text-on-surface-secondary hover:text-on-surface font-label text-label-md transition-colors">
+              PG
+            </button>
+          </div>
+        </div>
+
+        <!-- Department & Year of Study -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="flex flex-col gap-1.5">
+            <label for="department-select" class="font-label text-label-md text-on-surface" data-design-text-token="label-md">
+              Department <span class="text-status-danger">*</span>
+            </label>
+            <select id="department-select" required class="h-10 px-3 rounded border border-border-subtle bg-surface font-body text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+              <option selected>BCA</option>
+              <option>B.Com</option>
+              <option>B.Sc CS</option>
+              <option>BA English</option>
+              <option>Physics</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <label for="year-select" class="font-label text-label-md text-on-surface" data-design-text-token="label-md">
+              Year of Study <span class="text-status-danger">*</span>
+            </label>
+            <select id="year-select" required class="h-10 px-3 rounded border border-border-subtle bg-surface font-body text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+              <option>1st Year</option>
+              <option>2nd Year</option>
+              <option selected>3rd Year</option>
+              <option>4th Year</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Primary Action -->
+        <div class="pt-2">
+          <button type="submit" class="w-full py-2.5 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-colors">
+            Save &amp; Continue →
+          </button>
+        </div>
+      </form>
+
+      <!-- Muted Footer Note -->
+      <p class="font-body text-body-sm text-on-surface-muted text-center border-t border-border-footer pt-4" data-design-text-token="body-sm">
+        Register number is not required for signup. Organizers may request it only if needed for official records.
+      </p>
+
+    </section>
+  </main>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+
+      const ugBtn = document.getElementById('prog-ug');
+      const pgBtn = document.getElementById('prog-pg');
+      const yearSelect = document.getElementById('year-select');
+
+      const yearsByLevel = {
+        UG: ['1st Year', '2nd Year', '3rd Year', '4th Year'],
+        PG: ['1st Year', '2nd Year']
+      };
+
+      const setLevel = (level) => {
+        const isUG = level === 'UG';
+        ugBtn.setAttribute('aria-checked', String(isUG));
+        pgBtn.setAttribute('aria-checked', String(!isUG));
+
+        ugBtn.classList.toggle('bg-primary-container', isUG);
+        ugBtn.classList.toggle('text-primary', isUG);
+        ugBtn.classList.toggle('text-on-surface-secondary', !isUG);
+
+        pgBtn.classList.toggle('bg-primary-container', !isUG);
+        pgBtn.classList.toggle('text-primary', !isUG);
+        pgBtn.classList.toggle('text-on-surface-secondary', isUG);
+
+        yearSelect.innerHTML = yearsByLevel[level]
+          .map((y, idx) => `<option${idx === 0 ? ' selected' : ''}>${y}</option>`)
+          .join('');
+      };
+
+      ugBtn.addEventListener('click', () => setLevel('UG'));
+      pgBtn.addEventListener('click', () => setLevel('PG'));
+    });
+  </script>
+
+
+</body></html>

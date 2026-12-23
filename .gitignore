@@ -1,0 +1,29 @@
+# Environment variables
+.env
+.env.local
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Next.js build & TypeScript cache
+.next/
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+
+# Python & Django
+__pycache__/
+*.py[cod]
+*$py.class
+backend/.venv/
+.venv/
+venv/
+backend/db.sqlite3
+*.sqlite3
+
+# OS & Editor
+.DS_Store
+Thumbs.db

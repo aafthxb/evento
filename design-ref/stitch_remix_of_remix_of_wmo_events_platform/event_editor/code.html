@@ -1,0 +1,522 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Event Editor — WMO Events</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1D4ED8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1E40AF',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1D4ED8',
+        'surface-canvas': '#EAF2FF',
+        'surface': '#F8FBFF',
+        'surface-subtle': '#E2EDFF',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#475569',
+        'on-surface-muted': '#506078',
+        'border-subtle': '#C7DBFA',
+        'border-sidebar': '#C7DBFA',
+        'border-footer': '#DCE8FC',
+        'border-strong': '#93C5FD',
+        'status-live': '#15803D',
+        'status-live-bg': '#ECFDF5',
+        'status-warning': '#B45309',
+        'status-warning-bg': '#FFFBEB',
+        'status-danger': '#BE123C',
+        'status-danger-bg': '#FFF1F2',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background-color: #EAF2FF;
+      background-image:
+        radial-gradient(at 10% 15%, rgba(96, 165, 250, 0.36) 0px, transparent 52%),
+        radial-gradient(at 88% 12%, rgba(56, 189, 248, 0.30) 0px, transparent 48%),
+        radial-gradient(at 78% 85%, rgba(37, 99, 235, 0.24) 0px, transparent 52%),
+        radial-gradient(at 18% 88%, rgba(147, 197, 253, 0.38) 0px, transparent 50%);
+      background-attachment: fixed;
+    }
+    aside.w-\[240px\] {
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.72) 0%, rgba(235, 244, 255, 0.56) 100%) !important;
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border-color: rgba(255, 255, 255, 0.78) !important;
+      box-shadow: 4px 0 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    section.bg-surface,
+    article.bg-surface,
+    aside.bg-surface,
+    div.bg-surface,
+    form.bg-surface {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.76) 0%, rgba(235, 244, 255, 0.58) 100%) !important;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      border-color: rgba(255, 255, 255, 0.82) !important;
+      box-shadow: 0 8px 28px rgba(29, 78, 216, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    }
+    input.bg-surface,
+    select.bg-surface,
+    textarea.bg-surface,
+    button.bg-surface,
+    a.bg-surface,
+    span.bg-surface {
+      background: rgba(255, 255, 255, 0.72) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+      border-color: rgba(191, 219, 254, 0.85) !important;
+      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+    .bg-surface-subtle {
+      background-color: rgba(219, 234, 254, 0.52) !important;
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+    }
+    main .bg-surface-canvas,
+    footer.bg-surface-canvas {
+      background-color: rgba(239, 246, 255, 0.48) !important;
+    }
+  </style>
+</head>
+<body class="bg-surface-canvas text-on-surface font-body antialiased">
+
+  <div class="flex h-[1024px] overflow-hidden w-full" data-stitch-vh="h-[1024px]===h-screen">
+    <!-- Fixed Left Sidebar (240px) -->
+    <aside class="w-[240px] h-[1024px] shrink-0 overflow-hidden flex flex-col justify-between bg-surface border-r border-border-sidebar" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="flex flex-col">
+        <div class="px-gutter-lg pt-gutter-xl pb-gutter-lg flex flex-col gap-0.5">
+          <span class="font-headline text-headline-md text-on-surface leading-tight" data-design-text-token="headline-md">WMO Events</span>
+          <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Muttil, Wayanad</span>
+        </div>
+
+        <div class="px-gutter-lg pb-gutter-lg">
+          <button type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors">
+            <i data-lucide="plus" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">New Event</span>
+          </button>
+        </div>
+
+        <nav aria-label="Main navigation" class="px-gutter-md flex flex-col gap-1">
+          <a href="#dashboard" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#explore" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="compass" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Explore Events</span>
+          </a>
+          <a href="#tickets" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="ticket" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">My Tickets</span>
+          </a>
+          <a href="#certificates" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="award" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Certificates</span>
+          </a>
+
+          <hr class="my-2 border-t border-border-sidebar">
+
+          <a href="#managed" aria-current="page" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded bg-primary-container text-primary transition-colors">
+            <i data-lucide="calendar-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Managed Events</span>
+          </a>
+          <a href="#approvals" class="flex items-center justify-between px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <span class="flex items-center gap-gutter-md">
+              <i data-lucide="shield-check" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+              <span class="font-label text-label-lg" data-design-text-token="label-lg">Approval Queue</span>
+            </span>
+            <span class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm tabular-nums" data-design-text-token="label-sm">3</span>
+          </a>
+          <a href="#communities" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded text-on-surface-secondary hover:bg-surface-canvas hover:text-on-surface transition-colors">
+            <i data-lucide="users" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Communities &amp; Roles</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="border-t border-border-sidebar p-3 mt-auto">
+        <button type="button" aria-label="Account menu for Aafthab Rahman" class="w-full flex items-center justify-between gap-1.5 rounded py-0.5 hover:bg-surface-canvas transition-colors text-left">
+          <span class="flex items-center gap-2 min-w-0">
+            <img src="images/image_1.png" alt="Aafthab Rahman" class="w-8 h-8 rounded-full object-cover border border-border-subtle shrink-0">
+            <span class="flex flex-col min-w-0">
+              <span class="font-label text-label-md text-on-surface leading-tight whitespace-nowrap" data-design-text-token="label-md">Aafthab Rahman</span>
+              <span class="font-body text-[10.5px] text-on-surface-muted leading-tight whitespace-nowrap">Community Lead · BCA Sem 5</span>
+            </span>
+          </span>
+          <i data-lucide="chevrons-up-down" class="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Scrollable Main Pane -->
+    <main class="flex-1 h-[1024px] overflow-y-auto bg-transparent" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="max-w-6xl mx-auto px-8 py-8 flex flex-col gap-6">
+
+        <!-- Header -->
+        <header class="flex flex-col gap-1">
+          <span class="font-mono text-mono-sm text-primary" data-design-text-token="mono-sm">/manage/techfest-2026</span>
+          <div class="flex items-center justify-between gap-4">
+            <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">TechFest 2026: Full-Stack &amp; AI Summit</h1>
+            <span class="px-2.5 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm shrink-0">Published</span>
+          </div>
+        </header>
+
+        <!-- Management Sub-Tabs -->
+        <div role="tablist" aria-label="Event management sections" class="flex flex-wrap items-center gap-1 border-b border-border-subtle">
+          <button role="tab" aria-selected="false" class="px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Overview</button>
+          <button role="tab" aria-selected="true" class="px-3 py-2.5 border-b-2 border-primary font-label text-label-md text-primary whitespace-nowrap">Edit Event</button>
+          <button role="tab" aria-selected="false" class="px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Guests</button>
+          <button role="tab" aria-selected="false" class="px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Payments &amp; Waitlist</button>
+          <button role="tab" aria-selected="false" class="px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Team &amp; Collaborators</button>
+          <button role="tab" aria-selected="false" class="px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">Ticket &amp; Cert Builder</button>
+          <button role="tab" aria-selected="false" class="px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">QR Scanner</button>
+          <button role="tab" aria-selected="false" class="px-3 py-2.5 border-b-2 border-transparent font-label text-label-md text-on-surface-secondary hover:text-on-surface whitespace-nowrap">OD Letters &amp; Report</button>
+        </div>
+
+        <!-- MakeMyPass-style 2-Column Layout -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+          <!-- Left Column (Media, Slug, Schedule, Venue) -->
+          <div class="lg:col-span-5 flex flex-col gap-5">
+            <!-- Media Dropzones -->
+            <section class="bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-4">
+              <div class="flex flex-col gap-1.5">
+                <span class="font-label text-label-md text-on-surface">Event Banner (16:9)</span>
+                <div class="relative aspect-video rounded overflow-hidden border border-border-subtle bg-surface-subtle">
+                  <img src="images/image_2.png" alt="Current event banner" class="w-full h-full object-cover">
+                </div>
+              </div>
+              <div class="flex items-center gap-3">
+                <div class="w-14 h-14 rounded border border-dashed border-border-strong bg-surface-canvas flex items-center justify-center shrink-0">
+                  <i data-lucide="image-plus" class="w-5 h-5 text-on-surface-muted" aria-hidden="true"></i>
+                </div>
+                <div class="flex flex-col">
+                  <span class="font-label text-label-sm text-on-surface">Community Logo</span>
+                  <span class="font-body text-label-sm text-on-surface-muted">Upload square PNG/JPG</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- Custom Slug & Schedule -->
+            <section class="bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-4">
+              <div class="flex flex-col gap-1.5">
+                <label for="slug-input" class="font-label text-label-md text-on-surface">Custom URL Slug</label>
+                <div class="flex items-center rounded border border-border-subtle bg-surface-canvas overflow-hidden">
+                  <span class="px-2.5 font-mono text-mono-sm text-on-surface-muted border-r border-border-subtle">/events/</span>
+                  <input id="slug-input" type="text" value="techfest-2026" class="w-full h-9 px-2.5 bg-surface border-0 font-mono text-mono-sm text-on-surface focus:ring-0">
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-on-surface-secondary">Starts</label>
+                  <input type="text" value="Dec 28, 09:00 AM" class="h-9 px-2.5 rounded border border-border-subtle font-body text-body-sm text-on-surface tabular-nums">
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-on-surface-secondary">Ends</label>
+                  <input type="text" value="Dec 28, 04:30 PM" class="h-9 px-2.5 rounded border border-border-subtle font-body text-body-sm text-on-surface tabular-nums">
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between text-body-sm text-on-surface-muted">
+                <span>Timezone: <strong class="text-on-surface">Asia/Kolkata (IST)</strong></span>
+                <span>Reg closes: Dec 27</span>
+              </div>
+            </section>
+
+            <!-- Campus Venue & Mode -->
+            <section class="bg-surface border border-border-subtle rounded-md p-4 flex flex-col gap-3">
+              <div class="flex items-center justify-between">
+                <span class="font-label text-label-md text-on-surface">Event Mode</span>
+                <div class="inline-flex p-0.5 rounded bg-surface-subtle border border-border-subtle">
+                  <button type="button" class="px-2.5 py-1 rounded-sm bg-surface text-on-surface font-label text-label-sm">In-person</button>
+                  <button type="button" class="px-2.5 py-1 rounded-sm text-on-surface-secondary font-label text-label-sm">Online</button>
+                </div>
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <label for="venue-select" class="font-label text-label-md text-on-surface">Campus Venue</label>
+                <select id="venue-select" class="h-9 px-3 rounded border border-border-subtle bg-surface font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                  <option selected>Main Auditorium</option>
+                  <option>Seminar Hall</option>
+                  <option>Computer Lab 2</option>
+                  <option>Open Stage</option>
+                  <option>Other</option>
+                </select>
+              </div>
+            </section>
+          </div>
+
+          <!-- Right Column (Details, Tiptap, Toggles, Multi-UPI Pool, Delete) -->
+          <div class="lg:col-span-7 flex flex-col gap-5">
+            <section class="bg-surface border border-border-subtle rounded-md p-5 flex flex-col gap-4">
+              <div class="flex flex-col gap-1.5">
+                <label for="title-input" class="font-label text-label-md text-on-surface">Event Title</label>
+                <input id="title-input" type="text" value="TechFest 2026: Full-Stack &amp; AI Summit" class="h-10 px-3 rounded border border-border-subtle font-headline text-headline-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+              </div>
+
+              <!-- Tiptap Rich-Text Editor -->
+              <div class="flex flex-col gap-1.5">
+                <span class="font-label text-label-md text-on-surface">Description (Tiptap Rich Text)</span>
+                <div class="border border-border-subtle rounded overflow-hidden">
+                  <div class="px-3 py-2 bg-surface-canvas border-b border-border-subtle flex items-center gap-3 text-on-surface-secondary">
+                    <button type="button" aria-label="Bold" class="font-headline text-label-md hover:text-on-surface">B</button>
+                    <button type="button" aria-label="Italic" class="italic font-body text-label-md hover:text-on-surface">I</button>
+                    <button type="button" aria-label="Heading" class="font-label text-label-md hover:text-on-surface">H2</button>
+                    <button type="button" aria-label="Bullet list" class="hover:text-on-surface"><i data-lucide="list" class="w-4 h-4" aria-hidden="true"></i></button>
+                    <button type="button" aria-label="Link" class="hover:text-on-surface"><i data-lucide="link" class="w-4 h-4" aria-hidden="true"></i></button>
+                  </div>
+                  <div class="p-3 bg-surface font-body text-body-sm text-on-surface-secondary min-h-[96px]">
+                    Join 100+ student builders from WMO Arts &amp; Science College for a full-day hands-on summit covering Next.js App Router, Django Ninja APIs, and applied LLM workflows.
+                  </div>
+                </div>
+              </div>
+
+              <!-- Social Links -->
+              <div class="grid grid-cols-2 gap-3">
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-on-surface-secondary">WhatsApp Group URL</label>
+                  <input type="text" value="https://chat.whatsapp.com/wmo-tf26" class="h-9 px-2.5 rounded border border-border-subtle font-body text-body-sm text-on-surface">
+                </div>
+                <div class="flex flex-col gap-1">
+                  <label class="font-label text-label-sm text-on-surface-secondary">Coordinator Contact</label>
+                  <input type="text" value="+91 98470 11223" class="h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface">
+                </div>
+              </div>
+            </section>
+
+            <!-- Registration Controls -->
+            <section class="bg-surface border border-border-subtle rounded-md p-5 flex flex-col gap-3">
+              <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Registration &amp; Attendance Controls</h2>
+              <div class="flex flex-wrap items-end justify-between gap-4">
+                <div class="flex flex-col gap-1 w-24">
+                  <label for="capacity-input" class="font-label text-label-sm text-on-surface-secondary">Capacity</label>
+                  <input id="capacity-input" type="number" value="100" class="h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface">
+                </div>
+                <div class="flex flex-wrap items-center gap-x-5 gap-y-2 pb-1.5">
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="waitlisting-toggle" role="switch" aria-checked="false" aria-labelledby="waitlisting-label" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-border-strong transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1">
+                      <span class="pointer-events-none inline-block h-4 w-4 translate-x-0 rounded-full bg-white shadow-sm transition duration-150"></span>
+                    </button>
+                    <span id="waitlisting-label" class="font-label text-label-sm text-on-surface cursor-pointer">Waitlisting</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="dual-session-toggle" role="switch" aria-checked="true" aria-labelledby="dual-session-label" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1">
+                      <span class="pointer-events-none inline-block h-4 w-4 translate-x-4 rounded-full bg-white shadow-sm transition duration-150"></span>
+                    </button>
+                    <span id="dual-session-label" class="font-label text-label-sm text-on-surface cursor-pointer">Dual-session</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="close-reg-toggle" role="switch" aria-checked="false" aria-labelledby="close-reg-label" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-border-strong transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1">
+                      <span class="pointer-events-none inline-block h-4 w-4 translate-x-0 rounded-full bg-white shadow-sm transition duration-150"></span>
+                    </button>
+                    <span id="close-reg-label" class="font-label text-label-sm text-on-surface cursor-pointer">Close reg</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="paid-event-toggle" role="switch" aria-checked="true" aria-labelledby="paid-event-label" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1">
+                      <span class="pointer-events-none inline-block h-4 w-4 translate-x-4 rounded-full bg-white shadow-sm transition duration-150"></span>
+                    </button>
+                    <span id="paid-event-label" class="font-label text-label-sm text-on-surface cursor-pointer">Paid Event</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Payments & Tickets (Conditionally revealed when Paid Event is ON) -->
+            <section id="payments-tickets-section" class="bg-surface border border-border-subtle rounded-md p-5 flex flex-col gap-5">
+              <div class="flex flex-col gap-0.5">
+                <h2 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Payments &amp; Tickets</h2>
+                <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Shown only when Paid Event is enabled</p>
+              </div>
+
+              <!-- Multiple Competitions / Ticket Tiers -->
+              <div class="flex flex-col gap-3">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div class="flex items-center gap-2.5">
+                    <button type="button" id="multi-tiers-toggle" role="switch" aria-checked="true" aria-labelledby="multi-tiers-label" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-primary transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1">
+                      <span class="pointer-events-none inline-block h-4 w-4 translate-x-4 rounded-full bg-white shadow-sm transition duration-150"></span>
+                    </button>
+                    <span id="multi-tiers-label" class="font-label text-label-md text-on-surface cursor-pointer">Multiple competitions / ticket types</span>
+                  </div>
+                  <button type="button" class="px-2.5 py-1.5 rounded font-label text-label-sm text-primary hover:bg-primary-container transition-colors">+ Add Competition / Ticket</button>
+                </div>
+
+                <div id="ticket-tiers-list" class="flex flex-col gap-2">
+                  <div class="grid grid-cols-12 gap-2 px-0.5 font-label text-label-sm text-on-surface-muted">
+                    <span class="col-span-5">Name</span>
+                    <span class="col-span-2">Fee</span>
+                    <span class="col-span-2">Seats</span>
+                    <span class="col-span-3">Participation</span>
+                  </div>
+                  <div class="grid grid-cols-12 gap-2 items-center">
+                    <input type="text" aria-label="Competition 1 name" value="Coding Contest" class="col-span-5 h-9 px-2.5 rounded border border-border-subtle font-body text-body-sm text-on-surface">
+                    <input type="text" aria-label="Competition 1 fee" value="₹100" class="col-span-2 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface tabular-nums">
+                    <input type="text" aria-label="Competition 1 seats" value="40 seats" class="col-span-2 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface-secondary tabular-nums">
+                    <select aria-label="Competition 1 participation" class="col-span-3 h-9 px-2 rounded border border-border-subtle bg-surface font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                      <option selected>Solo</option>
+                      <option>Team (2)</option>
+                      <option>Team (3)</option>
+                      <option>Team (4)</option>
+                    </select>
+                  </div>
+                  <div class="grid grid-cols-12 gap-2 items-center">
+                    <input type="text" aria-label="Competition 2 name" value="UI/UX Sprint" class="col-span-5 h-9 px-2.5 rounded border border-border-subtle font-body text-body-sm text-on-surface">
+                    <input type="text" aria-label="Competition 2 fee" value="₹50" class="col-span-2 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface tabular-nums">
+                    <input type="text" aria-label="Competition 2 seats" value="30 seats" class="col-span-2 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface-secondary tabular-nums">
+                    <select aria-label="Competition 2 participation" class="col-span-3 h-9 px-2 rounded border border-border-subtle bg-surface font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                      <option>Solo</option>
+                      <option selected>Team (2)</option>
+                      <option>Team (3)</option>
+                      <option>Team (4)</option>
+                    </select>
+                  </div>
+                  <div class="grid grid-cols-12 gap-2 items-center">
+                    <input type="text" aria-label="Competition 3 name" value="Tech Quiz" class="col-span-5 h-9 px-2.5 rounded border border-border-subtle font-body text-body-sm text-on-surface">
+                    <input type="text" aria-label="Competition 3 fee" value="Free" class="col-span-2 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-status-live tabular-nums">
+                    <input type="text" aria-label="Competition 3 seats" value="60 seats" class="col-span-2 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface-secondary tabular-nums">
+                    <select aria-label="Competition 3 participation" class="col-span-3 h-9 px-2 rounded border border-border-subtle bg-surface font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                      <option>Solo</option>
+                      <option selected>Team (2)</option>
+                      <option>Team (3)</option>
+                      <option>Team (4)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <hr class="border-t border-border-subtle">
+
+              <!-- Shared Multi-UPI Round-Robin Pool Builder -->
+              <div class="flex flex-col gap-3">
+                <div class="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">Multi-UPI Round-Robin Pool</h3>
+                    <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Rotates incoming payments across organizer UPI IDs (18/day cap).</p>
+                  </div>
+                  <button type="button" class="px-3 py-1.5 rounded border border-border-subtle bg-surface-canvas font-label text-label-sm text-primary hover:border-primary shrink-0">+ Add UPI</button>
+                </div>
+                <div class="flex flex-col gap-2">
+                  <div class="grid grid-cols-12 gap-2 items-center">
+                    <input type="text" value="Pool #1 · Farhan" class="col-span-4 h-9 px-2.5 rounded border border-border-subtle font-body text-body-sm">
+                    <input type="text" value="farhan.wmo@okaxis" class="col-span-5 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm">
+                    <input type="text" value="18 / day" class="col-span-3 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface-muted">
+                  </div>
+                  <div class="grid grid-cols-12 gap-2 items-center">
+                    <input type="text" value="Pool #2 · Aafthab" class="col-span-4 h-9 px-2.5 rounded border border-border-subtle font-body text-body-sm">
+                    <input type="text" value="aafthab.wmo@okicici" class="col-span-5 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm">
+                    <input type="text" value="18 / day" class="col-span-3 h-9 px-2.5 rounded border border-border-subtle font-mono text-mono-sm text-on-surface-muted">
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Delete Event -->
+            <div class="flex items-center justify-between bg-surface border border-border-subtle rounded-md px-5 py-3">
+              <span class="font-body text-body-sm text-on-surface-secondary">Permanently remove this event and archive registrations.</span>
+              <button type="button" class="px-3 py-1.5 rounded border border-border-subtle bg-status-danger-bg text-status-danger font-label text-label-sm hover:opacity-90">Delete Event</button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Bottom Action Bar -->
+        <div class="flex items-center justify-end gap-3 pt-4 border-t border-border-subtle">
+          <button type="button" class="px-4 py-2 rounded border border-border-subtle bg-surface text-on-surface-secondary hover:text-on-surface font-label text-label-md">Save Draft</button>
+          <button type="button" class="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md">Publish Changes</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+
+      const bindSwitch = (btnId, labelId, targetId) => {
+        const btn = document.getElementById(btnId);
+        const label = document.getElementById(labelId);
+        const target = targetId ? document.getElementById(targetId) : null;
+        if (!btn) return;
+
+        const toggle = () => {
+          const next = btn.getAttribute('aria-checked') !== 'true';
+          btn.setAttribute('aria-checked', String(next));
+          btn.classList.toggle('bg-primary', next);
+          btn.classList.toggle('bg-border-strong', !next);
+          const knob = btn.querySelector('span');
+          if (knob) {
+            knob.classList.toggle('translate-x-4', next);
+            knob.classList.toggle('translate-x-0', !next);
+          }
+          if (target) target.hidden = !next;
+        };
+
+        btn.addEventListener('click', toggle);
+        if (label) label.addEventListener('click', toggle);
+      };
+
+      bindSwitch('waitlisting-toggle', 'waitlisting-label');
+      bindSwitch('dual-session-toggle', 'dual-session-label');
+      bindSwitch('close-reg-toggle', 'close-reg-label');
+      bindSwitch('paid-event-toggle', 'paid-event-label', 'payments-tickets-section');
+      bindSwitch('multi-tiers-toggle', 'multi-tiers-label', 'ticket-tiers-list');
+    });
+  </script>
+
+
+</body></html>

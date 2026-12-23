@@ -1,0 +1,67 @@
+import type { Metadata, Viewport } from "next";
+import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import type { CSSProperties, ReactNode } from "react";
+
+import { BRAND } from "@/config/brand";
+import "./globals.css";
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-plus-jakarta",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["500"],
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
+
+export const metadata: Metadata = {
+  title: {
+    default: `${BRAND.name} — ${BRAND.tagline}`,
+    template: `%s — ${BRAND.name}`,
+  },
+  description: BRAND.copy.metaDescription,
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: BRAND.name,
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon.svg", type: "image/svg+xml" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: "/icons/apple-touch-icon.png",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: BRAND.colors.primary,
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  const brandVars = {
+    "--brand-primary": BRAND.colors.primary,
+    "--brand-primary-hover": BRAND.colors.primaryHover,
+    "--brand-primary-container": BRAND.colors.primaryContainer,
+  } as CSSProperties;
+
+  return (
+    <html
+      lang="en"
+      style={brandVars}
+      className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="font-body text-on-surface antialiased">{children}</body>
+    </html>
+  );
+}
