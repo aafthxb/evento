@@ -86,9 +86,9 @@ export function DashboardPendingApprovals({
   return (
     <section
       aria-label="Pending Approvals"
-      className="glass-panel rounded-[22px] md:rounded-md p-4 md:p-5 flex flex-col gap-3.5"
+      className="glass-panel rounded-[22px] md:rounded-md p-5 flex flex-col gap-4 md:gap-3.5"
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2.5 md:gap-2 min-w-0">
         <span className="w-8 h-8 rounded-full md:rounded-md bg-amber-500/12 text-amber-700 flex items-center justify-center shrink-0">
           <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
         </span>
@@ -109,7 +109,7 @@ export function DashboardPendingApprovals({
         </div>
       )}
 
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-3 md:gap-2.5">
         {visibleEvents.map((ev) => {
           const isBusy = busyEventId === ev.id || pendingAction?.eventId === ev.id;
           const isApproving =
@@ -122,14 +122,14 @@ export function DashboardPendingApprovals({
           return (
             <div
               key={ev.id}
-              className="group relative rounded-[14px] md:rounded glass-input p-3.5 flex flex-col gap-2.5 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all duration-200"
+              className="group relative rounded-[16px] md:rounded glass-input p-4 md:p-3.5 flex flex-col gap-3 md:gap-2.5 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all duration-200"
             >
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                <div className="flex flex-col gap-1 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 md:gap-2.5">
+                <div className="flex flex-col gap-1.5 md:gap-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Link
                       href={`/manage/${ev.slug}`}
-                      className="font-headline text-[14.5px] font-semibold md:text-headline-sm text-on-surface group-hover:text-primary hover:text-primary transition-colors truncate focus-visible:outline-none after:absolute after:inset-0 after:rounded-[14px] md:after:rounded after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-primary focus-visible:after:ring-offset-1"
+                      className="font-headline text-[14.5px] font-semibold md:text-headline-sm text-on-surface group-hover:text-primary hover:text-primary transition-colors truncate focus-visible:outline-none after:absolute after:inset-0 after:rounded-[16px] md:after:rounded after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-primary focus-visible:after:ring-offset-1"
                     >
                       {ev.title}
                     </Link>
@@ -156,7 +156,7 @@ export function DashboardPendingApprovals({
                 </div>
 
                 <div
-                  className="relative z-10 flex flex-wrap items-center gap-2 w-fit max-w-full shrink-0 pt-0.5 sm:pt-0"
+                  className="relative z-10 flex flex-wrap items-center gap-2.5 md:gap-2 w-fit max-w-full shrink-0 pt-1 sm:pt-0"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button

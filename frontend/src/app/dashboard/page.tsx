@@ -24,6 +24,7 @@ import {
 
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
+import { BrandMark } from "@/components/BrandMark";
 import { DashboardPendingApprovals } from "@/components/DashboardPendingApprovals";
 import { MobileHeader } from "@/components/MobileHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -266,9 +267,9 @@ export default function DashboardPage() {
 
   return (
     <AppShell hideMobileTopBar>
-      <div className="flex flex-col gap-4 md:gap-6">
+      <div className="flex flex-col md:gap-6">
         <MobileHeader
-          title={firstName ? `Hi, ${firstName}` : "Home"}
+          leading={<BrandMark showLocation={false} href="/dashboard" />}
           rightAction={
             !signedOut ? (
               <Link
@@ -288,14 +289,26 @@ export default function DashboardPage() {
           }
         />
 
-        <header className="hidden md:flex flex-col gap-1">
-          <h1 className="font-headline text-headline-lg text-on-surface">Dashboard</h1>
-          <p className="font-body text-body-md text-on-surface-secondary">
-            {profile
-              ? `Welcome back, ${profile.full_name}. Here is your campus activity overview.`
-              : "Overview of your registrations, entry passes, certificates, and managed events."}
-          </p>
-        </header>
+        <div className="flex flex-col gap-5 pt-5 pb-6 px-0.5 md:pt-0 md:pb-0 md:px-0 md:gap-6">
+          <header className="md:hidden flex flex-col gap-1 px-0.5">
+            <h1 className="font-headline text-[24px] font-bold tracking-[-0.02em] text-on-surface leading-tight">
+              {firstName ? `Hi, ${firstName}` : "Home"}
+            </h1>
+            <p className="font-body text-[13.5px] text-on-surface-secondary leading-snug">
+              {profile
+                ? "Here is your campus activity overview."
+                : "Track your passes, certificates, and events."}
+            </p>
+          </header>
+
+          <header className="hidden md:flex flex-col gap-1">
+            <h1 className="font-headline text-headline-lg text-on-surface">Dashboard</h1>
+            <p className="font-body text-body-md text-on-surface-secondary">
+              {profile
+                ? `Welcome back, ${profile.full_name}. Here is your campus activity overview.`
+                : "Overview of your registrations, entry passes, certificates, and managed events."}
+            </p>
+          </header>
 
         {error && (
           <div
@@ -328,12 +341,12 @@ export default function DashboardPage() {
             </div>
           </section>
         ) : loading ? (
-          <div className="flex flex-col gap-4 md:gap-6 mt-1 md:mt-0" aria-busy="true" aria-label="Loading dashboard">
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+          <div className="flex flex-col gap-5 md:gap-6" aria-busy="true" aria-label="Loading dashboard">
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 md:gap-4">
               {Array.from({ length: 4 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="glass-panel rounded-[18px] p-3.5 min-h-[86px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between gap-2 md:gap-3"
+                  className="glass-panel rounded-[18px] p-4 min-h-[100px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between gap-2.5 md:gap-3"
                 >
                   <div className="flex items-center justify-between">
                     <Skeleton className="h-3.5 w-20 md:h-4 md:w-28" />
@@ -344,8 +357,8 @@ export default function DashboardPage() {
                 </div>
               ))}
             </section>
-            <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="lg:col-span-2 glass-panel rounded-[22px] md:rounded-md p-4 md:p-5 flex flex-col gap-4">
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-5 md:gap-4">
+              <div className="lg:col-span-2 glass-panel rounded-[22px] md:rounded-md p-5 flex flex-col gap-4">
                 <div className="flex items-center justify-between">
                   <Skeleton className="h-5 w-44 md:w-48" />
                   <Skeleton className="h-4 w-16" />
@@ -354,7 +367,7 @@ export default function DashboardPage() {
                   {Array.from({ length: 3 }).map((_, idx) => (
                     <div
                       key={idx}
-                      className="rounded p-3.5 glass-input flex items-center justify-between gap-3"
+                      className="rounded p-4 md:p-3.5 glass-input flex items-center justify-between gap-3"
                     >
                       <div className="flex flex-col gap-2 flex-1">
                         <Skeleton className="h-4 w-48 max-w-full" />
@@ -365,12 +378,12 @@ export default function DashboardPage() {
                   ))}
                 </div>
               </div>
-              <div className="glass-panel rounded-[20px] md:rounded-md p-4 md:p-5 flex flex-col gap-3">
+              <div className="glass-panel rounded-[20px] md:rounded-md p-5 flex flex-col gap-3.5 md:gap-3">
                 <Skeleton className="h-5 w-44 mb-1" />
                 {Array.from({ length: 5 }).map((_, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between gap-3 p-3 rounded glass-input"
+                    className="flex items-center justify-between gap-3 p-3.5 md:p-3 rounded glass-input"
                   >
                     <div className="flex items-center gap-2.5">
                       <Skeleton className="w-4 h-4 rounded-sm" />
@@ -383,15 +396,15 @@ export default function DashboardPage() {
             </section>
           </div>
         ) : (
-          <div className="flex flex-col gap-4 md:gap-6 mt-1 md:mt-0">
+          <div className="flex flex-col gap-5 md:gap-6">
             {/* Quick Stat Cards (2x2 compact grid on mobile, 4-col on desktop) */}
             <section
               aria-label="Student metrics"
-              className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4"
+              className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 md:gap-4"
             >
               <Link
                 href="/tickets"
-                className="glass-panel rounded-[18px] p-3.5 min-h-[86px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between md:gap-3 hover:border-primary/40 transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md"
+                className="glass-panel rounded-[18px] p-4 min-h-[100px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between md:gap-3 hover:border-primary/40 transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-medium text-on-surface-muted md:font-label md:text-label-md md:text-on-surface-secondary">
@@ -402,7 +415,7 @@ export default function DashboardPage() {
                     <Compass className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
                   </span>
                 </div>
-                <div className="flex items-baseline justify-between gap-2 mt-2 md:mt-0">
+                <div className="flex items-baseline justify-between gap-2 mt-3 md:mt-0">
                   <span className="font-headline text-[24px] font-bold md:text-headline-lg text-on-surface tabular-nums leading-none">
                     {tickets.length}
                   </span>
@@ -418,7 +431,7 @@ export default function DashboardPage() {
 
               <Link
                 href="/tickets"
-                className="glass-panel rounded-[18px] p-3.5 min-h-[86px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between md:gap-3 hover:border-primary/40 transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md"
+                className="glass-panel rounded-[18px] p-4 min-h-[100px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between md:gap-3 hover:border-primary/40 transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-medium text-on-surface-muted md:font-label md:text-label-md md:text-on-surface-secondary">
@@ -429,7 +442,7 @@ export default function DashboardPage() {
                     <Ticket className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
                   </span>
                 </div>
-                <div className="flex items-baseline justify-between gap-2 mt-2 md:mt-0">
+                <div className="flex items-baseline justify-between gap-2 mt-3 md:mt-0">
                   <span className="font-headline text-[24px] font-bold md:text-headline-lg text-on-surface tabular-nums leading-none">
                     {confirmedCount}
                   </span>
@@ -445,7 +458,7 @@ export default function DashboardPage() {
 
               <Link
                 href="/certificates"
-                className="glass-panel rounded-[18px] p-3.5 min-h-[86px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between md:gap-3 hover:border-primary/40 transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md"
+                className="glass-panel rounded-[18px] p-4 min-h-[100px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between md:gap-3 hover:border-primary/40 transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-medium text-on-surface-muted md:font-label md:text-label-md md:text-on-surface-secondary">
@@ -456,7 +469,7 @@ export default function DashboardPage() {
                     <Award className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
                   </span>
                 </div>
-                <div className="flex items-baseline justify-between gap-2 mt-2 md:mt-0">
+                <div className="flex items-baseline justify-between gap-2 mt-3 md:mt-0">
                   <span className="font-headline text-[24px] font-bold md:text-headline-lg text-on-surface tabular-nums leading-none">
                     {certificatesReadyCount}
                   </span>
@@ -472,7 +485,7 @@ export default function DashboardPage() {
 
               <Link
                 href="/manage"
-                className="glass-panel rounded-[18px] p-3.5 min-h-[86px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between md:gap-3 hover:border-primary/40 transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md"
+                className="glass-panel rounded-[18px] p-4 min-h-[100px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between md:gap-3 hover:border-primary/40 transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-medium text-on-surface-muted md:font-label md:text-label-md md:text-on-surface-secondary">
@@ -483,7 +496,7 @@ export default function DashboardPage() {
                     <CalendarCheck className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
                   </span>
                 </div>
-                <div className="flex items-baseline justify-between gap-2 mt-2 md:mt-0">
+                <div className="flex items-baseline justify-between gap-2 mt-3 md:mt-0">
                   <span className="font-headline text-[24px] font-bold md:text-headline-lg text-on-surface tabular-nums leading-none">
                     {managedEvents.length}
                   </span>
@@ -519,7 +532,7 @@ export default function DashboardPage() {
 
             {/* Mobile Wallet-Style Upcoming Pass Hero Card */}
             {featuredPass && (
-              <section aria-label="Upcoming Pass" className="md:hidden flex flex-col gap-2">
+              <section aria-label="Upcoming Pass" className="md:hidden flex flex-col gap-2.5">
                 <div className="flex items-center justify-between px-0.5">
                   <h2 className="font-headline text-[15px] font-bold text-on-surface">
                     Upcoming Pass
@@ -548,14 +561,14 @@ export default function DashboardPage() {
                     </span>
                   </div>
 
-                  <div className="p-4 flex flex-col gap-3">
+                  <div className="p-5 flex flex-col gap-4">
                     <div>
                       <Link href={`/event/${featuredPass.event_slug}`}>
                         <h3 className="font-headline text-[17px] font-bold text-on-surface leading-snug">
                           {featuredPass.event_title}
                         </h3>
                       </Link>
-                      <p className="text-[12.5px] text-on-surface-muted mt-1 flex items-center gap-1.5">
+                      <p className="text-[12.5px] text-on-surface-muted mt-1.5 flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
                         <span className="tabular-nums">
                           {new Date(featuredPass.event_start_at).toLocaleString("en-IN", {
@@ -567,7 +580,7 @@ export default function DashboardPage() {
                           })}
                         </span>
                       </p>
-                      <p className="text-[12.5px] text-on-surface-muted mt-0.5 flex items-center gap-1.5">
+                      <p className="text-[12.5px] text-on-surface-muted mt-1 flex items-center gap-1.5">
                         <MapPin className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
                         <span className="truncate">
                           {featuredPass.event_venue || "Campus venue"} ·{" "}
@@ -576,7 +589,7 @@ export default function DashboardPage() {
                       </p>
                     </div>
 
-                    <div className="border-t border-dashed border-[#CBD5E1] pt-3 flex items-center justify-between gap-3">
+                    <div className="border-t border-dashed border-[#CBD5E1] pt-3.5 flex items-center justify-between gap-3">
                       <div className="flex flex-col min-w-0">
                         <span className="text-[10.5px] uppercase tracking-wider text-on-surface-muted font-medium">
                           Pass ID
@@ -609,7 +622,7 @@ export default function DashboardPage() {
             )}
 
             {/* Quick Links & Upcoming Passes */}
-            <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-5 md:gap-4">
               {/* Desktop Upcoming Confirmed Passes */}
               <div className="hidden md:flex lg:col-span-2 glass-panel rounded-md p-5 flex-col gap-4">
                 <div className="flex items-center justify-between gap-2">
@@ -670,7 +683,7 @@ export default function DashboardPage() {
               </div>
 
               {/* Activity & Managed Stats */}
-              <div className="flex flex-col gap-2 md:gap-3 md:glass-panel md:rounded-md md:p-5">
+              <div className="flex flex-col gap-2.5 md:gap-3 md:glass-panel md:rounded-md md:p-5">
                 <div className="flex items-center justify-between px-0.5 md:px-0">
                   <h2 className="font-headline text-[15px] font-bold md:text-headline-sm md:font-semibold text-on-surface">
                     Activity &amp; Quick Stats
@@ -683,7 +696,7 @@ export default function DashboardPage() {
                 <div className="glass-panel rounded-[20px] divide-y divide-white/70 md:bg-none md:bg-transparent md:border-0 md:shadow-none md:backdrop-blur-none md:rounded-none md:divide-y-0 flex flex-col md:gap-3">
                   <Link
                     href="/tickets"
-                    className="p-3.5 min-h-[56px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3 transition-colors"
+                    className="px-4 py-4 min-h-[60px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3.5 md:gap-3 transition-colors"
                   >
                     <span className="flex items-center gap-3 md:gap-2.5 min-w-0">
                       <span className="w-9 h-9 rounded-full bg-emerald-500/12 text-emerald-700 md:w-auto md:h-auto md:bg-transparent md:text-primary flex items-center justify-center shrink-0">
@@ -700,7 +713,7 @@ export default function DashboardPage() {
 
                   <Link
                     href="/tickets"
-                    className="p-3.5 min-h-[56px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3 transition-colors"
+                    className="px-4 py-4 min-h-[60px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3.5 md:gap-3 transition-colors"
                   >
                     <span className="flex items-center gap-3 md:gap-2.5 min-w-0">
                       <span className="w-9 h-9 rounded-full bg-amber-500/12 text-amber-700 md:w-auto md:h-auto md:bg-transparent md:text-primary flex items-center justify-center shrink-0">
@@ -717,7 +730,7 @@ export default function DashboardPage() {
 
                   <Link
                     href="/manage"
-                    className="p-3.5 min-h-[56px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3 transition-colors"
+                    className="px-4 py-4 min-h-[60px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3.5 md:gap-3 transition-colors"
                   >
                     <span className="flex items-center gap-3 md:gap-2.5 min-w-0">
                       <span className="w-9 h-9 rounded-full bg-[#1D4ED8]/10 text-primary md:w-auto md:h-auto md:bg-transparent flex items-center justify-center shrink-0">
@@ -734,7 +747,7 @@ export default function DashboardPage() {
 
                   <Link
                     href="/manage"
-                    className="p-3.5 min-h-[56px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3 transition-colors"
+                    className="px-4 py-4 min-h-[60px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3.5 md:gap-3 transition-colors"
                   >
                     <span className="flex items-center gap-3 md:gap-2.5 min-w-0">
                       <span className="w-9 h-9 rounded-full bg-sky-500/12 text-sky-700 md:w-auto md:h-auto md:bg-transparent md:text-primary flex items-center justify-center shrink-0">
@@ -751,7 +764,7 @@ export default function DashboardPage() {
 
                   <Link
                     href="/manage"
-                    className="p-3.5 min-h-[56px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3 transition-colors"
+                    className="px-4 py-4 min-h-[60px] md:min-h-0 md:p-3 md:rounded md:glass-input md:hover:border-primary/40 flex items-center justify-between gap-3.5 md:gap-3 transition-colors"
                   >
                     <span className="flex items-center gap-3 md:gap-2.5 min-w-0">
                       <span className="w-9 h-9 rounded-full bg-[#1D4ED8]/10 text-primary md:w-auto md:h-auto md:bg-transparent flex items-center justify-center shrink-0">
@@ -770,6 +783,7 @@ export default function DashboardPage() {
             </section>
           </div>
         )}
+        </div>
       </div>
 
       {/* Mobile QR Pass Bottom Sheet */}
