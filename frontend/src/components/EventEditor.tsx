@@ -356,7 +356,7 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
       {error && (
         <div
           role="alert"
-          className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+          className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm break-words overflow-hidden"
         >
           {error}
         </div>
@@ -395,13 +395,13 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
                   </>
                 )}
               </div>
-              <div className="relative aspect-video rounded overflow-hidden border border-border-subtle bg-surface-subtle flex items-center justify-center">
+              <div className="relative w-full aspect-video rounded overflow-hidden border border-border-subtle bg-surface-subtle flex items-center justify-center">
                 {bannerPreview ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={bannerPreview}
                     alt="Banner preview"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover object-center"
                   />
                 ) : (
                   <div className="flex flex-col items-center gap-1 text-on-surface-muted">

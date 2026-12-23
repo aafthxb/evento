@@ -131,13 +131,13 @@ export default async function EventDetailPage({
 
         {/* Banner Hero */}
         <article className="glass-panel rounded-md overflow-hidden">
-          <div className="relative aspect-[21/9] min-h-[200px] bg-surface-subtle overflow-hidden">
+          <div className="relative w-full aspect-video bg-surface-subtle overflow-hidden">
             {event.banner_url ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={event.banner_url}
                 alt={event.title}
-                className="w-full h-full object-cover"
+                className="w-full h-full object-cover object-center"
               />
             ) : (
               <div className="w-full h-full bg-gradient-to-br from-primary-container via-surface-subtle to-primary/20 flex flex-col items-center justify-center p-6 text-center">

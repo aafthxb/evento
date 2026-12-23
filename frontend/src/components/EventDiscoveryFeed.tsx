@@ -453,7 +453,7 @@ export function EventDiscoveryFeed({
                 key={idx}
                 className="glass-panel rounded-[22px] md:rounded-md overflow-hidden flex flex-col justify-between h-full"
               >
-                <Skeleton className="w-full h-40 md:h-auto md:aspect-[16/10] rounded-none" />
+                <Skeleton className="w-full aspect-video rounded-none" />
                 <div className="p-4 flex flex-col gap-2 flex-1">
                   <Skeleton className="h-3.5 w-36" />
                   <Skeleton className="h-5 w-4/5" />
@@ -550,7 +550,7 @@ export function EventDiscoveryFeed({
                 >
                   <Link
                     href={`/event/${event.slug}`}
-                    className="block relative h-40 md:h-auto md:aspect-[16/10] bg-surface-subtle overflow-hidden"
+                    className="block relative w-full aspect-video bg-surface-subtle overflow-hidden"
                   >
                     {event.banner_url ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -559,7 +559,7 @@ export function EventDiscoveryFeed({
                         alt={event.title}
                         loading={idx < 3 ? "eager" : "lazy"}
                         decoding="async"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover object-center"
                       />
                     ) : (
                       <div className="w-full h-full bg-gradient-to-br from-primary-container via-surface-subtle to-[#1D4ED8]/20 flex flex-col items-center justify-center p-4 text-center">

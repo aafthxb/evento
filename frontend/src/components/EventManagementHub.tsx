@@ -390,7 +390,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       {error && (
         <div
           role="alert"
-          className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+          className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm break-words overflow-hidden"
         >
           {error}
         </div>
