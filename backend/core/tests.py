@@ -516,6 +516,46 @@ class EventoBackendTests(TestCase):
         self.assertEqual(handover.json()["coordinator_name"], self.teacher.full_name)
         self.assertIn(str(self.student_a.id), handover.json()["lead_user_ids"])
 
+        # Department communities ignore/clear student leads and do not grant community_lead
+        dept_create = self.client.post(
+            "/api/communities/",
+            data=json.dumps(
+                {
+                    "name": "Mechanical Engineering",
+                    "kind": "department",
+                    "coordinator_id": str(self.teacher.id),
+                    "lead_user_ids": [str(self.student_b.id)],
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(dept_create.status_code, 201, dept_create.content)
+        self.assertEqual(dept_create.json()["lead_user_ids"], [])
+        dept_id = dept_create.json()["id"]
+
+        dept_handover = self.client.post(
+            f"/api/communities/{dept_id}/leadership",
+            data=json.dumps(
+                {
+                    "coordinator_email": self.teacher.email,
+                    "lead_emails": [self.student_b.email],
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(dept_handover.status_code, 200, dept_handover.content)
+        self.assertEqual(dept_handover.json()["lead_user_ids"], [])
+        self.assertFalse(
+            UserRole.objects.filter(
+                user=self.student_b,
+                role__slug="community_lead",
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=dept_id,
+            ).exists()
+        )
+
     def test_waitlist_paid_multitier_upi_rotation_and_utr_verification(self):
         now = timezone.now()
         fest = Event.objects.create(
@@ -701,6 +741,80 @@ class EventoBackendTests(TestCase):
         self.assertEqual(prev_res.json()["values"]["attendee_name"], self.student_a.full_name)
         self.assertEqual(prev_res.json()["values"]["register_no"], "")
         self.assertTrue(prev_res.json()["email_sent"])
+
+        # Default unsaved ticket template returned on student registration
+        Registration.objects.create(
+            event=self.event_bca,
+            student=self.student_a,
+            qr_token="EV-TPL-DEFAULT1",
+            status=RegistrationStatus.REGISTERED,
+        )
+        stu_token = self._login("student.a@example.com")
+        my_tickets_default = self.client.get(
+            "/api/registrations/me",
+            HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+        )
+        self.assertEqual(my_tickets_default.status_code, 200, my_tickets_default.content)
+        default_item = next(
+            r for r in my_tickets_default.json() if r["event_id"] == str(self.event_bca.id)
+        )
+        self.assertIsNone(default_item["ticket_template_url"])
+        self.assertEqual(default_item["ticket_config_json"]["width"], 640)
+        self.assertEqual(default_item["ticket_config_json"]["height"], 360)
+        self.assertEqual(default_item["ticket_config_json"]["preset"], "collegiate")
+        self.assertGreater(len(default_item["ticket_config_json"]["fields"]), 0)
+
+        # Saved custom ticket template returned on student registration
+        custom_ticket_cfg = {
+            "preset": "minimal",
+            "width": 640,
+            "height": 360,
+            "fields": [
+                {
+                    "key": "event_title",
+                    "label": "Event Title",
+                    "enabled": True,
+                    "x": 40,
+                    "y": 50,
+                    "fontFamily": "Plus Jakarta Sans",
+                    "fontSize": 20,
+                    "fontWeight": "700",
+                    "color": "#0F172A",
+                    "align": "left",
+                },
+                {
+                    "key": "qr_code",
+                    "label": "QR Code Block",
+                    "enabled": True,
+                    "x": 500,
+                    "y": 110,
+                    "fontFamily": "JetBrains Mono",
+                    "fontSize": 12,
+                    "fontWeight": "500",
+                    "color": "#0F172A",
+                    "align": "center",
+                },
+            ],
+        }
+        save_ticket_res = self.client.patch(
+            f"/api/events/{self.event_bca.id}/templates",
+            data=json.dumps({"ticket_config_json": custom_ticket_cfg}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(save_ticket_res.status_code, 200, save_ticket_res.content)
+
+        my_tickets_custom = self.client.get(
+            "/api/registrations/me",
+            HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+        )
+        self.assertEqual(my_tickets_custom.status_code, 200, my_tickets_custom.content)
+        custom_item = next(
+            r for r in my_tickets_custom.json() if r["event_id"] == str(self.event_bca.id)
+        )
+        self.assertEqual(custom_item["ticket_config_json"]["preset"], "minimal")
+        self.assertEqual(custom_item["ticket_config_json"]["fields"][0]["x"], 40)
+        self.assertEqual(custom_item["ticket_config_json"]["fields"][1]["x"], 500)
 
     # -----------------------------------------------------------------------
     # Phase 4 & 5: Attendance Scanner, Dual Session, Certs, OD Letters, Reports

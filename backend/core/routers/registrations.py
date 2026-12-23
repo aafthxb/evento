@@ -140,6 +140,8 @@ def _serialize_registration(
         payment_screenshot_url=reg.payment_screenshot_url,
         payment_note=reg.payment_note,
         qr_token=qr_value,
+        ticket_template_url=event.ticket_template_url,
+        ticket_config_json=event.ticket_config_json or default_ticket_config(),
         status=reg.status,
         morning_scanned_at=reg.morning_scanned_at,
         afternoon_scanned_at=reg.afternoon_scanned_at,
@@ -899,6 +901,7 @@ def update_event_templates(request, event_id: UUID, payload: TemplateConfigUpdat
     if "cert_config_json" in data and data["cert_config_json"] is not None:
         event.cert_config_json = data["cert_config_json"]
     event.save()
+    invalidate_public_events_cache()
 
     return EventTemplatesOut(
         event_id=event.id,
@@ -940,6 +943,7 @@ def upload_template_background(
     else:
         event.cert_template_url = url
         event.save(update_fields=["cert_template_url", "updated_at"])
+    invalidate_public_events_cache()
     return UploadResultOut(url=url, storage_backend=backend)
 
 

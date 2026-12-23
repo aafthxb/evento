@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -17,8 +17,15 @@ import { MobileHeader } from "@/components/MobileHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { BRAND } from "@/config/brand";
-import { CACHE_KEYS, type Community, type EventSummary, type TimelineBucket } from "@/lib/api";
-import { writeMemoryCache } from "@/lib/memoryCache";
+import {
+  CACHE_KEYS,
+  communitiesApi,
+  eventsApi,
+  type Community,
+  type EventSummary,
+  type TimelineBucket,
+} from "@/lib/api";
+import { readMemoryCache, writeMemoryCache } from "@/lib/memoryCache";
 import { deferDuringTabGlide } from "@/lib/navTransition";
 
 const TIMELINE_TABS: { id: TimelineBucket; label: string }[] = [
@@ -26,6 +33,13 @@ const TIMELINE_TABS: { id: TimelineBucket; label: string }[] = [
   { id: "upcoming", label: "Upcoming" },
   { id: "past", label: "Past" },
 ];
+
+function pickDefaultTimelineTab(list: EventSummary[]): TimelineBucket {
+  if (list.some((e) => e.timeline_bucket === "upcoming")) return "upcoming";
+  if (list.some((e) => e.timeline_bucket === "ongoing")) return "ongoing";
+  if (list.some((e) => e.timeline_bucket === "past")) return "past";
+  return "upcoming";
+}
 
 function formatEventDate(iso: string, tz = "Asia/Kolkata"): string {
   try {
@@ -57,20 +71,45 @@ function formatCompactEventDate(iso: string, tz = "Asia/Kolkata"): string {
 }
 
 interface EventDiscoveryFeedProps {
-  initialEvents: EventSummary[];
-  initialCommunities: Community[];
+  initialEvents?: EventSummary[];
+  initialCommunities?: Community[];
 }
 
 export function EventDiscoveryFeed({
   initialEvents,
   initialCommunities,
-}: EventDiscoveryFeedProps) {
-  const [activeTab, setActiveTab] = useState<TimelineBucket>(() => {
-    if (initialEvents.some((e) => e.timeline_bucket === "upcoming")) return "upcoming";
-    if (initialEvents.some((e) => e.timeline_bucket === "ongoing")) return "ongoing";
-    if (initialEvents.some((e) => e.timeline_bucket === "past")) return "past";
-    return "upcoming";
-  });
+}: EventDiscoveryFeedProps = {}) {
+  const [events, setEvents] = useState<EventSummary[]>(
+    () =>
+      initialEvents ??
+      readMemoryCache<EventSummary[]>(CACHE_KEYS.publicEvents(""))?.data ??
+      []
+  );
+  const [communities, setCommunities] = useState<Community[]>(
+    () =>
+      initialCommunities ??
+      readMemoryCache<Community[]>(CACHE_KEYS.communities(""))?.data ??
+      readMemoryCache<Community[]>(CACHE_KEYS.communities("?active_only=true"))?.data ??
+      []
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () =>
+      initialEvents === undefined &&
+      !readMemoryCache<EventSummary[]>(CACHE_KEYS.publicEvents(""))
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<TimelineBucket>(() =>
+    pickDefaultTimelineTab(
+      initialEvents ??
+        readMemoryCache<EventSummary[]>(CACHE_KEYS.publicEvents(""))?.data ??
+        []
+    )
+  );
+  const hasUserSelectedTabRef = useRef(false);
+  const handleTimelineChange = (tab: TimelineBucket) => {
+    hasUserSelectedTabRef.current = true;
+    setActiveTab(tab);
+  };
   const [selectedCommunity, setSelectedCommunity] = useState("all");
   const [freeOnly, setFreeOnly] = useState(false);
   const [search, setSearch] = useState("");
@@ -79,15 +118,70 @@ export function EventDiscoveryFeed({
   const isSignedIn = Boolean(user);
 
   useEffect(() => {
-    return deferDuringTabGlide(() => {
-      if (initialEvents.length > 0) {
-        writeMemoryCache(CACHE_KEYS.publicEvents(""), initialEvents);
-      }
-      if (initialCommunities.length > 0) {
-        writeMemoryCache(CACHE_KEYS.communities("?active_only=true"), initialCommunities);
-        writeMemoryCache(CACHE_KEYS.communities(""), initialCommunities);
-      }
+    if (initialEvents !== undefined) {
+      return deferDuringTabGlide(() => {
+        if (initialEvents.length > 0) {
+          writeMemoryCache(CACHE_KEYS.publicEvents(""), initialEvents);
+        }
+        if (initialCommunities && initialCommunities.length > 0) {
+          writeMemoryCache(CACHE_KEYS.communities("?active_only=true"), initialCommunities);
+          writeMemoryCache(CACHE_KEYS.communities(""), initialCommunities);
+        }
+      });
+    }
+
+    let active = true;
+    const cachedEvents = readMemoryCache<EventSummary[]>(CACHE_KEYS.publicEvents(""));
+    const cachedComms =
+      readMemoryCache<Community[]>(CACHE_KEYS.communities("")) ??
+      readMemoryCache<Community[]>(CACHE_KEYS.communities("?active_only=true"));
+
+    if (cachedEvents) {
+      setEvents(cachedEvents.data);
+      setLoading(false);
+    }
+    if (cachedComms) {
+      setCommunities(cachedComms.data);
+    }
+
+    const cancelDeferred = deferDuringTabGlide(() => {
+      if (!active) return;
+      Promise.all([
+        eventsApi.listPublic(),
+        communitiesApi.list().catch(() => null),
+      ])
+        .then(([evList, commList]) => {
+          if (!active) return;
+          startTransition(() => {
+            setEvents(evList);
+            if (!hasUserSelectedTabRef.current && !cachedEvents) {
+              setActiveTab(pickDefaultTimelineTab(evList));
+            }
+            if (commList !== null) {
+              setCommunities(commList);
+              writeMemoryCache(
+                CACHE_KEYS.communities("?active_only=true"),
+                commList.filter((c) => c.is_active)
+              );
+            }
+            setError(null);
+          });
+        })
+        .catch(() => {
+          if (!active) return;
+          if (!cachedEvents) {
+            setError("Could not load events. Please try again.");
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
     });
+
+    return () => {
+      active = false;
+      cancelDeferred();
+    };
   }, [initialEvents, initialCommunities]);
 
   const timelineCounts = useMemo(() => {
@@ -96,13 +190,13 @@ export function EventDiscoveryFeed({
       upcoming: 0,
       past: 0,
     };
-    for (const ev of initialEvents) {
+    for (const ev of events) {
       if (ev.timeline_bucket in counts) {
         counts[ev.timeline_bucket] += 1;
       }
     }
     return counts;
-  }, [initialEvents]);
+  }, [events]);
 
   const timelineOptions = useMemo(
     () =>
@@ -128,19 +222,19 @@ export function EventDiscoveryFeed({
   const communityTabOptions = useMemo(
     () => [
       { value: "all", label: "All" },
-      ...initialCommunities.map((comm) => ({
+      ...communities.map((comm) => ({
         value: comm.slug,
         label: comm.name,
       })),
     ],
-    [initialCommunities]
+    [communities]
   );
 
   const hasActiveMobileFilters = freeOnly || selectedCommunity !== "all";
 
   const filteredEvents = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return initialEvents.filter((event) => {
+    return events.filter((event) => {
       if (event.timeline_bucket !== activeTab) return false;
       if (selectedCommunity !== "all" && event.community_slug !== selectedCommunity) {
         return false;
@@ -152,7 +246,7 @@ export function EventDiscoveryFeed({
       }
       return true;
     });
-  }, [initialEvents, activeTab, selectedCommunity, freeOnly, search]);
+  }, [events, activeTab, selectedCommunity, freeOnly, search]);
 
   return (
     <div className="flex flex-col gap-4 md:gap-6">
@@ -198,9 +292,9 @@ export function EventDiscoveryFeed({
               <SlidingTabs
                 ariaLabel="Event timeline"
                 value={activeTab}
-                onChange={setActiveTab}
-                className="!rounded-full bg-white/65 border border-white/80 p-1"
-                buttonClassName="min-h-[34px] px-3.5 !rounded-full text-[12.5px] shrink-0 whitespace-nowrap"
+                onChange={handleTimelineChange}
+                className="h-10 items-center !rounded-full bg-white/65 border border-white/80 p-1"
+                buttonClassName="h-full px-3.5 !rounded-full text-[12.5px] shrink-0 whitespace-nowrap"
                 pillClassName="bg-[#1D4ED8] rounded-full shadow-sm"
                 activeTextClassName="text-white font-semibold"
                 inactiveTextClassName="text-[#334155] font-medium"
@@ -208,14 +302,14 @@ export function EventDiscoveryFeed({
               />
             </div>
 
-            {initialCommunities.length > 0 && (
+            {communities.length > 0 && (
               <div className="px-4 overflow-x-auto no-scrollbar">
                 <SlidingTabs
                   ariaLabel="Event communities"
                   value={selectedCommunity}
                   onChange={setSelectedCommunity}
-                  className="!rounded-full bg-white/55 border border-white/75 p-1"
-                  buttonClassName="min-h-[32px] px-3.5 !rounded-full text-[12px] shrink-0 whitespace-nowrap"
+                  className="h-10 items-center !rounded-full bg-white/55 border border-white/75 p-1"
+                  buttonClassName="h-full px-3.5 !rounded-full text-[12px] shrink-0 whitespace-nowrap"
                   pillClassName="bg-white rounded-full shadow-sm border border-[#1D4ED8]/15"
                   activeTextClassName="text-[#1D4ED8] font-semibold"
                   inactiveTextClassName="text-[#334155] font-medium"
@@ -282,9 +376,10 @@ export function EventDiscoveryFeed({
         <SlidingTabs
           ariaLabel="Event timeline"
           value={activeTab}
-          onChange={setActiveTab}
-          className="self-start sm:self-auto"
-          buttonClassName="px-3.5 py-1.5 min-h-[36px] font-label text-label-md"
+          onChange={handleTimelineChange}
+          className="self-start sm:self-auto h-10 items-center p-1 !rounded"
+          buttonClassName="h-full px-3.5 !rounded-[4px] font-label text-label-md"
+          pillClassName="bg-surface/85 backdrop-blur-md border border-white/40 shadow-[0_2px_8px_rgba(29,78,216,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] rounded-[4px]"
           options={timelineOptions}
         />
 
@@ -301,7 +396,7 @@ export function EventDiscoveryFeed({
               aria-label="Search events"
               placeholder="Search events..."
               style={{ paddingLeft: "2.25rem" }}
-              className="w-full h-9 text-left pl-9 pr-3 rounded glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+              className="w-full h-10 text-left pl-9 pr-3 rounded glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
             />
           </div>
 
@@ -312,10 +407,10 @@ export function EventDiscoveryFeed({
             id="community-filter"
             value={selectedCommunity}
             onChange={(e) => setSelectedCommunity(e.target.value)}
-            className="h-9 pl-3 pr-8 rounded glass-input font-label text-label-md text-on-surface-secondary focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+            className="h-10 pl-3 pr-8 rounded glass-input font-label text-label-md text-on-surface-secondary focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
           >
             <option value="all">All Communities</option>
-            {initialCommunities.map((comm) => (
+            {communities.map((comm) => (
               <option key={comm.id} value={comm.slug}>
                 {comm.name}
               </option>
@@ -326,7 +421,7 @@ export function EventDiscoveryFeed({
             type="button"
             aria-pressed={freeOnly}
             onClick={() => setFreeOnly((prev) => !prev)}
-            className={`h-9 px-3 rounded font-label text-label-md border transition-all duration-150 active:scale-[0.98] hover:-translate-y-px ${
+            className={`inline-flex items-center h-10 px-3 rounded font-label text-label-md border transition-all duration-150 active:scale-[0.98] hover:-translate-y-px ${
               freeOnly
                 ? "bg-primary-container border-primary text-primary"
                 : "glass-input border-border-subtle text-on-surface-secondary hover:text-on-surface"
@@ -337,8 +432,43 @@ export function EventDiscoveryFeed({
         </div>
       </section>
 
+      {error && events.length === 0 && (
+        <div
+          role="alert"
+          className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+        >
+          {error}
+        </div>
+      )}
+
       {/* Event Cards Grid */}
-      {filteredEvents.length === 0 ? (
+      {loading ? (
+        <section
+          aria-busy="true"
+          aria-label="Loading campus events"
+          className="mt-1 md:mt-0"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6 items-stretch">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <article
+                key={idx}
+                className="glass-panel rounded-[22px] md:rounded-md overflow-hidden flex flex-col justify-between h-full"
+              >
+                <Skeleton className="w-full h-40 md:h-auto md:aspect-[16/10] rounded-none" />
+                <div className="p-4 flex flex-col gap-2 flex-1">
+                  <Skeleton className="h-3.5 w-36" />
+                  <Skeleton className="h-5 w-4/5" />
+                  <Skeleton className="h-4 w-3/5" />
+                </div>
+                <footer className="hidden md:flex px-4 py-3 border-t border-border-footer items-center justify-between gap-2">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-4 w-16" />
+                </footer>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : filteredEvents.length === 0 ? (
         <section className="glass-panel rounded-[22px] md:rounded-md p-8 sm:p-10 flex flex-col items-center text-center gap-4 mt-1 md:mt-0">
           <span className="w-12 h-12 rounded-full md:rounded-md bg-primary-container text-primary flex items-center justify-center">
             <Calendar className="w-6 h-6" aria-hidden="true" />

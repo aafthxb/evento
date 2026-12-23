@@ -10,8 +10,8 @@
 export const ACCESS_TOKEN_KEY = "evento_access_token";
 export const AUTH_CLEARED_EVENT = "evento:auth-cleared";
 
-export const DEFAULT_FRESH_MS = 20_000;
-export const DEFAULT_MAX_STALE_MS = 5 * 60_000;
+export const DEFAULT_FRESH_MS = 30_000;
+export const DEFAULT_MAX_STALE_MS = 30 * 60_000;
 
 interface CacheEntry<T> {
   data: T;

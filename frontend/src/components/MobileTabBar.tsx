@@ -35,9 +35,11 @@ export { canAccessCommunitiesAndRoles, canManageCommunities, canManageRoles };
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-const GLIDE_DEFER_MS = 260;
+const GLIDE_DEFER_MS = 180;
 const GLIDE_SAFETY_TIMEOUT_MS = 650;
-const CANCELED_NAV_TIMEOUT_MS = 3000;
+const CANCELED_NAV_TIMEOUT_MS = 2200;
+const SUPERSEDED_RECONCILE_MS = 450;
+const POINTER_NO_CLICK_TIMEOUT_MS = 350;
 const SPRING_STIFFNESS = 420;
 const SPRING_DAMPING = 32;
 const MAX_FRAME_DT = 0.032;
@@ -56,6 +58,12 @@ interface TabMetric {
 interface ActiveGlideState {
   active: boolean;
   targetHref: string | null;
+}
+
+interface PendingNav {
+  href: string;
+  startedAt: number;
+  clicked: boolean;
 }
 
 interface SpringState {
@@ -234,21 +242,12 @@ function MobileTabBarInner() {
 
   const rafIdRef = useRef<number | null>(null);
   const glideGenRef = useRef(0);
-  const lockUntilRef = useRef(0);
-  const lockedTargetHrefRef = useRef<string | null>(null);
+  const pendingNavRef = useRef<PendingNav | null>(null);
   const pendingResizeRef = useRef(false);
   const lockTimerRef = useRef<number | null>(null);
   const canceledNavTimerRef = useRef<number | null>(null);
+  const pointerNoClickTimerRef = useRef<number | null>(null);
   const pointerCleanupRef = useRef<(() => void) | null>(null);
-
-  const isLocked = useCallback(() => {
-    return (
-      lockedTargetHrefRef.current !== null &&
-      (activeGlideRef.current.active ||
-        rafIdRef.current !== null ||
-        (typeof performance !== "undefined" && performance.now() < lockUntilRef.current))
-    );
-  }, []);
 
   const setPillGliding = useCallback((gliding: boolean) => {
     const pillEl = pillRef.current;
@@ -333,6 +332,13 @@ function MobileTabBarInner() {
     }
   }, []);
 
+  const clearPointerNoClickTimer = useCallback(() => {
+    if (pointerNoClickTimerRef.current !== null) {
+      window.clearTimeout(pointerNoClickTimerRef.current);
+      pointerNoClickTimerRef.current = null;
+    }
+  }, []);
+
   const cancelActiveAnim = useCallback(() => {
     if (rafIdRef.current !== null) {
       window.cancelAnimationFrame(rafIdRef.current);
@@ -340,13 +346,6 @@ function MobileTabBarInner() {
     }
     activeGlideRef.current = { active: false, targetHref: null };
   }, []);
-
-  const releaseLock = useCallback(() => {
-    clearLockTimer();
-    lockUntilRef.current = 0;
-    lockedTargetHrefRef.current = null;
-    clearMobileTabGlide();
-  }, [clearLockTimer]);
 
   const snapPillTo = useCallback(
     (left: number, width: number) => {
@@ -415,10 +414,13 @@ function MobileTabBarInner() {
   );
 
   const glidePillTo = useCallback(
-    (targetHref: string, options?: { lock?: boolean }): boolean => {
+    (targetHref: string, options?: { deferNav?: boolean }): boolean => {
       const pillEl = pillRef.current;
       const metric = getTabMetric(targetHref);
-      if (!pillEl || !metric) return false;
+      if (!pillEl || !metric) {
+        clearMobileTabGlide();
+        return false;
+      }
 
       const toLeft = metric.left;
       const toWidth = metric.width;
@@ -427,7 +429,7 @@ function MobileTabBarInner() {
       if (!hasMeasuredRef.current || prefersReducedMotion()) {
         snapPillTo(toLeft, toWidth);
         lastRenderedHrefRef.current = targetHref;
-        releaseLock();
+        clearMobileTabGlide();
         return true;
       }
 
@@ -440,9 +442,7 @@ function MobileTabBarInner() {
         s.targetLeft = toLeft;
         s.targetX = toCenterX;
         s.targetW = toWidth;
-        if (options?.lock) {
-          lockUntilRef.current = performance.now() + GLIDE_DEFER_MS;
-          lockedTargetHrefRef.current = targetHref;
+        if (options?.deferNav) {
           markMobileTabGlide(GLIDE_DEFER_MS);
         }
         return true;
@@ -455,9 +455,7 @@ function MobileTabBarInner() {
       ) {
         snapPillTo(toLeft, toWidth);
         lastRenderedHrefRef.current = targetHref;
-        if (!options?.lock) {
-          releaseLock();
-        }
+        clearMobileTabGlide();
         return true;
       }
 
@@ -480,9 +478,7 @@ function MobileTabBarInner() {
       activeGlideRef.current = { active: true, targetHref };
       lastRenderedHrefRef.current = targetHref;
 
-      if (options?.lock) {
-        lockUntilRef.current = performance.now() + GLIDE_DEFER_MS;
-        lockedTargetHrefRef.current = targetHref;
+      if (options?.deferNav) {
         markMobileTabGlide(GLIDE_DEFER_MS);
       }
 
@@ -504,13 +500,21 @@ function MobileTabBarInner() {
           }
           livePill.style.transform = `translate3d(${s.targetLeft}px, 0, 0) scaleX(1) scaleY(1)`;
         }
-        lockUntilRef.current = 0;
-        lockedTargetHrefRef.current = null;
         clearMobileTabGlide();
 
-        if (latestRouteHrefRef.current === targetHref) {
+        const routeHref = latestRouteHrefRef.current;
+        if (pendingNavRef.current && pendingNavRef.current.href === routeHref) {
+          pendingNavRef.current = null;
           clearCanceledNavTimer();
+          clearPointerNoClickTimer();
           setOptimisticHref(null);
+        } else if (!pendingNavRef.current && routeHref !== targetHref) {
+          setOptimisticHref(null);
+          if (!routeHref) {
+            hidePill();
+          } else {
+            glidePillTo(routeHref, { deferNav: false });
+          }
         }
 
         if (pendingResizeRef.current) {
@@ -577,18 +581,21 @@ function MobileTabBarInner() {
       cancelActiveAnim,
       clearCanceledNavTimer,
       clearLockTimer,
+      clearPointerNoClickTimer,
       getTabMetric,
+      hidePill,
       refreshTabMetrics,
-      releaseLock,
       setPillGliding,
       snapPillTo,
       snapToHref,
     ]
   );
 
-  const rollbackToRoute = useCallback(() => {
+  const reconcileToRoute = useCallback(() => {
+    pendingNavRef.current = null;
     clearCanceledNavTimer();
-    releaseLock();
+    clearPointerNoClickTimer();
+    clearMobileTabGlide();
     setOptimisticHref(null);
     const routeHref = latestRouteHrefRef.current;
     if (!routeHref) {
@@ -596,17 +603,17 @@ function MobileTabBarInner() {
       return;
     }
     if (hasMeasuredRef.current) {
-      glidePillTo(routeHref, { lock: false });
+      glidePillTo(routeHref, { deferNav: false });
     } else {
       snapToHref(routeHref);
     }
-  }, [clearCanceledNavTimer, glidePillTo, hidePill, releaseLock, snapToHref]);
+  }, [clearCanceledNavTimer, clearPointerNoClickTimer, glidePillTo, hidePill, snapToHref]);
 
   useIsomorphicLayoutEffect(() => {
     const syncGeometry = (forceInitial = false) => {
       const geometryChanged = refreshTabMetrics();
 
-      if (activeGlideRef.current.active || isLocked()) {
+      if (activeGlideRef.current.active) {
         if (geometryChanged) {
           const targetHref = activeGlideRef.current.targetHref;
           const updated = targetHref ? cachedMetricsRef.current[targetHref] : null;
@@ -649,31 +656,69 @@ function MobileTabBarInner() {
       window.removeEventListener("resize", handleViewportResize);
       window.removeEventListener("orientationchange", handleViewportResize);
     };
-  }, [isLocked, refreshTabMetrics, snapToHref, tabKeys]);
+  }, [refreshTabMetrics, snapToHref, tabKeys]);
 
   useEffect(() => {
-    if (activeGlideRef.current.active) {
-      if (routeActiveHref === activeGlideRef.current.targetHref) {
+    const pending = pendingNavRef.current;
+    if (pending) {
+      if (pending.href === routeActiveHref) {
+        pendingNavRef.current = null;
         clearCanceledNavTimer();
+        clearPointerNoClickTimer();
+        setOptimisticHref(null);
+        if (
+          routeActiveHref &&
+          lastRenderedHrefRef.current !== routeActiveHref &&
+          !(
+            activeGlideRef.current.active &&
+            activeGlideRef.current.targetHref === routeActiveHref
+          )
+        ) {
+          if (hasMeasuredRef.current) {
+            glidePillTo(routeActiveHref, { deferNav: false });
+          } else {
+            snapToHref(routeActiveHref);
+          }
+        }
         return;
       }
-      if (isLocked()) {
+
+      if (
+        pending.clicked &&
+        typeof performance !== "undefined" &&
+        performance.now() - pending.startedAt < 500
+      ) {
+        clearCanceledNavTimer();
+        canceledNavTimerRef.current = window.setTimeout(() => {
+          canceledNavTimerRef.current = null;
+          if (
+            pendingNavRef.current?.href === pending.href &&
+            latestRouteHrefRef.current !== pending.href
+          ) {
+            reconcileToRoute();
+          }
+        }, SUPERSEDED_RECONCILE_MS);
         return;
       }
+
+      pendingNavRef.current = null;
       clearCanceledNavTimer();
+      clearPointerNoClickTimer();
       setOptimisticHref(null);
       if (!routeActiveHref) {
         hidePill();
         return;
       }
-      glidePillTo(routeActiveHref, { lock: false });
+      if (hasMeasuredRef.current) {
+        glidePillTo(routeActiveHref, { deferNav: false });
+      } else {
+        snapToHref(routeActiveHref);
+      }
       return;
     }
 
-    if (isLocked()) {
-      return;
-    }
     clearCanceledNavTimer();
+    clearPointerNoClickTimer();
     setOptimisticHref(null);
 
     if (!routeActiveHref) {
@@ -683,12 +728,20 @@ function MobileTabBarInner() {
 
     if (lastRenderedHrefRef.current !== routeActiveHref) {
       if (hasMeasuredRef.current) {
-        glidePillTo(routeActiveHref, { lock: false });
+        glidePillTo(routeActiveHref, { deferNav: false });
       } else {
         snapToHref(routeActiveHref);
       }
     }
-  }, [clearCanceledNavTimer, glidePillTo, hidePill, isLocked, routeActiveHref, snapToHref]);
+  }, [
+    clearCanceledNavTimer,
+    clearPointerNoClickTimer,
+    glidePillTo,
+    hidePill,
+    reconcileToRoute,
+    routeActiveHref,
+    snapToHref,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -696,11 +749,18 @@ function MobileTabBarInner() {
       pointerCleanupRef.current = null;
       clearLockTimer();
       clearCanceledNavTimer();
+      clearPointerNoClickTimer();
       cancelActiveAnim();
       setPillGliding(false);
       clearMobileTabGlide();
     };
-  }, [cancelActiveAnim, clearCanceledNavTimer, clearLockTimer, setPillGliding]);
+  }, [
+    cancelActiveAnim,
+    clearCanceledNavTimer,
+    clearLockTimer,
+    clearPointerNoClickTimer,
+    setPillGliding,
+  ]);
 
   const handleTabPointerDown = (href: string, e: PointerEvent<HTMLAnchorElement>) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
@@ -708,12 +768,26 @@ function MobileTabBarInner() {
     }
 
     pointerCleanupRef.current?.();
-    if (href === latestRouteHrefRef.current && !optimisticHrefRef.current) {
+    clearPointerNoClickTimer();
+
+    if (href === latestRouteHrefRef.current) {
+      if (pendingNavRef.current || optimisticHrefRef.current) {
+        pendingNavRef.current = null;
+        clearCanceledNavTimer();
+        setOptimisticHref(null);
+        clearMobileTabGlide();
+        glidePillTo(href, { deferNav: false });
+      }
       return;
     }
 
+    pendingNavRef.current = {
+      href,
+      startedAt: typeof performance !== "undefined" ? performance.now() : Date.now(),
+      clicked: false,
+    };
     setOptimisticHref(href);
-    glidePillTo(href, { lock: true });
+    glidePillTo(href, { deferNav: true });
 
     const linkEl = e.currentTarget;
     const cleanup = () => {
@@ -725,13 +799,25 @@ function MobileTabBarInner() {
     };
     const handleCancel = () => {
       cleanup();
-      rollbackToRoute();
+      if (pendingNavRef.current?.href === href && !pendingNavRef.current.clicked) {
+        reconcileToRoute();
+      }
     };
     const handlePointerUp = (ev: globalThis.PointerEvent) => {
       cleanup();
       if (!linkEl.contains(ev.target as Node)) {
-        rollbackToRoute();
+        if (pendingNavRef.current?.href === href && !pendingNavRef.current.clicked) {
+          reconcileToRoute();
+        }
+        return;
       }
+      clearPointerNoClickTimer();
+      pointerNoClickTimerRef.current = window.setTimeout(() => {
+        pointerNoClickTimerRef.current = null;
+        if (pendingNavRef.current?.href === href && !pendingNavRef.current.clicked) {
+          reconcileToRoute();
+        }
+      }, POINTER_NO_CLICK_TIMEOUT_MS);
     };
 
     pointerCleanupRef.current = cleanup;
@@ -743,24 +829,37 @@ function MobileTabBarInner() {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
       return;
     }
+    clearPointerNoClickTimer();
+
     if (e.defaultPrevented) {
-      rollbackToRoute();
+      reconcileToRoute();
       return;
     }
+
     if (href === latestRouteHrefRef.current) {
+      pendingNavRef.current = null;
       clearCanceledNavTimer();
       setOptimisticHref(null);
+      clearMobileTabGlide();
+      if (lastRenderedHrefRef.current !== href) {
+        glidePillTo(href, { deferNav: false });
+      }
       return;
     }
-    if (lockedTargetHrefRef.current !== href) {
-      setOptimisticHref(href);
-      glidePillTo(href, { lock: true });
-    }
+
+    pendingNavRef.current = {
+      href,
+      startedAt: typeof performance !== "undefined" ? performance.now() : Date.now(),
+      clicked: true,
+    };
+    setOptimisticHref(href);
+    glidePillTo(href, { deferNav: true });
+
     clearCanceledNavTimer();
     canceledNavTimerRef.current = window.setTimeout(() => {
       canceledNavTimerRef.current = null;
       if (latestRouteHrefRef.current !== href) {
-        rollbackToRoute();
+        reconcileToRoute();
       }
     }, CANCELED_NAV_TIMEOUT_MS);
   };
@@ -801,6 +900,7 @@ function MobileTabBarInner() {
                 tabRefs.current[tab.href] = el;
               }}
               href={tab.href}
+              prefetch={true}
               aria-current={isActive ? "page" : undefined}
               onPointerDown={(e) => handleTabPointerDown(tab.href, e)}
               onClick={(e) => handleTabClick(tab.href, e)}

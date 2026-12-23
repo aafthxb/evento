@@ -621,6 +621,7 @@ export interface EventDetail extends EventSummary {
   attendance_mode: AttendanceMode;
   media_links_json: MediaLinkItem[];
   ticket_template_url: string | null;
+  ticket_config_json?: TemplateConfig | null;
   cert_template_url: string | null;
   created_by_id: string;
   created_by_name: string;
@@ -978,6 +979,8 @@ export interface StudentRegistration {
   payment_screenshot_url: string | null;
   payment_note: string;
   qr_token: string | null;
+  ticket_template_url?: string | null;
+  ticket_config_json?: TemplateConfig | null;
   status: RegistrationStatus;
   morning_scanned_at: string | null;
   afternoon_scanned_at: string | null;
@@ -1287,10 +1290,13 @@ export const templatesApi = {
       cert_config_json: TemplateConfig;
     }>
   ): Promise<EventTemplatesResponse> {
-    return apiRequest<EventTemplatesResponse>(
+    const res = await apiRequest<EventTemplatesResponse>(
       `/events/${encodeURIComponent(eventId)}/templates`,
       { method: "PATCH", body: payload, auth: true }
     );
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/events");
+    return res;
   },
 
   async uploadBackground(
@@ -1301,10 +1307,13 @@ export const templatesApi = {
     const formData = new FormData();
     formData.append("kind", kind);
     formData.append("file", file);
-    return uploadMultipart<{ url: string; storage_backend: string }>(
+    const res = await uploadMultipart<{ url: string; storage_backend: string }>(
       `/events/${encodeURIComponent(eventId)}/templates/upload-background`,
       formData
     );
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/events");
+    return res;
   },
 
   async preview(
@@ -1416,6 +1425,8 @@ export interface AttendanceEntry {
   ticket_id: string | null;
   ticket_name: string | null;
   qr_token: string | null;
+  ticket_template_url?: string | null;
+  ticket_config_json?: TemplateConfig | null;
   status: RegistrationStatus;
   morning_scanned_at: string | null;
   afternoon_scanned_at: string | null;

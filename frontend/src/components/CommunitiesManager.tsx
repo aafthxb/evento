@@ -147,10 +147,13 @@ export function CommunitiesManager() {
     setHandoverError(null);
     setNotice(null);
     try {
-      const leadEmails = leadEmailsText
-        .split(/[,\n]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const leadEmails =
+        handoverTarget.kind === "club"
+          ? leadEmailsText
+              .split(/[,\n]/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
       await communitiesApi.assignLeadership(handoverTarget.id, {
         coordinator_email: coordEmail.trim() || null,
         lead_emails: leadEmails,
@@ -301,7 +304,7 @@ export function CommunitiesManager() {
                           {comm.coordinator_name || "Unassigned"}
                         </td>
                         <td className="py-3 px-4 text-on-surface-secondary tabular-nums">
-                          {comm.lead_user_ids.length}
+                          {comm.kind === "club" ? comm.lead_user_ids.length : "—"}
                         </td>
                         <td className="py-3 px-4">
                           <span
@@ -496,21 +499,23 @@ export function CommunitiesManager() {
                 className="h-10 px-3 rounded glass-input font-body text-body-sm"
               />
             </div>
-            <div className="flex flex-col gap-1">
-              <label className="font-label text-label-sm text-on-surface">
-                Student Lead Emails (comma-separated)
-              </label>
-              <textarea
-                rows={2}
-                value={leadEmailsText}
-                onChange={(e) => {
-                  setLeadEmailsText(e.target.value);
-                  if (handoverError) setHandoverError(null);
-                }}
-                placeholder="lead1@example.com, lead2@example.com"
-                className="p-3 rounded glass-input font-body text-body-sm"
-              />
-            </div>
+            {handoverTarget.kind === "club" && (
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-label-sm text-on-surface">
+                  Student Lead Emails (comma-separated)
+                </label>
+                <textarea
+                  rows={2}
+                  value={leadEmailsText}
+                  onChange={(e) => {
+                    setLeadEmailsText(e.target.value);
+                    if (handoverError) setHandoverError(null);
+                  }}
+                  placeholder="lead1@example.com, lead2@example.com"
+                  className="p-3 rounded glass-input font-body text-body-sm"
+                />
+              </div>
+            )}
             <p className="font-body text-label-sm text-on-surface-muted">
               All past events, certificates, OD letters, and reports stay preserved under{" "}
               <strong>{handoverTarget.name}</strong>.

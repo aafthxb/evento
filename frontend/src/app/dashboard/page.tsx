@@ -43,10 +43,23 @@ import { deferDuringTabGlide } from "@/lib/navTransition";
 
 export default function DashboardPage() {
   const { user: profile, authLoading } = useAuth();
-  const [tickets, setTickets] = useState<StudentRegistration[]>([]);
-  const [certificates, setCertificates] = useState<MyCertificateItem[]>([]);
-  const [managedEvents, setManagedEvents] = useState<EventSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [tickets, setTickets] = useState<StudentRegistration[]>(
+    () => readMemoryCache<StudentRegistration[]>(CACHE_KEYS.myTickets())?.data ?? []
+  );
+  const [certificates, setCertificates] = useState<MyCertificateItem[]>(
+    () => readMemoryCache<MyCertificateItem[]>(CACHE_KEYS.myCertificates())?.data ?? []
+  );
+  const [managedEvents, setManagedEvents] = useState<EventSummary[]>(
+    () => readMemoryCache<EventSummary[]>(CACHE_KEYS.managedEvents())?.data ?? []
+  );
+  const [loading, setLoading] = useState(
+    () =>
+      !(
+        readMemoryCache<StudentRegistration[]>(CACHE_KEYS.myTickets()) ||
+        readMemoryCache<MyCertificateItem[]>(CACHE_KEYS.myCertificates()) ||
+        readMemoryCache<EventSummary[]>(CACHE_KEYS.managedEvents())
+      )
+  );
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
@@ -104,7 +117,9 @@ export default function DashboardPage() {
             setManagedEvents([]);
             return;
           }
-          setError(err instanceof ApiError ? err.message : "Could not load dashboard.");
+          if (!hasAnyCache) {
+            setError(err instanceof ApiError ? err.message : "Could not load dashboard.");
+          }
         })
         .finally(() => {
           if (active) setLoading(false);

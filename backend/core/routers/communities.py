@@ -45,7 +45,11 @@ def _serialize_community(comm: Community) -> CommunityOut:
         is_active=comm.is_active,
         coordinator_id=comm.coordinator_id,
         coordinator_name=comm.coordinator.full_name if comm.coordinator_id else None,
-        lead_user_ids=[str(uid) for uid in (comm.lead_user_ids or [])],
+        lead_user_ids=(
+            [str(uid) for uid in (comm.lead_user_ids or [])]
+            if comm.kind == CommunityKind.CLUB
+            else []
+        ),
         created_at=comm.created_at,
         updated_at=comm.updated_at,
     )
@@ -100,13 +104,14 @@ def _sync_leadership_roles(comm: Community, coordinator_id: UUID | None, lead_id
             scope_type=ScopeType.COMMUNITY,
             scope_id=comm.id,
         ).delete()
-        for uid in lead_ids:
-            UserRole.objects.get_or_create(
-                user_id=uid,
-                role=lead_role,
-                scope_type=ScopeType.COMMUNITY,
-                scope_id=comm.id,
-            )
+        if comm.kind == CommunityKind.CLUB:
+            for uid in lead_ids:
+                UserRole.objects.get_or_create(
+                    user_id=uid,
+                    role=lead_role,
+                    scope_type=ScopeType.COMMUNITY,
+                    scope_id=comm.id,
+                )
 
 
 @router.get("/", response=list[CommunityOut])
@@ -204,7 +209,7 @@ def create_community(request, payload: CommunityCreateIn):
             return 400, {"detail": "Coordinator user not found."}
 
     lead_ids: list[UUID] = []
-    if payload.lead_user_ids:
+    if payload.kind == CommunityKind.CLUB and payload.lead_user_ids:
         existing_ids = set(
             Profile.objects.filter(id__in=payload.lead_user_ids).values_list("id", flat=True)
         )
@@ -284,6 +289,9 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
     if "is_active" in data and data["is_active"] is not None:
         comm.is_active = data["is_active"]
 
+    if comm.kind == CommunityKind.DEPARTMENT and comm.lead_user_ids:
+        comm.lead_user_ids = []
+
     try:
         with transaction.atomic():
             comm.full_clean()
@@ -292,7 +300,9 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
                 _sync_leadership_roles(
                     comm,
                     comm.coordinator_id,
-                    _parse_lead_uuids(comm.lead_user_ids),
+                    _parse_lead_uuids(comm.lead_user_ids)
+                    if comm.kind == CommunityKind.CLUB
+                    else [],
                 )
             if comm.kind == CommunityKind.DEPARTMENT and comm.name != previous_name:
                 Profile.objects.filter(department=comm).update(department_name=comm.name)
@@ -322,26 +332,27 @@ def assign_leadership(request, community_id: UUID, payload: CommunityLeadershipI
             return 400, {"detail": f"No user found with email {payload.coordinator_email}."}
 
     lead_ids: list[UUID] = []
-    if payload.lead_emails is not None:
-        normalized_emails = [str(e).strip().lower() for e in payload.lead_emails if str(e).strip()]
-        if normalized_emails:
-            found_users = list(Profile.objects.filter(email__in=normalized_emails))
-            found_emails = {u.email.lower() for u in found_users}
-            missing_emails = [e for e in normalized_emails if e not in found_emails]
-            if missing_emails:
-                return 400, {"detail": f"Lead user(s) not found: {', '.join(missing_emails)}"}
-            lead_ids.extend(u.id for u in found_users)
+    if comm.kind == CommunityKind.CLUB:
+        if payload.lead_emails is not None:
+            normalized_emails = [str(e).strip().lower() for e in payload.lead_emails if str(e).strip()]
+            if normalized_emails:
+                found_users = list(Profile.objects.filter(email__in=normalized_emails))
+                found_emails = {u.email.lower() for u in found_users}
+                missing_emails = [e for e in normalized_emails if e not in found_emails]
+                if missing_emails:
+                    return 400, {"detail": f"Lead user(s) not found: {', '.join(missing_emails)}"}
+                lead_ids.extend(u.id for u in found_users)
 
-    if payload.lead_user_ids:
-        existing_ids = set(
-            Profile.objects.filter(id__in=payload.lead_user_ids).values_list("id", flat=True)
-        )
-        missing = [str(uid) for uid in payload.lead_user_ids if uid not in existing_ids]
-        if missing:
-            return 400, {"detail": f"Lead user(s) not found: {', '.join(missing)}"}
-        lead_ids.extend(payload.lead_user_ids)
+        if payload.lead_user_ids:
+            existing_ids = set(
+                Profile.objects.filter(id__in=payload.lead_user_ids).values_list("id", flat=True)
+            )
+            missing = [str(uid) for uid in payload.lead_user_ids if uid not in existing_ids]
+            if missing:
+                return 400, {"detail": f"Lead user(s) not found: {', '.join(missing)}"}
+            lead_ids.extend(payload.lead_user_ids)
 
-    lead_ids = list(dict.fromkeys(lead_ids))
+        lead_ids = list(dict.fromkeys(lead_ids))
 
     with transaction.atomic():
         comm.coordinator = coordinator

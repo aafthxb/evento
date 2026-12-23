@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   CACHE_KEYS,
+  eventsApi,
   getAccessToken,
   registrationsApi,
   type StudentRegistration,
@@ -22,6 +23,7 @@ import {
   loadOfflineTickets,
   saveOfflineTickets,
 } from "@/lib/offline-qr";
+import { downloadTicketPassPng } from "@/lib/ticketPassRenderer";
 
 type WalletTab = "confirmed" | "pending" | "past";
 
@@ -47,9 +49,14 @@ function formatTicketStatusLabel(status: StudentRegistration["status"]): string 
 export default function TicketsPage() {
   const { user, authLoading } = useAuth();
   const [tab, setTab] = useState<WalletTab>("confirmed");
-  const [tickets, setTickets] = useState<StudentRegistration[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [tickets, setTickets] = useState<StudentRegistration[]>(
+    () => readMemoryCache<StudentRegistration[]>(CACHE_KEYS.myTickets())?.data ?? []
+  );
+  const [loading, setLoading] = useState(
+    () => !readMemoryCache<StudentRegistration[]>(CACHE_KEYS.myTickets())
+  );
   const [signedOut, setSignedOut] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -165,42 +172,36 @@ export default function TicketsPage() {
     [confirmed.length, pending.length, past.length]
   );
 
-  const handleDownloadPass = (reg: StudentRegistration, svgId: string) => {
-    const svgEl = document.getElementById(svgId);
-    if (!svgEl) return;
-    const svgData = new XMLSerializer().serializeToString(svgEl);
-    const svgBlob = new Blob([svgData], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(svgBlob);
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 480;
-      canvas.height = 560;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.fillStyle = "#F8FBFF";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = "#0F172A";
-        ctx.font = "bold 20px sans-serif";
-        ctx.fillText(reg.event_title.slice(0, 32), 28, 46);
-        ctx.font = "14px sans-serif";
-        ctx.fillStyle = "#475569";
-        ctx.fillText(reg.ticket_name || "General Entry Pass", 28, 74);
-        ctx.fillText(reg.student_name, 28, 98);
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillRect(90, 128, 300, 300);
-        ctx.drawImage(img, 108, 146, 264, 264);
-        ctx.fillStyle = "#1D4ED8";
-        ctx.font = "bold 16px monospace";
-        ctx.fillText(reg.qr_token || "", 115, 474);
-        const link = document.createElement("a");
-        link.download = `${reg.event_slug}-pass.png`;
-        link.href = canvas.toDataURL("image/png");
-        link.click();
+  const handleDownloadPass = async (reg: StudentRegistration, svgId: string) => {
+    const svgEl = document.getElementById(svgId) as SVGElement | null;
+    if (!svgEl || downloadingId === reg.id) return;
+    setDownloadingId(reg.id);
+    try {
+      let templateUrl = reg.ticket_template_url ?? null;
+      let templateConfig = reg.ticket_config_json ?? null;
+
+      // For older cached/offline tickets lacking embedded template config, fetch event template once.
+      if (!templateConfig || !Array.isArray(templateConfig.fields) || templateConfig.fields.length === 0) {
+        const eventDetail = await eventsApi.getBySlug(reg.event_slug).catch(() => null);
+        if (eventDetail) {
+          templateUrl = eventDetail.ticket_template_url ?? templateUrl;
+          templateConfig =
+            eventDetail.ticket_config_json &&
+            Array.isArray(eventDetail.ticket_config_json.fields) &&
+            eventDetail.ticket_config_json.fields.length > 0
+              ? eventDetail.ticket_config_json
+              : templateConfig;
+        }
       }
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+
+      await downloadTicketPassPng(reg, svgEl, {
+        templateUrl,
+        templateConfig,
+        fallbackAcademicLabel: user?.academic_label || "",
+      });
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   return (
@@ -392,13 +393,14 @@ export default function TicketsPage() {
                                 </span>
                                 <button
                                   type="button"
+                                  disabled={downloadingId === reg.id}
                                   onClick={() =>
-                                    handleDownloadPass(reg, `qr-svg-mobile-${reg.id}`)
+                                    void handleDownloadPass(reg, `qr-svg-mobile-${reg.id}`)
                                   }
-                                  className="min-h-[40px] px-4 rounded-full bg-[#1D4ED8]/10 text-primary text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 transition-transform"
+                                  className="min-h-[40px] px-4 rounded-full bg-[#1D4ED8]/10 text-primary text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 transition-transform disabled:opacity-60"
                                 >
                                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Save Pass</span>
+                                  <span>{downloadingId === reg.id ? "Saving..." : "Save Pass"}</span>
                                 </button>
                               </div>
                             </>
@@ -524,13 +526,14 @@ export default function TicketsPage() {
                           {reg.qr_token ? (
                             <button
                               type="button"
+                              disabled={downloadingId === reg.id}
                               onClick={() =>
-                                handleDownloadPass(reg, `qr-svg-desktop-${reg.id}`)
+                                void handleDownloadPass(reg, `qr-svg-desktop-${reg.id}`)
                               }
-                              className="inline-flex items-center gap-1.5 font-label text-label-md text-primary hover:underline transition-all duration-150 active:scale-[0.98]"
+                              className="inline-flex items-center gap-1.5 font-label text-label-md text-primary hover:underline transition-all duration-150 active:scale-[0.98] disabled:opacity-60"
                             >
                               <Download className="w-4 h-4" aria-hidden="true" />
-                              <span>Download Pass</span>
+                              <span>{downloadingId === reg.id ? "Downloading..." : "Download Pass"}</span>
                             </button>
                           ) : reg.status === "payment_pending" ? (
                             <Link

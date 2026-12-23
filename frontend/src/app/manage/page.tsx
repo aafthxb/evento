@@ -18,6 +18,7 @@ import {
   CalendarCheck,
   ChevronRight,
   Plus,
+  Settings2,
   Shield,
   Users,
   X,
@@ -92,7 +93,7 @@ function canCreateInCommunity(user: Profile | null, community: Community): boole
   if (hasGlobalCreateAccess) return true;
 
   if (community.coordinator_id === user.id) return true;
-  if (community.lead_user_ids.includes(user.id)) return true;
+  if (community.kind === "club" && community.lead_user_ids.includes(user.id)) return true;
   if (user.roles.some((r) => r.scope_type === "community" && r.scope_id === community.id)) {
     return true;
   }
@@ -133,10 +134,15 @@ function ManageEventsContent() {
   const searchParams = useSearchParams();
 
   const { user: currentUser, authLoading } = useAuth();
-  const [events, setEvents] = useState<EventSummary[]>([]);
-  const [communities, setCommunities] = useState<Community[]>([]);
+  const initialStatusKey = parseManageStatusParam(searchParams.get("status")) || undefined;
+  const [events, setEvents] = useState<EventSummary[]>(
+    () => readMemoryCache<EventSummary[]>(CACHE_KEYS.managedEvents(initialStatusKey))?.data ?? []
+  );
+  const [communities, setCommunities] = useState<Community[]>(
+    () => readMemoryCache<Community[]>(CACHE_KEYS.communities("?active_only=true"))?.data ?? []
+  );
   const [serverEligibleCommunities, setServerEligibleCommunities] = useState<Community[] | null>(
-    null
+    () => readMemoryCache<Community[]>(CACHE_KEYS.eligibleCommunities())?.data ?? null
   );
   const [statusFilter, setStatusFilter] = useState(() =>
     parseManageStatusParam(searchParams.get("status"))
@@ -147,11 +153,36 @@ function ManageEventsContent() {
     if (statusParam === null) return;
     setStatusFilter(parseManageStatusParam(statusParam));
   }, [statusParam]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => !readMemoryCache<EventSummary[]>(CACHE_KEYS.managedEvents(initialStatusKey))
+  );
   const [eligibleLoading, setEligibleLoading] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const eligibleReqRef = useRef(0);
+
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const adminMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!adminMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (adminMenuRef.current && !adminMenuRef.current.contains(e.target as Node)) {
+        setAdminMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setAdminMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [adminMenuOpen]);
 
   const isNewParam = searchParams.get("new") === "1";
   const [createOpen, setCreateOpen] = useState(isNewParam);
@@ -201,6 +232,7 @@ function ManageEventsContent() {
   }, []);
 
   const openModal = () => {
+    setAdminMenuOpen(false);
     const { start, end } = getDefaultDates();
     setTitle("");
     setStartAt(start);
@@ -278,7 +310,7 @@ function ManageEventsContent() {
     if (cachedCommunities) setCommunities(cachedCommunities.data);
     if (cachedEligible) setServerEligibleCommunities(cachedEligible.data);
 
-    setLoading(!(cachedEvents && cachedCommunities));
+    setLoading(!cachedEvents);
 
     const cancelDeferred = deferDuringTabGlide(() => {
       if (!active) return;
@@ -382,14 +414,72 @@ function ManageEventsContent() {
         title="Managed Events"
         rightAction={
           !signedOut ? (
-            <button
-              type="button"
-              onClick={openModal}
-              className="h-8 px-3 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>New Event</span>
-            </button>
+            <div ref={adminMenuRef} className="relative flex items-center gap-1.5">
+              {showCommunitiesQuickLink && showRolesQuickLink ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Administration shortcuts"
+                    aria-haspopup="menu"
+                    aria-expanded={adminMenuOpen}
+                    onClick={() => setAdminMenuOpen((prev) => !prev)}
+                    className="w-8 h-8 rounded-full glass-mobile-pill-btn flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
+                  >
+                    <Settings2 className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  {adminMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Administration shortcuts"
+                      className="absolute right-0 top-10 z-50 min-w-[188px] rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-200/80 shadow-lg p-1.5 flex flex-col gap-0.5"
+                    >
+                      <Link
+                        href="/admin/communities"
+                        role="menuitem"
+                        onClick={() => setAdminMenuOpen(false)}
+                        className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
+                      >
+                        <Users className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                        <span>Communities</span>
+                      </Link>
+                      <Link
+                        href="/admin/roles"
+                        role="menuitem"
+                        onClick={() => setAdminMenuOpen(false)}
+                        className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
+                      >
+                        <Shield className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                        <span>Roles &amp; Access</span>
+                      </Link>
+                    </div>
+                  )}
+                </>
+              ) : showCommunitiesQuickLink ? (
+                <Link
+                  href="/admin/communities"
+                  aria-label="Manage communities"
+                  className="w-8 h-8 rounded-full glass-mobile-pill-btn flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
+                >
+                  <Settings2 className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              ) : showRolesQuickLink ? (
+                <Link
+                  href="/admin/roles"
+                  aria-label="Manage roles and access"
+                  className="w-8 h-8 rounded-full glass-mobile-pill-btn flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
+                >
+                  <Shield className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              ) : null}
+              <button
+                type="button"
+                onClick={openModal}
+                className="h-8 px-3 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>New Event</span>
+              </button>
+            </div>
           ) : undefined
         }
       />
@@ -444,54 +534,6 @@ function ManageEventsContent() {
             inactiveTextClassName="text-[#334155] font-medium"
             options={MANAGE_STATUS_TABS}
           />
-        </div>
-      )}
-
-      {/* Permission-gated Mobile Admin Quick Links */}
-      {(showCommunitiesQuickLink || showRolesQuickLink) && (
-        <div className="md:hidden flex flex-col gap-2.5">
-          {showCommunitiesQuickLink && (
-            <Link
-              href="/admin/communities"
-              className="glass-panel rounded-[18px] px-4 py-3 flex items-center justify-between gap-3 active:scale-[0.99] transition-transform"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-full bg-[#1D4ED8]/10 text-primary flex items-center justify-center shrink-0">
-                  <Users className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[13.5px] font-semibold text-on-surface truncate">
-                    Communities
-                  </p>
-                  <p className="text-[11.5px] text-on-surface-muted truncate">
-                    Manage departments, clubs &amp; handovers
-                  </p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-            </Link>
-          )}
-          {showRolesQuickLink && (
-            <Link
-              href="/admin/roles"
-              className="glass-panel rounded-[18px] px-4 py-3 flex items-center justify-between gap-3 active:scale-[0.99] transition-transform"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-full bg-[#1D4ED8]/10 text-primary flex items-center justify-center shrink-0">
-                  <Shield className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[13.5px] font-semibold text-on-surface truncate">
-                    Roles &amp; Access
-                  </p>
-                  <p className="text-[11.5px] text-on-surface-muted truncate">
-                    Manage RBAC roles &amp; user assignments
-                  </p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-            </Link>
-          )}
         </div>
       )}
 

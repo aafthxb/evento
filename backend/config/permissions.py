@@ -237,13 +237,14 @@ def _user_role_slugs(user, community_id=None) -> set[str]:
         elif cid and assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id == cid:
             slugs.add(assignment.role.slug)
     if cid:
-        community = Community.objects.filter(id=cid).only("coordinator_id", "lead_user_ids").first()
+        community = Community.objects.filter(id=cid).only("kind", "coordinator_id", "lead_user_ids").first()
         if community:
             if community.coordinator_id == user.id:
                 slugs.add("community_coordinator")
-            lead_ids = {str(x) for x in (community.lead_user_ids or [])}
-            if str(user.id) in lead_ids:
-                slugs.add("community_lead")
+            if community.kind == CommunityKind.CLUB:
+                lead_ids = {str(x) for x in (community.lead_user_ids or [])}
+                if str(user.id) in lead_ids:
+                    slugs.add("community_lead")
     return slugs
 
 
@@ -384,9 +385,10 @@ def get_user_max_role_rank(user, community_id=None) -> int:
                 else ROLE_DEFAULT_RANKS["community_coordinator"]
             )
             max_rank = max(max_rank, coord_rank)
-        lead_ids = {str(x) for x in (comm.lead_user_ids or [])}
-        if str(user.id) in lead_ids:
-            max_rank = max(max_rank, ROLE_DEFAULT_RANKS["community_lead"])
+        if comm.kind == CommunityKind.CLUB:
+            lead_ids = {str(x) for x in (comm.lead_user_ids or [])}
+            if str(user.id) in lead_ids:
+                max_rank = max(max_rank, ROLE_DEFAULT_RANKS["community_lead"])
 
     return max_rank
 
@@ -520,9 +522,10 @@ def can_create_event_for_community(user, community: Community) -> bool:
     if community.coordinator_id == user.id:
         return True
 
-    lead_ids = {str(x) for x in (community.lead_user_ids or [])}
-    if str(user.id) in lead_ids:
-        return True
+    if community.kind == CommunityKind.CLUB:
+        lead_ids = {str(x) for x in (community.lead_user_ids or [])}
+        if str(user.id) in lead_ids:
+            return True
 
     assignments = UserRole.objects.filter(
         user=user,
@@ -568,7 +571,11 @@ def get_eligible_communities_for_event_creation(user) -> list[Community]:
     user_id_str = str(user.id)
     eligible: list[Community] = []
     for comm in active_communities:
-        lead_ids = {str(x) for x in (comm.lead_user_ids or [])}
+        lead_ids = (
+            {str(x) for x in (comm.lead_user_ids or [])}
+            if comm.kind == CommunityKind.CLUB
+            else set()
+        )
         if (
             comm.coordinator_id == user.id
             or user_id_str in lead_ids
@@ -610,13 +617,14 @@ def get_effective_permissions(user, community_id=None) -> set[str]:
         effective.update(_resolve_role_permissions(assignment.role))
 
     if cid is not None:
-        community = Community.objects.filter(id=cid).only("coordinator_id", "lead_user_ids").first()
+        community = Community.objects.filter(id=cid).only("kind", "coordinator_id", "lead_user_ids").first()
         if community:
             if community.coordinator_id == user.id:
                 effective.update(BUILTIN_ROLES["community_coordinator"]["permissions"])
-            lead_ids = {str(x) for x in (community.lead_user_ids or [])}
-            if str(user.id) in lead_ids:
-                effective.update(BUILTIN_ROLES["community_lead"]["permissions"])
+            if community.kind == CommunityKind.CLUB:
+                lead_ids = {str(x) for x in (community.lead_user_ids or [])}
+                if str(user.id) in lead_ids:
+                    effective.update(BUILTIN_ROLES["community_lead"]["permissions"])
 
     return effective
 
@@ -704,13 +712,14 @@ def _get_community_scoped_role_permissions(user, community_id: UUID) -> set[str]
     for assignment in assignments:
         perms.update(_resolve_role_permissions(assignment.role))
 
-    community = Community.objects.filter(id=community_id).only("coordinator_id", "lead_user_ids").first()
+    community = Community.objects.filter(id=community_id).only("kind", "coordinator_id", "lead_user_ids").first()
     if community:
         if community.coordinator_id == user.id:
             perms.update(BUILTIN_ROLES["community_coordinator"]["permissions"])
-        lead_ids = {str(x) for x in (community.lead_user_ids or [])}
-        if str(user.id) in lead_ids:
-            perms.update(BUILTIN_ROLES["community_lead"]["permissions"])
+        if community.kind == CommunityKind.CLUB:
+            lead_ids = {str(x) for x in (community.lead_user_ids or [])}
+            if str(user.id) in lead_ids:
+                perms.update(BUILTIN_ROLES["community_lead"]["permissions"])
 
     if getattr(user, "base_role", None) == BaseRole.HOD:
         user_dept_id = _resolve_user_department_community_id(user)

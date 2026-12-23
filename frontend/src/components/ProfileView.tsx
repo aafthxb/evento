@@ -493,11 +493,6 @@ export function ProfileView() {
                   {role.scope_type === "community" ? " (Community)" : ""}
                 </span>
               ))}
-              {user.register_no && (
-                <span className="hidden md:inline-flex items-center px-2.5 py-0.5 rounded-sm glass-subtle border border-border-subtle font-mono text-mono-sm text-on-surface-secondary">
-                  {user.register_no}
-                </span>
-              )}
             </div>
           </div>
         </section>

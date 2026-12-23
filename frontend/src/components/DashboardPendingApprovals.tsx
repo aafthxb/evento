@@ -132,14 +132,14 @@ export function DashboardPendingApprovals({
           return (
             <div
               key={ev.id}
-              className="rounded-[14px] md:rounded glass-input p-3.5 flex flex-col gap-2.5"
+              className="group relative rounded-[14px] md:rounded glass-input p-3.5 flex flex-col gap-2.5 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all duration-200"
             >
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                 <div className="flex flex-col gap-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Link
                       href={`/manage/${ev.slug}`}
-                      className="font-headline text-[14.5px] font-semibold md:text-headline-sm text-on-surface hover:text-primary transition-colors truncate"
+                      className="font-headline text-[14.5px] font-semibold md:text-headline-sm text-on-surface group-hover:text-primary hover:text-primary transition-colors truncate focus-visible:outline-none after:absolute after:inset-0 after:rounded-[14px] md:after:rounded after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-primary focus-visible:after:ring-offset-1"
                     >
                       {ev.title}
                     </Link>
@@ -165,11 +165,17 @@ export function DashboardPendingApprovals({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div
+                  className="relative z-10 flex flex-wrap items-center gap-2 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void runDecision(ev, "approve")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void runDecision(ev, "approve");
+                    }}
                     className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-[12px] md:text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {isApproving ? (
@@ -182,9 +188,14 @@ export function DashboardPendingApprovals({
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() =>
-                      isRejecting ? cancelReject() : openRejectPrompt(ev.id)
-                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isRejecting) {
+                        cancelReject();
+                      } else {
+                        openRejectPrompt(ev.id);
+                      }
+                    }}
                     className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full md:rounded bg-status-danger-bg text-status-danger hover:bg-rose-100 border border-status-danger/20 font-label text-[12px] md:text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {isRejectingBusy ? (
@@ -196,6 +207,7 @@ export function DashboardPendingApprovals({
                   </button>
                   <Link
                     href={`/manage/${ev.slug}`}
+                    onClick={(e) => e.stopPropagation()}
                     className="inline-flex items-center min-h-[34px] px-3 rounded-full md:rounded border border-border-subtle bg-white/75 hover:border-primary/40 hover:text-primary font-label text-[12px] md:text-label-sm text-on-surface-secondary transition-colors whitespace-nowrap"
                   >
                     Review
@@ -204,20 +216,30 @@ export function DashboardPendingApprovals({
               </div>
 
               {isRejecting && (
-                <div className="pt-2 border-t border-border-subtle/60 flex flex-col sm:flex-row sm:items-center gap-2">
+                <div
+                  className="relative z-10 pt-2 border-t border-border-subtle/60 flex flex-col sm:flex-row sm:items-center gap-2 cursor-default"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <input
                     type="text"
                     value={rejectNotes}
                     onChange={(e) => setRejectNotes(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
                     placeholder="Reason for rejection (optional)"
                     aria-label={`Rejection reason for ${ev.title}`}
                     className="flex-1 min-w-0 min-h-[34px] px-3 rounded bg-white border border-border-subtle font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                   />
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div
+                    className="flex items-center gap-2 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => void confirmReject(ev)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void confirmReject(ev);
+                      }}
                       className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded bg-status-danger text-white hover:bg-rose-700 font-label text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
                     >
                       {isRejectingBusy && (
@@ -228,7 +250,10 @@ export function DashboardPendingApprovals({
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={cancelReject}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cancelReject();
+                      }}
                       className="min-h-[34px] px-3 rounded border border-border-subtle bg-white/75 text-on-surface-secondary hover:text-on-surface font-label text-label-sm disabled:opacity-60 whitespace-nowrap"
                     >
                       Cancel

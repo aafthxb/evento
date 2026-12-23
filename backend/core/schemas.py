@@ -712,6 +712,8 @@ class StudentRegistrationOut(Schema):
     payment_screenshot_url: str | None = None
     payment_note: str = ""
     qr_token: str | None = None
+    ticket_template_url: str | None = None
+    ticket_config_json: dict[str, Any] | None = None
     status: str
     morning_scanned_at: datetime | None = None
     afternoon_scanned_at: datetime | None = None
