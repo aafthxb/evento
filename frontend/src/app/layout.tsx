@@ -3,6 +3,8 @@ import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import type { CSSProperties, ReactNode } from "react";
 
 import { AuthProvider } from "@/components/AuthProvider";
+import { MobileTabBar } from "@/components/MobileTabBar";
+import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
 import { BRAND } from "@/config/brand";
 import "./globals.css";
 
@@ -63,7 +65,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >
       <body className="font-body text-on-surface antialiased">
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          {children}
+          <MobileTabBar />
+          <PwaInstallPrompt />
+        </AuthProvider>
       </body>
     </html>
   );

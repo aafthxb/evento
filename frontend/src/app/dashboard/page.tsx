@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { startTransition, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
@@ -39,6 +39,7 @@ import {
   type StudentRegistration,
 } from "@/lib/api";
 import { readMemoryCache } from "@/lib/memoryCache";
+import { deferDuringTabGlide } from "@/lib/navTransition";
 
 export default function DashboardPage() {
   const { user: profile, authLoading } = useAuth();
@@ -48,12 +49,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [mounted, setMounted] = useState(false);
   const [qrPass, setQrPass] = useState<StudentRegistration | null>(null);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -81,34 +77,40 @@ export default function DashboardPage() {
     const hasAnyCache = Boolean(cachedTickets || cachedCerts || cachedManaged);
     setLoading(!hasAnyCache);
 
-    Promise.all([
-      registrationsApi.myTickets(),
-      certificatesApi.myCertificates(),
-      eventsApi.listManaged().catch(() => [] as EventSummary[]),
-    ])
-      .then(([myTickets, myCerts, managed]) => {
-        if (!active) return;
-        setTickets(myTickets);
-        setCertificates(myCerts);
-        setManagedEvents(managed);
-      })
-      .catch((err) => {
-        if (!active) return;
-        if (err instanceof ApiError && err.status === 401) {
-          setSignedOut(true);
-          setTickets([]);
-          setCertificates([]);
-          setManagedEvents([]);
-          return;
-        }
-        setError(err instanceof ApiError ? err.message : "Could not load dashboard.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const cancelDeferred = deferDuringTabGlide(() => {
+      if (!active) return;
+      Promise.all([
+        registrationsApi.myTickets(),
+        certificatesApi.myCertificates(),
+        eventsApi.listManaged().catch(() => [] as EventSummary[]),
+      ])
+        .then(([myTickets, myCerts, managed]) => {
+          if (!active) return;
+          startTransition(() => {
+            setTickets(myTickets);
+            setCertificates(myCerts);
+            setManagedEvents(managed);
+          });
+        })
+        .catch((err) => {
+          if (!active) return;
+          if (err instanceof ApiError && err.status === 401) {
+            setSignedOut(true);
+            setTickets([]);
+            setCertificates([]);
+            setManagedEvents([]);
+            return;
+          }
+          setError(err instanceof ApiError ? err.message : "Could not load dashboard.");
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    });
 
     return () => {
       active = false;
+      cancelDeferred();
     };
   }, []);
 
@@ -193,7 +195,7 @@ export default function DashboardPage() {
               <Link
                 href="/certificates"
                 aria-label="Certificates"
-                className="glass-mobile-pill-btn relative w-10 h-10 rounded-full flex items-center justify-center text-on-surface shrink-0 active:scale-95 transition-transform"
+                className="glass-mobile-pill-btn relative w-9 h-9 rounded-full flex items-center justify-center text-on-surface shrink-0 active:scale-95 transition-transform touch-manipulation"
               >
                 <Award className="w-[18px] h-[18px]" aria-hidden="true" />
                 {certificatesReadyCount > 0 && (
@@ -679,7 +681,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Mobile QR Pass Bottom Sheet */}
-      {mounted &&
+      {typeof document !== "undefined" &&
         qrPass &&
         qrPass.qr_token &&
         createPortal(

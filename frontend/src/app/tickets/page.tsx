@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { startTransition, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { Clock, Download, Ticket, WifiOff } from "lucide-react";
@@ -17,6 +17,7 @@ import {
   type StudentRegistration,
 } from "@/lib/api";
 import { readMemoryCache } from "@/lib/memoryCache";
+import { deferDuringTabGlide } from "@/lib/navTransition";
 import {
   loadOfflineTickets,
   saveOfflineTickets,
@@ -65,30 +66,41 @@ export default function TicketsPage() {
     if (cachedMem) {
       setTickets(cachedMem.data);
       setLoading(false);
-    } else {
-      // Load cached passes immediately from IndexedDB / localStorage for offline resilience
-      loadOfflineTickets().then((cachedOffline) => {
-        if (active && cachedOffline.length > 0) {
-          setTickets((prev) => (prev.length > 0 ? prev : cachedOffline));
-          setLoading(false);
-        }
-      });
     }
 
-    registrationsApi
-      .myTickets()
-      .then((rows) => {
-        if (!active) return;
-        setTickets(rows);
-        saveOfflineTickets(rows).catch(() => undefined);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const cancelDeferred = deferDuringTabGlide(() => {
+      if (!active) return;
+
+      if (!cachedMem) {
+        // Load cached passes immediately from IndexedDB / localStorage for offline resilience
+        loadOfflineTickets().then((cachedOffline) => {
+          if (active && cachedOffline.length > 0) {
+            startTransition(() => {
+              setTickets((prev) => (prev.length > 0 ? prev : cachedOffline));
+              setLoading(false);
+            });
+          }
+        });
+      }
+
+      registrationsApi
+        .myTickets()
+        .then((rows) => {
+          if (!active) return;
+          startTransition(() => {
+            setTickets(rows);
+          });
+          saveOfflineTickets(rows).catch(() => undefined);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    });
 
     return () => {
       active = false;
+      cancelDeferred();
     };
   }, []);
 

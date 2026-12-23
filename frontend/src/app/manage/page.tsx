@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Suspense, startTransition, useEffect, useMemo, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -32,6 +32,7 @@ import {
   type Profile,
 } from "@/lib/api";
 import { readMemoryCache } from "@/lib/memoryCache";
+import { deferDuringTabGlide } from "@/lib/navTransition";
 
 const STATUS_BADGE: Record<string, string> = {
   published: "bg-status-live-bg text-status-live",
@@ -130,8 +131,10 @@ function ManageEventsContent() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
+    if (createOpen && !mounted) {
+      setMounted(true);
+    }
+  }, [createOpen, mounted]);
 
   const [title, setTitle] = useState("");
   const [communityId, setCommunityId] = useState("");
@@ -218,34 +221,40 @@ function ManageEventsContent() {
 
     setLoading(!(cachedEvents && cachedCommunities));
 
-    Promise.all([
-      eventsApi.listManaged(statusKey),
-      communitiesApi.list({ activeOnly: true }),
-      eventsApi.listEligibleCommunities().catch(() => null),
-    ])
-      .then(([evList, commList, eligibleFromApi]) => {
-        if (!active) return;
-        setEvents(evList);
-        setCommunities(commList);
-        setServerEligibleCommunities(eligibleFromApi);
-      })
-      .catch((err) => {
-        if (!active) return;
-        if (err instanceof ApiError && err.status === 401) {
-          setEvents([]);
-          setCommunities([]);
-          setServerEligibleCommunities(null);
-          setSignedOut(true);
-          return;
-        }
-        setError(err instanceof ApiError ? err.message : "Could not load managed events.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const cancelDeferred = deferDuringTabGlide(() => {
+      if (!active) return;
+      Promise.all([
+        eventsApi.listManaged(statusKey),
+        communitiesApi.list({ activeOnly: true }),
+        eventsApi.listEligibleCommunities().catch(() => null),
+      ])
+        .then(([evList, commList, eligibleFromApi]) => {
+          if (!active) return;
+          startTransition(() => {
+            setEvents(evList);
+            setCommunities(commList);
+            setServerEligibleCommunities(eligibleFromApi);
+          });
+        })
+        .catch((err) => {
+          if (!active) return;
+          if (err instanceof ApiError && err.status === 401) {
+            setEvents([]);
+            setCommunities([]);
+            setServerEligibleCommunities(null);
+            setSignedOut(true);
+            return;
+          }
+          setError(err instanceof ApiError ? err.message : "Could not load managed events.");
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    });
 
     return () => {
       active = false;
+      cancelDeferred();
     };
   }, [statusFilter]);
 

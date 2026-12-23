@@ -3,8 +3,7 @@
 import type { ReactNode } from "react";
 
 import { useAuth } from "@/components/AuthProvider";
-import { MobileTabBar, MobileTopBar } from "@/components/MobileTabBar";
-import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
+import { MobileTopBar } from "@/components/MobileTabBar";
 import { Sidebar } from "@/components/Sidebar";
 
 interface AppShellProps {
@@ -20,7 +19,7 @@ export function AppShell({ children, hideMobileTopBar = false }: AppShellProps) 
       {/* Ambient diffused radial glow blobs behind main content for liquid glass refraction */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden -z-10"
+        className="hidden md:block pointer-events-none fixed inset-0 overflow-hidden -z-10"
       >
         <div
           className="absolute -top-24 left-[12%] h-[420px] w-[420px] rounded-full blur-3xl opacity-[0.10]"
@@ -47,8 +46,6 @@ export function AppShell({ children, hideMobileTopBar = false }: AppShellProps) 
           {children}
         </div>
       </main>
-      <MobileTabBar />
-      <PwaInstallPrompt />
     </div>
   );
 }

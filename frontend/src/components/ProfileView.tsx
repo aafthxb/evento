@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -37,6 +38,7 @@ import { MobileHeader } from "@/components/MobileHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { canManageCommunities, canManageRoles } from "@/lib/permissions";
+import { deferDuringTabGlide } from "@/lib/navTransition";
 import {
   BRAND,
   FALLBACK_DEPARTMENTS,
@@ -136,7 +138,6 @@ export function ProfileView() {
   const [managedEvents, setManagedEvents] = useState<EventSummary[]>([]);
   const [loadingStats, setLoadingStats] = useState(false);
 
-  const [mounted, setMounted] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -154,10 +155,6 @@ export function ProfileView() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const yearOptions = useMemo(() => YEAR_OPTIONS_BY_LEVEL[programLevel], [programLevel]);
   const showCommunitiesAdmin = canManageCommunities(user);
@@ -196,35 +193,41 @@ export function ProfileView() {
     let active = true;
     setLoadingStats(true);
 
-    Promise.all([
-      communitiesApi.list({ kind: "department" }).catch(() => [] as Community[]),
-      registrationsApi.myTickets().catch(() => [] as StudentRegistration[]),
-      certificatesApi.myCertificates().catch(() => [] as MyCertificateItem[]),
-      eventsApi.listManaged().catch(() => [] as EventSummary[]),
-    ])
-      .then(([deptItems, myTickets, myCerts, managed]) => {
-        if (!active) return;
-        if (deptItems.length > 0) {
-          const mapped = deptItems.map((c) => ({
-            id: c.id,
-            name: c.name,
-            slug: c.slug,
-          }));
-          setDepartments(mapped);
-          setDepartment((prev) =>
-            mapped.some((m) => m.name === prev) ? prev : mapped[0].name
-          );
-        }
-        setTickets(myTickets);
-        setCertificates(myCerts);
-        setManagedEvents(managed);
-      })
-      .finally(() => {
-        if (active) setLoadingStats(false);
-      });
+    const cancelDeferred = deferDuringTabGlide(() => {
+      if (!active) return;
+      Promise.all([
+        communitiesApi.list({ kind: "department" }).catch(() => [] as Community[]),
+        registrationsApi.myTickets().catch(() => [] as StudentRegistration[]),
+        certificatesApi.myCertificates().catch(() => [] as MyCertificateItem[]),
+        eventsApi.listManaged().catch(() => [] as EventSummary[]),
+      ])
+        .then(([deptItems, myTickets, myCerts, managed]) => {
+          if (!active) return;
+          startTransition(() => {
+            if (deptItems.length > 0) {
+              const mapped = deptItems.map((c) => ({
+                id: c.id,
+                name: c.name,
+                slug: c.slug,
+              }));
+              setDepartments(mapped);
+              setDepartment((prev) =>
+                mapped.some((m) => m.name === prev) ? prev : mapped[0].name
+              );
+            }
+            setTickets(myTickets);
+            setCertificates(myCerts);
+            setManagedEvents(managed);
+          });
+        })
+        .finally(() => {
+          if (active) setLoadingStats(false);
+        });
+    });
 
     return () => {
       active = false;
+      cancelDeferred();
     };
   }, [authLoading, user]);
 
@@ -892,7 +895,7 @@ export function ProfileView() {
       </div>
 
       {/* Mobile Account Settings Bottom Sheet */}
-      {mounted &&
+      {typeof document !== "undefined" &&
         settingsOpen &&
         createPortal(
           <div

@@ -18,6 +18,7 @@ import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { BRAND } from "@/config/brand";
 import { CACHE_KEYS, type Community, type EventSummary, type TimelineBucket } from "@/lib/api";
 import { writeMemoryCache } from "@/lib/memoryCache";
+import { deferDuringTabGlide } from "@/lib/navTransition";
 
 const TIMELINE_TABS: { id: TimelineBucket; label: string }[] = [
   { id: "ongoing", label: "Ongoing" },
@@ -77,13 +78,15 @@ export function EventDiscoveryFeed({
   const isSignedIn = Boolean(user);
 
   useEffect(() => {
-    if (initialEvents.length > 0) {
-      writeMemoryCache(CACHE_KEYS.publicEvents(""), initialEvents);
-    }
-    if (initialCommunities.length > 0) {
-      writeMemoryCache(CACHE_KEYS.communities("?active_only=true"), initialCommunities);
-      writeMemoryCache(CACHE_KEYS.communities(""), initialCommunities);
-    }
+    return deferDuringTabGlide(() => {
+      if (initialEvents.length > 0) {
+        writeMemoryCache(CACHE_KEYS.publicEvents(""), initialEvents);
+      }
+      if (initialCommunities.length > 0) {
+        writeMemoryCache(CACHE_KEYS.communities("?active_only=true"), initialCommunities);
+        writeMemoryCache(CACHE_KEYS.communities(""), initialCommunities);
+      }
+    });
   }, [initialEvents, initialCommunities]);
 
   const timelineCounts = useMemo(() => {

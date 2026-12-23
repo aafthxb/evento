@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Download, Share, X } from "lucide-react";
 
 const DISMISS_KEY = "evento_pwa_prompt_dismissed_at";
@@ -42,27 +43,65 @@ function wasRecentlyDismissed(): boolean {
 }
 
 export function PwaInstallPrompt() {
+  const pathname = usePathname();
+  const hiddenRoute =
+    pathname === "/register" ||
+    pathname.startsWith("/register/") ||
+    pathname === "/reset-password" ||
+    pathname.startsWith("/reset-password/");
+
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [showIosBanner, setShowIosBanner] = useState(false);
 
   useEffect(() => {
-    if (isStandaloneMode() || wasRecentlyDismissed()) return;
+    if (hiddenRoute) return;
 
-    if (isIosSafari()) {
-      setShowIosBanner(true);
-    }
+    let cancelled = false;
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
+    let listening = false;
 
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
 
-    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+    const run = () => {
+      if (cancelled || isStandaloneMode() || wasRecentlyDismissed()) return;
+
+      if (isIosSafari()) {
+        setShowIosBanner(true);
+      }
+
+      listening = true;
+      window.addEventListener("beforeinstallprompt", handleBeforeInstall);
     };
-  }, []);
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    if (typeof win.requestIdleCallback === "function") {
+      idleId = win.requestIdleCallback(run, { timeout: 1200 });
+    } else {
+      timeoutId = window.setTimeout(run, 400);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null && typeof win.cancelIdleCallback === "function") {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+      if (listening) {
+        window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      }
+    };
+  }, [hiddenRoute]);
 
   const dismiss = () => {
     setShowIosBanner(false);
@@ -84,7 +123,7 @@ export function PwaInstallPrompt() {
     }
   };
 
-  if (!deferredPrompt && !showIosBanner) {
+  if (hiddenRoute || (!deferredPrompt && !showIosBanner)) {
     return null;
   }
 

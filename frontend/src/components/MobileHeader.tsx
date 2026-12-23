@@ -23,7 +23,7 @@ export function MobileHeader({
 }: MobileHeaderProps) {
   return (
     <header
-      className={`md:hidden sticky top-0 z-30 -mx-4 sm:-mx-6 pt-[env(safe-area-inset-top)] bg-[#EAF3FF]/75 backdrop-blur-md border-b border-white/60 ${className}`}
+      className={`md:hidden sticky top-0 z-30 -mx-4 sm:-mx-6 pt-[env(safe-area-inset-top)] glass-mobile-header ${className}`}
     >
       <div className="h-14 px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -31,7 +31,7 @@ export function MobileHeader({
             <Link
               href={backHref}
               aria-label={backLabel}
-              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-slate-800 shrink-0 active:scale-95 transition-transform"
+              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-slate-800 shrink-0 active:scale-95 transition-transform touch-manipulation"
             >
               <ChevronLeft className="w-5 h-5" aria-hidden="true" />
             </Link>
