@@ -432,6 +432,20 @@ export function StudentRegistrationForm() {
                   {currentUser.academic_label ||
                     `${currentUser.program_level || "UG"} · ${currentUser.department_name || "Student"}`}
                 </span>
+                {currentUser.is_superuser && (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-slate-900 text-white text-xs font-semibold">
+                    Super Admin
+                  </span>
+                )}
+                {currentUser.roles?.map((role) => (
+                  <span
+                    key={role.id}
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle border border-border-subtle text-on-surface-secondary text-xs font-medium"
+                  >
+                    {role.role_name}
+                    {role.scope_type === "community" ? " (Community)" : ""}
+                  </span>
+                ))}
                 {currentUser.register_no && (
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-sm glass-subtle border border-border-subtle font-mono text-mono-sm text-on-surface-secondary">
                     {currentUser.register_no}

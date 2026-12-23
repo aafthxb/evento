@@ -38,9 +38,10 @@ const ORGANIZER_NAV: NavItem[] = [
 
 interface SidebarProps {
   user: Profile | null;
+  authLoading?: boolean;
 }
 
-export function Sidebar({ user }: SidebarProps) {
+export function Sidebar({ user, authLoading = false }: SidebarProps) {
   const pathname = usePathname();
   const [pendingHref, setPendingHref] = useState<string | null>(null);
 
@@ -125,27 +126,50 @@ export function Sidebar({ user }: SidebarProps) {
 
         {/* Anchored Profile Footer */}
         <div className="border-t border-border-sidebar p-3 mt-auto">
-          <Link
-            href={user ? "/register" : "/register?mode=login"}
-            prefetch={true}
-            onClick={handleNavClick("/register")}
-            className="w-full flex items-center justify-between gap-2 rounded p-1.5 hover:bg-surface-subtle transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <span className="w-8 h-8 rounded-full bg-primary-container border border-border-strong text-primary font-label text-label-sm font-semibold flex items-center justify-center shrink-0">
-                {user ? initials : <UserCircle2 className="w-4 h-4" aria-hidden="true" />}
-              </span>
-              <span className="flex flex-col min-w-0">
-                <span className="font-label text-label-md font-semibold text-on-surface leading-tight truncate">
-                  {user ? user.full_name : BRAND.copy.guestLabel}
-                </span>
-                <span className="font-body text-[11px] text-on-surface-muted leading-tight truncate">
-                  {userSubtitle}
+          {authLoading ? (
+            <div
+              aria-busy="true"
+              aria-label="Loading profile"
+              className="w-full flex items-center justify-between gap-2 rounded p-1.5"
+            >
+              <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span className="w-8 h-8 rounded-full bg-slate-200/70 animate-pulse shrink-0" />
+                <span className="flex flex-col gap-1.5 min-w-0 flex-1">
+                  <span className="h-3.5 w-24 rounded bg-slate-200/70 animate-pulse" />
+                  <span className="h-2.5 w-16 rounded bg-slate-200/60 animate-pulse" />
                 </span>
               </span>
-            </span>
-            <ChevronsUpDown className="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true" />
-          </Link>
+            </div>
+          ) : (
+            <Link
+              href={user ? "/register" : "/register?mode=login"}
+              prefetch={true}
+              onClick={handleNavClick("/register")}
+              className="w-full flex items-center justify-between gap-2 rounded p-1.5 hover:bg-surface-subtle transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-full bg-primary-container border border-border-strong text-primary font-label text-label-sm font-semibold flex items-center justify-center shrink-0">
+                  {user ? initials : <UserCircle2 className="w-4 h-4" aria-hidden="true" />}
+                </span>
+                <span className="flex flex-col min-w-0">
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-label text-label-md font-semibold text-on-surface leading-tight truncate">
+                      {user ? user.full_name : BRAND.copy.guestLabel}
+                    </span>
+                    {user?.is_superuser && (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-semibold leading-none shrink-0">
+                        Super Admin
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-body text-[11px] text-on-surface-muted leading-tight truncate">
+                    {userSubtitle}
+                  </span>
+                </span>
+              </span>
+              <ChevronsUpDown className="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true" />
+            </Link>
+          )}
         </div>
       </aside>
     </>

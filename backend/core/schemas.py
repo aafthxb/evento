@@ -154,6 +154,7 @@ class ProfileOut(Schema):
     year_of_study: int | None = None
     register_no: str | None = None
     base_role: str
+    is_superuser: bool = False
     academic_label: str = ""
     roles: list[UserRoleOut] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
@@ -184,6 +185,33 @@ class RoleCreateIn(Schema):
     name: str = Field(min_length=2, max_length=80)
     slug: str | None = None
     permissions_json: dict[str, bool] = Field(default_factory=dict)
+
+
+class RoleUpdateIn(Schema):
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    slug: str | None = None
+    permissions_json: dict[str, bool] | None = None
+
+
+class RoleAssignIn(Schema):
+    role_id: UUID
+    user_email: EmailStr | None = None
+    user_id: UUID | None = None
+    scope_type: Literal["global", "community"] = "global"
+    scope_id: UUID | None = None
+
+
+class RoleAssignmentOut(Schema):
+    id: UUID
+    user_id: UUID
+    user_full_name: str
+    user_email: str
+    role_id: UUID
+    role_slug: str
+    role_name: str
+    scope_type: str
+    scope_id: UUID | None = None
+    community_name: str | None = None
 
 
 class CommunityOut(Schema):

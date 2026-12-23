@@ -165,9 +165,29 @@ evento/
 - **7 Built-in Roles + Custom Roles:** `Student`, `Community Lead`, `Teacher`, `Community Coordinator`, `HOD`, `Principal`, and `Admin`, plus custom roles with toggleable permission keys (`roles.manage`, `communities.manage`, `event.approve_community`, `attendance.view_all_past`, etc.).
 - **Scoped Event Creation:** Community/department RBAC is enforced on both the **New Event Draft** modal in the UI and **`POST /api/events/`** on the backend, returning **`403 Forbidden`** when a user attempts to create an event outside their authorized community or department scope.
 - **Event-Scoped Collaborators (`event_collaborators`):** Organizers can invite students by email as `editor`, `scanner`, `verifier`, or `co_organizer` with strict `event_id` isolation.
-- **Pre-Deploy Security Reminders:**
+- **Pre-Deploy Security & Supabase RLS Reminders:**
   - Keep `design-ref/` excluded from `frontend/public/` and production bundles.
   - Set `DJANGO_DEBUG=false` in production so `MEDIA_URL` is disabled and payment screenshots are served strictly via the private Supabase Storage bucket (`SUPABASE_PRIVATE_BUCKET`).
+  - **Backend-Only Supabase Access:** The Next.js frontend (`frontend/`) does **not** make direct browser Supabase client queries against `profiles` or any private tables; all auth, profile reads, and storage uploads go through the Django / Django Ninja API (`NEXT_PUBLIC_API_BASE_URL`).
+  - **Supabase Row-Level Security (RLS):** All `public` tables have `ENABLE ROW LEVEL SECURITY` enabled with **default-deny** for PostgREST (`anon` / `authenticated` roles) — do not add permissive `anon` or `authenticated` policies on `profiles` or private tables. Django connects via the `postgres` role / `SUPABASE_SERVICE_ROLE_KEY`.
+  - **Keeping Future Migrations Aligned:** A `post_migrate` hook in `core/apps.py` (plus `python manage.py enable_supabase_rls`) automatically enables RLS on any newly created `public` tables when running against PostgreSQL. You can also run the following idempotent SQL in the Supabase SQL Editor after manual schema changes:
+
+    ```sql
+    DO $$
+    DECLARE r RECORD;
+    BEGIN
+      FOR r IN
+        SELECT c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relkind IN ('r', 'p')
+          AND NOT c.relrowsecurity
+      LOOP
+        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', r.relname);
+      END LOOP;
+    END $$;
+    ```
 
 ---
 

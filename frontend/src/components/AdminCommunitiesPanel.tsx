@@ -1,7 +1,18 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRightLeft, Building2, Pencil, Plus, Users, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import {
+  ArrowRightLeft,
+  Building2,
+  Pencil,
+  Plus,
+  Shield,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
 
 import { PaginationBar } from "@/components/PaginationBar";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
@@ -11,12 +22,40 @@ import {
   authApi,
   communitiesApi,
   getAccessToken,
+  rolesApi,
   type Community,
   type CommunityKind,
   type Profile,
+  type Role,
+  type RoleAssignment,
 } from "@/lib/api";
 
+const FALLBACK_PERMISSIONS = [
+  "attendance.scan",
+  "attendance.view_all_past",
+  "certificate.manage",
+  "communities.manage",
+  "event.approve_community",
+  "event.create_community",
+  "event.create_proposal",
+  "event.delete",
+  "event.edit",
+  "event.manage_collaborators",
+  "event.publish_direct",
+  "od_letter.generate",
+  "payment.verify",
+  "registration.approve",
+  "report.create",
+  "roles.manage",
+  "ticket.customize",
+];
+
+type AdminTab = "communities" | "roles";
+
 export function AdminCommunitiesPanel() {
+  const [mounted, setMounted] = useState(false);
+  const [activeTab, setActiveTab] = useState<AdminTab>("communities");
+
   const [communities, setCommunities] = useState<Community[]>([]);
   const [kindFilter, setKindFilter] = useState<"all" | CommunityKind>("all");
   const [page, setPage] = useState(1);
@@ -26,7 +65,13 @@ export function AdminCommunitiesPanel() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Create / Edit modal
+  // Roles & assignments state
+  const [roles, setRoles] = useState<Role[]>([]);
+  const [availablePermissions, setAvailablePermissions] = useState<string[]>(FALLBACK_PERMISSIONS);
+  const [assignments, setAssignments] = useState<RoleAssignment[]>([]);
+  const [loadingRoles, setLoadingRoles] = useState(false);
+
+  // Create / Edit Community modal
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<Community | null>(null);
   const [formName, setFormName] = useState("");
@@ -41,9 +86,33 @@ export function AdminCommunitiesPanel() {
   const [coordEmail, setCoordEmail] = useState("");
   const [leadEmailsText, setLeadEmailsText] = useState("");
 
+  // Create / Edit Role modal
+  const [roleModalOpen, setRoleModalOpen] = useState(false);
+  const [editingRole, setEditingRole] = useState<Role | null>(null);
+  const [roleName, setRoleName] = useState("");
+  const [roleSlug, setRoleSlug] = useState("");
+  const [rolePermissions, setRolePermissions] = useState<Record<string, boolean>>({});
+  const [savingRole, setSavingRole] = useState(false);
+
+  // Assign Role modal
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [assignRoleId, setAssignRoleId] = useState("");
+  const [assignUserEmail, setAssignUserEmail] = useState("");
+  const [assignScopeType, setAssignScopeType] = useState<"global" | "community">("global");
+  const [assignCommunityId, setAssignCommunityId] = useState("");
+  const [savingAssign, setSavingAssign] = useState(false);
+
   const canManage = Boolean(
-    user && (user.base_role === "admin" || user.permissions.includes("communities.manage"))
+    user &&
+      (user.base_role === "admin" ||
+        user.is_superuser ||
+        user.permissions.includes("communities.manage") ||
+        user.permissions.includes("roles.manage"))
   );
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const loadData = async () => {
     setLoading(true);
@@ -61,6 +130,25 @@ export function AdminCommunitiesPanel() {
     }
   };
 
+  const loadRolesData = async () => {
+    if (!getAccessToken()) return;
+    setLoadingRoles(true);
+    try {
+      const [roleList, permList, assignmentList] = await Promise.all([
+        rolesApi.list(),
+        rolesApi.listPermissions().catch(() => FALLBACK_PERMISSIONS),
+        rolesApi.listAssignments().catch(() => [] as RoleAssignment[]),
+      ]);
+      setRoles(roleList);
+      if (permList.length > 0) setAvailablePermissions(permList);
+      setAssignments(assignmentList);
+    } catch {
+      // Non-admin or roles endpoint unavailable
+    } finally {
+      setLoadingRoles(false);
+    }
+  };
+
   useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -70,7 +158,17 @@ export function AdminCommunitiesPanel() {
     if (!getAccessToken()) return;
     authApi
       .me()
-      .then((profile) => setUser(profile))
+      .then((profile) => {
+        setUser(profile);
+        if (
+          profile.base_role === "admin" ||
+          profile.is_superuser ||
+          profile.permissions.includes("roles.manage") ||
+          profile.permissions.includes("communities.manage")
+        ) {
+          loadRolesData();
+        }
+      })
       .catch(() => setUser(null));
   }, []);
 
@@ -92,6 +190,30 @@ export function AdminCommunitiesPanel() {
     setFormDesc(comm.description);
     setFormActive(comm.is_active);
     setEditorOpen(true);
+  };
+
+  const openCreateRoleModal = () => {
+    setEditingRole(null);
+    setRoleName("");
+    setRoleSlug("");
+    setRolePermissions({});
+    setRoleModalOpen(true);
+  };
+
+  const openEditRoleModal = (role: Role) => {
+    setEditingRole(role);
+    setRoleName(role.name);
+    setRoleSlug(role.slug);
+    setRolePermissions({ ...(role.permissions_json || {}) });
+    setRoleModalOpen(true);
+  };
+
+  const openAssignRoleModal = (presetRoleId?: string) => {
+    setAssignRoleId(presetRoleId || roles[0]?.id || "");
+    setAssignUserEmail("");
+    setAssignScopeType("global");
+    setAssignCommunityId(communities[0]?.id || "");
+    setAssignModalOpen(true);
   };
 
   const handleSaveCommunity = async (e: FormEvent) => {
@@ -155,6 +277,96 @@ export function AdminCommunitiesPanel() {
     }
   };
 
+  const handleSaveRole = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingRole(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (editingRole) {
+        await rolesApi.update(editingRole.id, {
+          name: roleName.trim(),
+          slug: roleSlug.trim() || undefined,
+          permissions_json: rolePermissions,
+        });
+        setNotice(`Updated role ${roleName.trim()}.`);
+      } else {
+        await rolesApi.create({
+          name: roleName.trim(),
+          slug: roleSlug.trim() || undefined,
+          permissions_json: rolePermissions,
+        });
+        setNotice(`Created role ${roleName.trim()}.`);
+      }
+      setRoleModalOpen(false);
+      setActiveTab("roles");
+      await loadRolesData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to save role.");
+    } finally {
+      setSavingRole(false);
+    }
+  };
+
+  const handleDeleteRole = async (role: Role) => {
+    setError(null);
+    setNotice(null);
+    try {
+      await rolesApi.delete(role.id);
+      setNotice(`Deleted role ${role.name}.`);
+      await loadRolesData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to delete role.");
+    }
+  };
+
+  const handleAssignRole = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!assignRoleId) return;
+    setSavingAssign(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await rolesApi.assign({
+        role_id: assignRoleId,
+        user_email: assignUserEmail.trim(),
+        scope_type: assignScopeType,
+        scope_id: assignScopeType === "community" ? assignCommunityId || null : null,
+      });
+      setNotice(`Assigned role to ${assignUserEmail.trim()}.`);
+      setAssignModalOpen(false);
+      await loadRolesData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to assign role.");
+    } finally {
+      setSavingAssign(false);
+    }
+  };
+
+  const handleRevokeAssignment = async (assignment: RoleAssignment) => {
+    setError(null);
+    setNotice(null);
+    try {
+      await rolesApi.revoke(assignment.id);
+      setNotice(`Removed ${assignment.role_name} from ${assignment.user_full_name}.`);
+      await loadRolesData();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to remove role assignment.");
+    }
+  };
+
+  const togglePermission = (perm: string) => {
+    setRolePermissions((prev) => ({
+      ...prev,
+      [perm]: !prev[perm],
+    }));
+  };
+
+  const modalBackdropClass =
+    "fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/20 p-4 backdrop-blur-sm";
+  const modalPanelClass =
+    "my-auto w-full max-w-lg max-h-[90vh] overflow-y-auto glass-panel rounded-md p-6 flex flex-col gap-4";
+
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -163,34 +375,56 @@ export function AdminCommunitiesPanel() {
             Communities &amp; Roles
           </h1>
           <p className="font-body text-body-md text-on-surface-secondary">
-            Manage unified departments and student clubs, plus one-click annual leadership handovers.
+            Manage unified departments, student clubs, custom RBAC roles, and leadership handovers.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <SlidingTabs
-            ariaLabel="Community filter"
-            value={kindFilter}
-            onChange={(nextFilter) => {
-              setKindFilter(nextFilter);
-              setPage(1);
-            }}
+            ariaLabel="Section switcher"
+            value={activeTab}
+            onChange={(nextTab) => setActiveTab(nextTab)}
             options={[
-              { value: "all", label: "All" },
-              { value: "department", label: "Departments" },
-              { value: "club", label: "Clubs" },
+              { value: "communities", label: "Communities" },
+              { value: "roles", label: "Roles" },
             ]}
           />
 
+          {activeTab === "communities" && (
+            <SlidingTabs
+              ariaLabel="Community filter"
+              value={kindFilter}
+              onChange={(nextFilter) => {
+                setKindFilter(nextFilter);
+                setPage(1);
+              }}
+              options={[
+                { value: "all", label: "All" },
+                { value: "department", label: "Departments" },
+                { value: "club", label: "Clubs" },
+              ]}
+            />
+          )}
+
           {canManage && (
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
-            >
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Add Community</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openCreateRoleModal}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface hover:border-primary hover:text-primary transition-colors"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Add Role</span>
+              </button>
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Add Community</span>
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -212,133 +446,330 @@ export function AdminCommunitiesPanel() {
         </div>
       )}
 
-      {/* Unified Departments & Clubs Table */}
-      <section className="glass-panel rounded-md overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
-          <h2 className="font-headline text-headline-sm text-on-surface">
-            Departments &amp; Campus Clubs
-          </h2>
-          <span
-            key={kindFilter}
-            className={`font-body text-body-sm text-on-surface-muted tabular-nums transition-opacity duration-200 animate-backdrop-fade [animation-duration:180ms] ${
-              loading ? "opacity-50" : "opacity-100"
-            }`}
-          >
-            {communities.length} communities
-          </span>
-        </div>
+      {activeTab === "communities" ? (
+        /* Unified Departments & Clubs Table */
+        <section className="glass-panel rounded-md overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
+            <h2 className="font-headline text-headline-sm text-on-surface">
+              Departments &amp; Campus Clubs
+            </h2>
+            <span
+              key={kindFilter}
+              className={`font-body text-body-sm text-on-surface-muted tabular-nums transition-opacity duration-200 animate-backdrop-fade [animation-duration:180ms] ${
+                loading ? "opacity-50" : "opacity-100"
+              }`}
+            >
+              {communities.length} communities
+            </span>
+          </div>
 
-        {loading ? (
-          <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
-            Loading communities...
-          </div>
-        ) : communities.length === 0 ? (
-          <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
-            No communities found.
-          </div>
-        ) : (
-          <>
-          <div className="overflow-x-auto overflow-y-hidden md:overflow-visible [scrollbar-gutter:stable]">
-            <table className="w-full min-w-[680px] md:min-w-0 md:table-fixed text-left border-collapse">
-              <thead>
-                <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
-                  <th className="py-2.5 px-5">Community</th>
-                  <th className="py-2.5 px-4 md:w-28">Kind</th>
-                  <th className="py-2.5 px-4 md:w-48">HOD / Coordinator</th>
-                  <th className="py-2.5 px-4 md:w-20">Leads</th>
-                  <th className="py-2.5 px-4 md:w-28">Status</th>
-                  {canManage && <th className="py-2.5 px-5 md:w-48 text-right">Actions</th>}
-                </tr>
-              </thead>
-              <tbody
-                key={`${kindFilter}-${page}-${pageSize}`}
-                className="divide-y divide-border-footer font-body text-body-sm animate-backdrop-fade [animation-duration:180ms]"
-              >
-                {communities
-                  .slice((Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize))) - 1) * pageSize, Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize))) * pageSize)
-                  .map((comm) => (
-                  <tr key={comm.id}>
-                    <td className="py-3 px-5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-8 h-8 rounded bg-primary-container text-primary flex items-center justify-center shrink-0">
-                          {comm.kind === "department" ? (
-                            <Building2 className="w-4 h-4" aria-hidden="true" />
-                          ) : (
-                            <Users className="w-4 h-4" aria-hidden="true" />
+          {loading ? (
+            <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
+              Loading communities...
+            </div>
+          ) : communities.length === 0 ? (
+            <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
+              No communities found.
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto overflow-y-hidden md:overflow-visible [scrollbar-gutter:stable]">
+                <table className="w-full min-w-[680px] md:min-w-0 md:table-fixed text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                      <th className="py-2.5 px-5">Community</th>
+                      <th className="py-2.5 px-4 md:w-28">Kind</th>
+                      <th className="py-2.5 px-4 md:w-48">HOD / Coordinator</th>
+                      <th className="py-2.5 px-4 md:w-20">Leads</th>
+                      <th className="py-2.5 px-4 md:w-28">Status</th>
+                      {canManage && <th className="py-2.5 px-5 md:w-48 text-right">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody
+                    key={`${kindFilter}-${page}-${pageSize}`}
+                    className="divide-y divide-border-footer font-body text-body-sm animate-backdrop-fade [animation-duration:180ms]"
+                  >
+                    {communities
+                      .slice(
+                        (Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize))) -
+                          1) *
+                          pageSize,
+                        Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize))) *
+                          pageSize
+                      )
+                      .map((comm) => (
+                        <tr key={comm.id}>
+                          <td className="py-3 px-5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-8 h-8 rounded bg-primary-container text-primary flex items-center justify-center shrink-0">
+                                {comm.kind === "department" ? (
+                                  <Building2 className="w-4 h-4" aria-hidden="true" />
+                                ) : (
+                                  <Users className="w-4 h-4" aria-hidden="true" />
+                                )}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="font-medium text-on-surface truncate">
+                                  {comm.name}
+                                </div>
+                                <div className="font-mono text-[11px] text-on-surface-muted truncate">
+                                  {comm.slug}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-mono-sm text-on-surface-secondary">
+                            {comm.kind}
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-secondary truncate">
+                            {comm.coordinator_name || "Unassigned"}
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-secondary tabular-nums">
+                            {comm.lead_user_ids.length}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-sm font-label text-label-sm ${
+                                comm.is_active
+                                  ? "bg-status-live-bg text-status-live"
+                                  : "bg-surface-subtle text-on-surface-muted"
+                              }`}
+                            >
+                              {comm.is_active ? "Active" : "Archived"}
+                            </span>
+                          </td>
+                          {canManage && (
+                            <td className="py-3 px-5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(comm)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setHandoverTarget(comm);
+                                    setCoordEmail("");
+                                    setLeadEmailsText("");
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
+                                >
+                                  <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Handover</span>
+                                </button>
+                              </div>
+                            </td>
                           )}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-medium text-on-surface truncate">{comm.name}</div>
-                          <div className="font-mono text-[11px] text-on-surface-muted truncate">
-                            {comm.slug}
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar
+                page={Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize)))}
+                pageSize={pageSize}
+                totalItems={communities.length}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </>
+          )}
+        </section>
+      ) : (
+        /* Roles & Global/Community Role Assignments */
+        <div className="flex flex-col gap-6">
+          <section className="glass-panel rounded-md overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-headline text-headline-sm text-on-surface">
+                RBAC Roles (Built-in &amp; Custom)
+              </h2>
+              <div className="flex items-center gap-2">
+                <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
+                  {roles.length} roles
+                </span>
+                {canManage && roles.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openAssignRoleModal()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Assign Role</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {loadingRoles ? (
+              <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
+                Loading roles...
+              </div>
+            ) : roles.length === 0 ? (
+              <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
+                No roles found. Click <strong>Add Role</strong> to create a custom global or
+                community role (e.g., Principal, HOD, Teacher-in-Charge).
+              </div>
+            ) : (
+              <div className="overflow-x-auto [scrollbar-gutter:stable]">
+                <table className="w-full min-w-[640px] md:min-w-0 md:table-fixed text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                      <th className="py-2.5 px-5">Role</th>
+                      <th className="py-2.5 px-4 md:w-28">Type</th>
+                      <th className="py-2.5 px-4 md:w-44">Enabled Permissions</th>
+                      {canManage && <th className="py-2.5 px-5 md:w-56 text-right">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-footer font-body text-body-sm">
+                    {roles.map((role) => {
+                      const enabledCount = Object.values(role.permissions_json || {}).filter(
+                        Boolean
+                      ).length;
+                      return (
+                        <tr key={role.id}>
+                          <td className="py-3 px-5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-8 h-8 rounded bg-primary-container text-primary flex items-center justify-center shrink-0">
+                                <Shield className="w-4 h-4" aria-hidden="true" />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="font-medium text-on-surface truncate">
+                                  {role.name}
+                                </div>
+                                <div className="font-mono text-[11px] text-on-surface-muted truncate">
+                                  {role.slug}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-sm font-label text-label-sm ${
+                                role.is_custom
+                                  ? "bg-primary-container text-primary"
+                                  : "bg-surface-subtle text-on-surface-secondary"
+                              }`}
+                            >
+                              {role.is_custom ? "Custom" : "Built-in"}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-secondary tabular-nums">
+                            {enabledCount} permissions
+                          </td>
+                          {canManage && (
+                            <td className="py-3 px-5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openAssignRoleModal(role.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
+                                >
+                                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Assign</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditRoleModal(role)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Edit</span>
+                                </button>
+                                {role.is_custom && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteRole(role)}
+                                    aria-label={`Delete ${role.name}`}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="glass-panel rounded-md overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
+              <h2 className="font-headline text-headline-sm text-on-surface">
+                Assigned User Roles
+              </h2>
+              <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
+                {assignments.length} assignments
+              </span>
+            </div>
+
+            {assignments.length === 0 ? (
+              <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
+                No role assignments yet. Use <strong>Assign Role</strong> above to grant global
+                or community-scoped roles to users.
+              </div>
+            ) : (
+              <div className="overflow-x-auto [scrollbar-gutter:stable]">
+                <table className="w-full min-w-[640px] md:min-w-0 md:table-fixed text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                      <th className="py-2.5 px-5">User</th>
+                      <th className="py-2.5 px-4 md:w-44">Role</th>
+                      <th className="py-2.5 px-4 md:w-48">Scope</th>
+                      {canManage && <th className="py-2.5 px-5 md:w-28 text-right">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-footer font-body text-body-sm">
+                    {assignments.map((a) => (
+                      <tr key={a.id}>
+                        <td className="py-3 px-5">
+                          <div className="font-medium text-on-surface truncate">
+                            {a.user_full_name}
                           </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 font-mono text-mono-sm text-on-surface-secondary">
-                      {comm.kind}
-                    </td>
-                    <td className="py-3 px-4 text-on-surface-secondary truncate">
-                      {comm.coordinator_name || "Unassigned"}
-                    </td>
-                    <td className="py-3 px-4 text-on-surface-secondary tabular-nums">
-                      {comm.lead_user_ids.length}
-                    </td>
-                    <td className="py-3 px-4">
-                      <span
-                        className={`px-2 py-0.5 rounded-sm font-label text-label-sm ${
-                          comm.is_active
-                            ? "bg-status-live-bg text-status-live"
-                            : "bg-surface-subtle text-on-surface-muted"
-                        }`}
-                      >
-                        {comm.is_active ? "Active" : "Archived"}
-                      </span>
-                    </td>
-                    {canManage && (
-                      <td className="py-3 px-5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(comm)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary"
-                          >
-                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Edit</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setHandoverTarget(comm);
-                              setCoordEmail("");
-                              setLeadEmailsText("");
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
-                          >
-                            <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Handover</span>
-                          </button>
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <PaginationBar
-            page={Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize)))}
-            pageSize={pageSize}
-            totalItems={communities.length}
-            onPageChange={setPage}
-            onPageSizeChange={(nextSize) => {
-              setPageSize(nextSize);
-              setPage(1);
-            }}
-          />
-        </>
-        )}
-      </section>
+                          <div className="font-mono text-[11px] text-on-surface-muted truncate">
+                            {a.user_email}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-medium text-on-surface-secondary">
+                          {a.role_name}
+                        </td>
+                        <td className="py-3 px-4 text-on-surface-secondary truncate">
+                          {a.scope_type === "community"
+                            ? a.community_name || "Community"
+                            : "Global"}
+                        </td>
+                        {canManage && (
+                          <td className="py-3 px-5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeAssignment(a)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Remove</span>
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
 
       {!canManage && (
         <p className="font-body text-body-sm text-on-surface-muted">
@@ -349,166 +780,356 @@ export function AdminCommunitiesPanel() {
       )}
 
       {/* Create / Edit Community Modal */}
-      {editorOpen && (
-        <div className="fixed inset-0 z-50 bg-on-surface/30 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md glass-panel rounded-md p-6 flex flex-col gap-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-headline text-headline-md text-on-surface">
-                {editing ? "Edit Community" : "Add Community"}
-              </h2>
-              <button
-                type="button"
-                aria-label="Close modal"
-                onClick={() => setEditorOpen(false)}
-                className="p-1 rounded hover:bg-surface-subtle text-on-surface-muted"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveCommunity} className="flex flex-col gap-3.5">
-              <div className="flex flex-col gap-1">
-                <label className="font-label text-label-sm text-on-surface">Name</label>
-                <input
-                  required
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  className="h-10 px-3 rounded glass-input font-body text-body-sm"
-                />
+      {mounted &&
+        editorOpen &&
+        createPortal(
+          <div className={modalBackdropClass}>
+            <div className={modalPanelClass}>
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-headline-md text-on-surface">
+                  {editing ? "Edit Community" : "Add Community"}
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Close modal"
+                  onClick={() => setEditorOpen(false)}
+                  className="p-1 rounded hover:bg-surface-subtle text-on-surface-muted"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <form onSubmit={handleSaveCommunity} className="flex flex-col gap-3.5">
                 <div className="flex flex-col gap-1">
-                  <label className="font-label text-label-sm text-on-surface">Kind</label>
+                  <label className="font-label text-label-sm text-on-surface">Name</label>
+                  <input
+                    required
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Kind</label>
+                    <select
+                      value={formKind}
+                      onChange={(e) => setFormKind(e.target.value as CommunityKind)}
+                      className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                    >
+                      <option value="department">Department</option>
+                      <option value="club">Club</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Slug</label>
+                    <input
+                      value={formSlug}
+                      onChange={(e) => setFormSlug(e.target.value)}
+                      placeholder="auto-generated"
+                      className="h-10 px-3 rounded glass-input font-mono text-mono-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-sm text-on-surface">Description</label>
+                  <textarea
+                    rows={3}
+                    value={formDesc}
+                    onChange={(e) => setFormDesc(e.target.value)}
+                    className="p-3 rounded glass-input font-body text-body-sm"
+                  />
+                </div>
+                <label className="inline-flex items-center gap-2 font-label text-label-sm text-on-surface">
+                  <input
+                    type="checkbox"
+                    checked={formActive}
+                    onChange={(e) => setFormActive(e.target.checked)}
+                    className="rounded border-border-strong text-primary focus:ring-primary"
+                  />
+                  Active community
+                </label>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditorOpen(false)}
+                    className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
+                  >
+                    {saving ? "Saving..." : "Save"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Annual Handover Modal */}
+      {mounted &&
+        handoverTarget &&
+        createPortal(
+          <div className={modalBackdropClass}>
+            <div className={modalPanelClass}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="font-headline text-headline-md text-on-surface">
+                    Annual Leadership Handover
+                  </h2>
+                  <p className="font-body text-body-sm text-on-surface-muted">
+                    {handoverTarget.name} ({handoverTarget.kind})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close handover modal"
+                  onClick={() => setHandoverTarget(null)}
+                  className="p-1 rounded hover:bg-surface-subtle text-on-surface-muted"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleHandover} className="flex flex-col gap-3.5">
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-sm text-on-surface">
+                    {handoverTarget.kind === "department"
+                      ? "Incoming HOD Email"
+                      : "Incoming Coordinator Email"}
+                  </label>
+                  <input
+                    type="email"
+                    value={coordEmail}
+                    onChange={(e) => setCoordEmail(e.target.value)}
+                    placeholder="hod@example.com"
+                    className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-sm text-on-surface">
+                    Student Lead Emails (comma-separated)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={leadEmailsText}
+                    onChange={(e) => setLeadEmailsText(e.target.value)}
+                    placeholder="lead1@example.com, lead2@example.com"
+                    className="p-3 rounded glass-input font-body text-body-sm"
+                  />
+                </div>
+                <p className="font-body text-label-sm text-on-surface-muted">
+                  All past events, certificates, OD letters, and reports stay preserved under{" "}
+                  <strong>{handoverTarget.name}</strong>.
+                </p>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setHandoverTarget(null)}
+                    className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
+                  >
+                    {saving ? "Handing over..." : "Apply Handover"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Create / Edit Role Modal */}
+      {mounted &&
+        roleModalOpen &&
+        createPortal(
+          <div className={modalBackdropClass}>
+            <div className={modalPanelClass}>
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-headline-md text-on-surface">
+                  {editingRole ? "Edit Role" : "Add Role"}
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Close role modal"
+                  onClick={() => setRoleModalOpen(false)}
+                  className="p-1 rounded hover:bg-surface-subtle text-on-surface-muted"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleSaveRole} className="flex flex-col gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Role Name</label>
+                    <input
+                      required
+                      value={roleName}
+                      onChange={(e) => setRoleName(e.target.value)}
+                      placeholder="e.g. Teacher-in-Charge"
+                      className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Slug</label>
+                    <input
+                      value={roleSlug}
+                      onChange={(e) => setRoleSlug(e.target.value)}
+                      placeholder="auto-generated"
+                      className="h-10 px-3 rounded glass-input font-mono text-mono-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <span className="font-label text-label-sm text-on-surface">Permissions</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto p-3 rounded glass-subtle border border-border-subtle">
+                    {availablePermissions.map((perm) => (
+                      <label
+                        key={perm}
+                        className="inline-flex items-center gap-2 font-mono text-[12px] text-on-surface-secondary cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(rolePermissions[perm])}
+                          onChange={() => togglePermission(perm)}
+                          className="rounded border-border-strong text-primary focus:ring-primary"
+                        />
+                        <span className="truncate">{perm}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setRoleModalOpen(false)}
+                    className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingRole}
+                    className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
+                  >
+                    {savingRole ? "Saving..." : "Save Role"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Assign Role Modal */}
+      {mounted &&
+        assignModalOpen &&
+        createPortal(
+          <div className={modalBackdropClass}>
+            <div className={modalPanelClass}>
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-headline-md text-on-surface">
+                  Assign Role to User
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Close assign role modal"
+                  onClick={() => setAssignModalOpen(false)}
+                  className="p-1 rounded hover:bg-surface-subtle text-on-surface-muted"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleAssignRole} className="flex flex-col gap-3.5">
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-sm text-on-surface">Role</label>
                   <select
-                    value={formKind}
-                    onChange={(e) => setFormKind(e.target.value as CommunityKind)}
+                    required
+                    value={assignRoleId}
+                    onChange={(e) => setAssignRoleId(e.target.value)}
                     className="h-10 px-3 rounded glass-input font-body text-body-sm"
                   >
-                    <option value="department">Department</option>
-                    <option value="club">Club</option>
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} ({r.slug})
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="font-label text-label-sm text-on-surface">Slug</label>
+                  <label className="font-label text-label-sm text-on-surface">User Email</label>
                   <input
-                    value={formSlug}
-                    onChange={(e) => setFormSlug(e.target.value)}
-                    placeholder="auto-generated"
-                    className="h-10 px-3 rounded glass-input font-mono text-mono-sm"
+                    required
+                    type="email"
+                    value={assignUserEmail}
+                    onChange={(e) => setAssignUserEmail(e.target.value)}
+                    placeholder="faculty@example.com"
+                    className="h-10 px-3 rounded glass-input font-body text-body-sm"
                   />
                 </div>
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-label text-label-sm text-on-surface">Description</label>
-                <textarea
-                  rows={3}
-                  value={formDesc}
-                  onChange={(e) => setFormDesc(e.target.value)}
-                  className="p-3 rounded glass-input font-body text-body-sm"
-                />
-              </div>
-              <label className="inline-flex items-center gap-2 font-label text-label-sm text-on-surface">
-                <input
-                  type="checkbox"
-                  checked={formActive}
-                  onChange={(e) => setFormActive(e.target.checked)}
-                  className="rounded border-border-strong text-primary focus:ring-primary"
-                />
-                Active community
-              </label>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditorOpen(false)}
-                  className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
-                >
-                  {saving ? "Saving..." : "Save"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Annual Handover Modal */}
-      {handoverTarget && (
-        <div className="fixed inset-0 z-50 bg-on-surface/30 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md glass-panel rounded-md p-6 flex flex-col gap-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-headline text-headline-md text-on-surface">
-                  Annual Leadership Handover
-                </h2>
-                <p className="font-body text-body-sm text-on-surface-muted">
-                  {handoverTarget.name} ({handoverTarget.kind})
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close handover modal"
-                onClick={() => setHandoverTarget(null)}
-                className="p-1 rounded hover:bg-surface-subtle text-on-surface-muted"
-              >
-                <X className="w-4 h-4" />
-              </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-on-surface">Scope</label>
+                    <select
+                      value={assignScopeType}
+                      onChange={(e) =>
+                        setAssignScopeType(e.target.value as "global" | "community")
+                      }
+                      className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                    >
+                      <option value="global">Global</option>
+                      <option value="community">Community-scoped</option>
+                    </select>
+                  </div>
+                  {assignScopeType === "community" && (
+                    <div className="flex flex-col gap-1">
+                      <label className="font-label text-label-sm text-on-surface">
+                        Community
+                      </label>
+                      <select
+                        required
+                        value={assignCommunityId}
+                        onChange={(e) => setAssignCommunityId(e.target.value)}
+                        className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                      >
+                        {communities.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setAssignModalOpen(false)}
+                    className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingAssign}
+                    className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
+                  >
+                    {savingAssign ? "Assigning..." : "Assign Role"}
+                  </button>
+                </div>
+              </form>
             </div>
-            <form onSubmit={handleHandover} className="flex flex-col gap-3.5">
-              <div className="flex flex-col gap-1">
-                <label className="font-label text-label-sm text-on-surface">
-                  {handoverTarget.kind === "department"
-                    ? "Incoming HOD Email"
-                    : "Incoming Coordinator Email"}
-                </label>
-                <input
-                  type="email"
-                  value={coordEmail}
-                  onChange={(e) => setCoordEmail(e.target.value)}
-                  placeholder="hod@example.com"
-                  className="h-10 px-3 rounded glass-input font-body text-body-sm"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-label text-label-sm text-on-surface">
-                  Student Lead Emails (comma-separated)
-                </label>
-                <textarea
-                  rows={2}
-                  value={leadEmailsText}
-                  onChange={(e) => setLeadEmailsText(e.target.value)}
-                  placeholder="lead1@example.com, lead2@example.com"
-                  className="p-3 rounded glass-input font-body text-body-sm"
-                />
-              </div>
-              <p className="font-body text-label-sm text-on-surface-muted">
-                All past events, certificates, OD letters, and reports stay preserved under{" "}
-                <strong>{handoverTarget.name}</strong>.
-              </p>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setHandoverTarget(null)}
-                  className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
-                >
-                  {saving ? "Handing over..." : "Apply Handover"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

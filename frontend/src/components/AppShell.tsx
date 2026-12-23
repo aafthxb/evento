@@ -13,10 +13,14 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
   const [user, setUser] = useState<Profile | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    if (!getAccessToken()) return;
+    if (!getAccessToken()) {
+      setAuthLoading(false);
+      return;
+    }
     authApi
       .me()
       .then((profile) => {
@@ -24,6 +28,9 @@ export function AppShell({ children }: AppShellProps) {
       })
       .catch(() => {
         if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
       });
     return () => {
       active = false;
@@ -51,7 +58,7 @@ export function AppShell({ children }: AppShellProps) {
         />
       </div>
 
-      <Sidebar user={user} />
+      <Sidebar user={user} authLoading={authLoading} />
       <MobileTopBar />
       <main className="relative flex-1 min-w-0 bg-transparent overflow-y-auto [scrollbar-gutter:stable] pb-24 md:pb-8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8 py-6 md:py-8 animate-fade-in-up">

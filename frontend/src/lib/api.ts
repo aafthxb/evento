@@ -31,6 +31,7 @@ export interface Profile {
   year_of_study: number | null;
   register_no: string | null;
   base_role: string;
+  is_superuser?: boolean;
   academic_label: string;
   roles: UserRoleInfo[];
   permissions: string[];
@@ -379,6 +380,106 @@ export interface UserDirectoryEntry {
   base_role: string;
   department_name: string;
 }
+
+export interface Role {
+  id: string;
+  name: string;
+  slug: string;
+  is_custom: boolean;
+  permissions_json: Record<string, boolean>;
+}
+
+export interface RoleCreatePayload {
+  name: string;
+  slug?: string;
+  permissions_json: Record<string, boolean>;
+}
+
+export interface RoleUpdatePayload {
+  name?: string;
+  slug?: string;
+  permissions_json?: Record<string, boolean>;
+}
+
+export interface RoleAssignPayload {
+  role_id: string;
+  user_email?: string;
+  user_id?: string;
+  scope_type: "global" | "community";
+  scope_id?: string | null;
+}
+
+export interface RoleAssignment {
+  id: string;
+  user_id: string;
+  user_full_name: string;
+  user_email: string;
+  role_id: string;
+  role_slug: string;
+  role_name: string;
+  scope_type: string;
+  scope_id: string | null;
+  community_name: string | null;
+}
+
+export const rolesApi = {
+  async list(): Promise<Role[]> {
+    return apiRequest<Role[]>("/roles/", { method: "GET", auth: true });
+  },
+
+  async listPermissions(): Promise<string[]> {
+    return apiRequest<string[]>("/roles/permissions", { method: "GET", auth: true });
+  },
+
+  async create(payload: RoleCreatePayload): Promise<Role> {
+    return apiRequest<Role>("/roles/", {
+      method: "POST",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async update(id: string, payload: RoleUpdatePayload): Promise<Role> {
+    return apiRequest<Role>(`/roles/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async delete(id: string): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>(`/roles/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      auth: true,
+    });
+  },
+
+  async listAssignments(roleId?: string): Promise<RoleAssignment[]> {
+    const suffix = roleId ? `?role_id=${encodeURIComponent(roleId)}` : "";
+    return apiRequest<RoleAssignment[]>(`/roles/assignments${suffix}`, {
+      method: "GET",
+      auth: true,
+    });
+  },
+
+  async assign(payload: RoleAssignPayload): Promise<RoleAssignment> {
+    return apiRequest<RoleAssignment>("/roles/assignments", {
+      method: "POST",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async revoke(assignmentId: string): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>(
+      `/roles/assignments/${encodeURIComponent(assignmentId)}`,
+      {
+        method: "DELETE",
+        auth: true,
+      }
+    );
+  },
+};
 
 export type TimelineBucket = "ongoing" | "upcoming" | "past";
 export type EventStatus =

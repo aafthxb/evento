@@ -93,6 +93,7 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         year_of_study=user.year_of_study,
         register_no=user.register_no,
         base_role=user.base_role,
+        is_superuser=bool(user.is_superuser),
         academic_label=user.academic_label,
         roles=roles_out,
         permissions=permissions,
