@@ -480,11 +480,28 @@ def get_actor_grantable_permissions(user, community_id=None) -> set[str]:
     return perms
 
 
+def _has_global_event_creation_access(user) -> bool:
+    """Return True if `user` holds campus-wide authority to draft events in any community."""
+    if is_super_admin(user) or _is_admin(user) or _is_principal(user):
+        return True
+    for assignment in UserRole.objects.filter(
+        user=user,
+        scope_type=ScopeType.GLOBAL,
+    ).select_related("role"):
+        if assignment.role.slug in ("admin", "principal"):
+            return True
+        role_perms = _resolve_role_permissions(assignment.role)
+        if role_perms & {"communities.manage", "event.create_community"}:
+            return True
+    return False
+
+
 def can_create_event_for_community(user, community: Community) -> bool:
     """Return True if user is authorized to draft/create an event under `community`.
 
     Authorized when user is:
-    - Super Admin, Admin, or Principal (full access across all active communities), OR
+    - Super Admin, Admin, Principal, or holds a global role granting `communities.manage`
+      or `event.create_community` (full access across all active communities), OR
     - Community coordinator (Teacher in Charge / HOD), Community Lead, or holds a
       community-scoped UserRole granting event creation/editing on `community`, OR
     - A member whose profile department matches an active department community.
@@ -497,7 +514,7 @@ def can_create_event_for_community(user, community: Community) -> bool:
     ):
         return False
 
-    if is_super_admin(user) or _is_admin(user) or _is_principal(user):
+    if _has_global_event_creation_access(user):
         return True
 
     if community.coordinator_id == user.id:
@@ -531,25 +548,15 @@ def get_eligible_communities_for_event_creation(user) -> list[Community]:
     active_communities = list(
         Community.objects.select_related("coordinator").filter(is_active=True)
     )
-    if is_super_admin(user) or getattr(user, "base_role", None) in (
-        BaseRole.ADMIN,
-        BaseRole.PRINCIPAL,
-    ):
+    if _has_global_event_creation_access(user):
         return active_communities
 
     eligible_role_community_ids: set[UUID] = set()
-    has_global_access = False
-    for assignment in UserRole.objects.filter(user=user).select_related("role"):
-        if assignment.scope_type == ScopeType.GLOBAL and assignment.role.slug in (
-            "admin",
-            "principal",
-        ):
-            has_global_access = True
-            break
-        if (
-            assignment.scope_type == ScopeType.COMMUNITY
-            and assignment.scope_id is not None
-        ):
+    for assignment in UserRole.objects.filter(
+        user=user,
+        scope_type=ScopeType.COMMUNITY,
+    ).select_related("role"):
+        if assignment.scope_id is not None:
             role_perms = _resolve_role_permissions(assignment.role)
             if role_perms & {
                 "event.create_proposal",
@@ -557,9 +564,6 @@ def get_eligible_communities_for_event_creation(user) -> list[Community]:
                 "event.edit",
             }:
                 eligible_role_community_ids.add(assignment.scope_id)
-
-    if has_global_access:
-        return active_communities
 
     user_id_str = str(user.id)
     eligible: list[Community] = []

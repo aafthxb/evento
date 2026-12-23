@@ -163,7 +163,7 @@ export function PaymentsWaitlistPanel({ eventId }: PaymentsWaitlistPanelProps) {
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search Name, Register No, or UTR..."
+                placeholder="Search Name, Roll Number, or UTR..."
                 className="w-full h-9 pl-8 pr-3 rounded glass-input font-body text-body-sm"
               />
             </div>

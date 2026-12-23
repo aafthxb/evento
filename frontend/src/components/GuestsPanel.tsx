@@ -789,7 +789,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
       "Name",
       "Email",
       "Phone",
-      "Register No",
+      "Roll Number",
       "Department",
       "Program",
       "Year",
@@ -1104,7 +1104,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, dept, or reg no..."
+              placeholder="Search name, dept, or roll number..."
               className="w-full min-h-[44px] md:h-10 pl-10 md:pl-9 pr-4 md:pr-3 rounded-full md:rounded-md bg-white/90 md:glass-input border border-white md:border-border-subtle font-body text-[13px] md:text-body-sm text-on-surface placeholder:text-on-surface-muted shadow-sm md:shadow-none focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/25"
             />
           </div>
@@ -1567,7 +1567,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                 </div>
                 {activeGuest.student_register_no && (
                   <div className="flex items-center justify-between pt-1 border-t border-white/35">
-                    <span className="text-on-surface-secondary">Register No</span>
+                    <span className="text-on-surface-secondary">Roll Number</span>
                     <span className="font-mono text-mono-sm text-on-surface">
                       {activeGuest.student_register_no}
                     </span>

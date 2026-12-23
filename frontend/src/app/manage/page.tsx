@@ -1,6 +1,15 @@
 "use client";
 
-import { Suspense, startTransition, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Suspense,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -31,7 +40,7 @@ import {
   type EventSummary,
   type Profile,
 } from "@/lib/api";
-import { readMemoryCache } from "@/lib/memoryCache";
+import { invalidateMemoryCache, readMemoryCache } from "@/lib/memoryCache";
 import { deferDuringTabGlide } from "@/lib/navTransition";
 
 const STATUS_BADGE: Record<string, string> = {
@@ -62,17 +71,18 @@ const MANAGE_STATUS_TABS = [
 function canCreateInCommunity(user: Profile | null, community: Community): boolean {
   if (!user || !community.is_active) return false;
 
-  const isSuperOrPrincipal =
+  const hasGlobalCreateAccess =
     Boolean(user.is_superuser) ||
     user.base_role === "admin" ||
     user.base_role === "principal" ||
     user.permissions.includes("communities.manage") ||
+    user.permissions.includes("event.create_community") ||
     user.roles.some(
       (r) =>
         r.scope_type === "global" &&
         (r.role_slug === "admin" || r.role_slug === "principal")
     );
-  if (isSuperOrPrincipal) return true;
+  if (hasGlobalCreateAccess) return true;
 
   if (community.coordinator_id === user.id) return true;
   if (community.lead_user_ids.includes(user.id)) return true;
@@ -123,8 +133,10 @@ function ManageEventsContent() {
   );
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
+  const [eligibleLoading, setEligibleLoading] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const eligibleReqRef = useRef(0);
 
   const isNewParam = searchParams.get("new") === "1";
   const [createOpen, setCreateOpen] = useState(isNewParam);
@@ -146,10 +158,39 @@ function ManageEventsContent() {
   const showCommunitiesQuickLink = canManageCommunities(currentUser);
   const showRolesQuickLink = canManageRoles(currentUser);
 
+  const refreshEligibleCommunities = useCallback(async (force = false) => {
+    if (!getAccessToken()) return;
+    const reqId = ++eligibleReqRef.current;
+    setEligibleLoading(true);
+    try {
+      if (force) {
+        invalidateMemoryCache(CACHE_KEYS.eligibleCommunities());
+        invalidateMemoryCache(CACHE_KEYS.communities("?active_only=true"));
+      }
+      const [commList, eligibleFromApi] = await Promise.all([
+        communitiesApi.list({ activeOnly: true }, { force }),
+        eventsApi.listEligibleCommunities({ force }).catch(() => null),
+      ]);
+      if (eligibleReqRef.current !== reqId) return;
+      startTransition(() => {
+        setCommunities(commList);
+        setServerEligibleCommunities(eligibleFromApi);
+      });
+    } catch {
+      // Leave existing options intact on transient refresh errors.
+    } finally {
+      if (eligibleReqRef.current === reqId) {
+        setEligibleLoading(false);
+      }
+    }
+  }, []);
+
   const openModal = () => {
     const { start, end } = getDefaultDates();
+    setTitle("");
     setStartAt(start);
     setEndAt(end);
+    setError(null);
     setCreateOpen(true);
   };
 
@@ -178,13 +219,16 @@ function ManageEventsContent() {
     }
   };
 
-  const eligibleCommunities = useMemo(
-    () =>
-      serverEligibleCommunities !== null
-        ? serverEligibleCommunities
-        : communities.filter((c) => canCreateInCommunity(currentUser, c)),
-    [serverEligibleCommunities, communities, currentUser]
-  );
+  const eligibleCommunities = useMemo(() => {
+    const clientFallback = communities.filter((c) => canCreateInCommunity(currentUser, c));
+    if (serverEligibleCommunities && serverEligibleCommunities.length > 0) {
+      return serverEligibleCommunities;
+    }
+    if (clientFallback.length > 0) {
+      return clientFallback;
+    }
+    return serverEligibleCommunities ?? [];
+  }, [serverEligibleCommunities, communities, currentUser]);
 
   const isGlobalCommunityAdmin = Boolean(
     currentUser &&
@@ -269,6 +313,18 @@ function ManageEventsContent() {
   }, [authLoading, currentUser]);
 
   useEffect(() => {
+    if (!authLoading && currentUser?.id && !signedOut) {
+      void refreshEligibleCommunities(false);
+    }
+  }, [authLoading, currentUser?.id, signedOut, refreshEligibleCommunities]);
+
+  useEffect(() => {
+    if (createOpen && !signedOut) {
+      void refreshEligibleCommunities(true);
+    }
+  }, [createOpen, signedOut, refreshEligibleCommunities]);
+
+  useEffect(() => {
     if (eligibleCommunities.length === 0) {
       setCommunityId("");
       return;
@@ -295,6 +351,7 @@ function ManageEventsContent() {
         end_at: new Date(endAt).toISOString(),
         publish: false,
       });
+      setTitle("");
       setCreateOpen(false);
       router.push(`/manage/${created.slug}?tab=edit`);
     } catch (err) {
@@ -313,9 +370,9 @@ function ManageEventsContent() {
             <button
               type="button"
               onClick={openModal}
-              className="h-10 px-3.5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12.5px] font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform whitespace-nowrap shrink-0"
+              className="h-8 px-3 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform whitespace-nowrap shrink-0"
             >
-              <Plus className="w-4 h-4" aria-hidden="true" />
+              <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>New Event</span>
             </button>
           ) : undefined
@@ -605,7 +662,11 @@ function ManageEventsContent() {
                       className="min-h-[44px] md:h-10 px-3.5 md:px-3 rounded-[12px] md:rounded bg-white md:glass-input border border-slate-200 md:border-border-subtle font-body text-[13.5px] md:text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-60"
                     >
                       {eligibleCommunities.length === 0 ? (
-                        <option value="">No eligible communities</option>
+                        <option value="">
+                          {loading || eligibleLoading
+                            ? "Loading communities..."
+                            : "No eligible communities"}
+                        </option>
                       ) : (
                         eligibleCommunities.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -667,7 +728,7 @@ function ManageEventsContent() {
                     />
                   </div>
                 </div>
-                {!loading && eligibleCommunities.length === 0 && (
+                {!loading && !eligibleLoading && eligibleCommunities.length === 0 && (
                   <div
                     role="status"
                     className="px-3.5 py-2.5 rounded-[12px] md:rounded bg-status-warning-bg border border-status-warning/20 text-status-warning font-body text-body-sm"

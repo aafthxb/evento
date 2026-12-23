@@ -26,7 +26,6 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { BRAND } from "@/config/brand";
 import {
   ApiError,
   CACHE_KEYS,
@@ -189,7 +188,6 @@ export default function DashboardPage() {
       <div className="flex flex-col gap-4 md:gap-6">
         <MobileHeader
           title={firstName ? `Hi, ${firstName}` : "Home"}
-          subtitle={`${BRAND.name} · ${BRAND.location}`}
           rightAction={
             !signedOut ? (
               <Link

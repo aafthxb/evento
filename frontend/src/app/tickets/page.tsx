@@ -3,7 +3,7 @@
 import { startTransition, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
-import { Clock, Download, Ticket, WifiOff } from "lucide-react";
+import { Clock, Download, Ticket } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
@@ -235,11 +235,6 @@ export default function TicketsPage() {
           </section>
         ) : (
           <>
-            <p className="md:hidden text-[12px] text-on-surface-secondary flex items-center gap-1.5 px-0.5 mt-0.5">
-              <WifiOff className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
-              <span>Passes cached offline · Tap or show QR at check-in</span>
-            </p>
-
             {/* Status Tabs */}
             <div className="max-w-full overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
               <SlidingTabs

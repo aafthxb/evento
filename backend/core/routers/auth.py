@@ -137,8 +137,11 @@ def signup(request, payload: SignupIn):
     if Profile.objects.filter(email__iexact=payload.email).exists():
         return 409, {"detail": "An account with this email already exists."}
 
-    if payload.register_no and Profile.objects.filter(register_no__iexact=payload.register_no).exists():
-        return 409, {"detail": "This register number is already linked to another account."}
+    if not payload.register_no:
+        return 400, {"detail": "Roll number is required."}
+
+    if Profile.objects.filter(register_no__iexact=payload.register_no).exists():
+        return 409, {"detail": "This roll number is already linked to another account."}
 
     dept_obj, dept_name = _resolve_department(payload.department_id, payload.department)
 
@@ -178,7 +181,7 @@ def signup(request, payload: SignupIn):
     except DjangoValidationError as exc:
         raise HttpError(400, "; ".join(exc.messages))
     except IntegrityError:
-        return 409, {"detail": "Account with this email or register number already exists."}
+        return 409, {"detail": "Account with this email or roll number already exists."}
 
     return 201, _issue_tokens(user, linked_count=linked_count)
 
@@ -325,8 +328,10 @@ def update_me(request, payload: ProfileUpdateIn):
         user.department_name = dept_name
     if "register_no" in data:
         reg = data["register_no"]
-        if reg and Profile.objects.filter(register_no__iexact=reg).exclude(id=user.id).exists():
-            return 409, {"detail": "This register number is already linked to another account."}
+        if not reg:
+            return 400, {"detail": "Roll number is required."}
+        if Profile.objects.filter(register_no__iexact=reg).exclude(id=user.id).exists():
+            return 409, {"detail": "This roll number is already linked to another account."}
         user.register_no = reg
 
     try:

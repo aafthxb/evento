@@ -15,16 +15,18 @@ import { PaginationBar } from "@/components/PaginationBar";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   ApiError,
+  CACHE_KEYS,
   communitiesApi,
   type Community,
   type CommunityKind,
 } from "@/lib/api";
+import { invalidateMemoryCache } from "@/lib/memoryCache";
 import { canManageCommunities } from "@/lib/permissions";
 import { useCommunitiesDirectory } from "@/lib/useCommunitiesDirectory";
 
 export function CommunitiesManager() {
-  const { user } = useAuth();
-  const { communities, loading, error, setError, reload } = useCommunitiesDirectory();
+  const { user, authLoading } = useAuth();
+  const { communities, loading, error, reload } = useCommunitiesDirectory();
 
   const [kindFilter, setKindFilter] = useState<"all" | CommunityKind>("all");
   const [page, setPage] = useState(1);
@@ -40,11 +42,13 @@ export function CommunitiesManager() {
   const [formDesc, setFormDesc] = useState("");
   const [formActive, setFormActive] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Annual handover modal
   const [handoverTarget, setHandoverTarget] = useState<Community | null>(null);
   const [coordEmail, setCoordEmail] = useState("");
   const [leadEmailsText, setLeadEmailsText] = useState("");
+  const [handoverError, setHandoverError] = useState<string | null>(null);
 
   const hasCommunityAccess = canManageCommunities(user);
 
@@ -60,12 +64,14 @@ export function CommunitiesManager() {
   const currentPage = Math.min(page, totalPages);
 
   const openCreateModal = () => {
+    const defaultKind: CommunityKind = kindFilter === "department" ? "department" : "club";
     setEditing(null);
     setFormName("");
     setFormSlug("");
-    setFormKind("club");
+    setFormKind(defaultKind);
     setFormDesc("");
     setFormActive(true);
+    setModalError(null);
     setEditorOpen(true);
   };
 
@@ -76,38 +82,59 @@ export function CommunitiesManager() {
     setFormKind(comm.kind);
     setFormDesc(comm.description);
     setFormActive(comm.is_active);
+    setModalError(null);
     setEditorOpen(true);
+  };
+
+  const closeEditorModal = () => {
+    setEditorOpen(false);
+    setModalError(null);
+  };
+
+  const closeHandoverModal = () => {
+    setHandoverTarget(null);
+    setHandoverError(null);
   };
 
   const handleSaveCommunity = async (e: FormEvent) => {
     e.preventDefault();
+    const savedName = formName.trim();
+    const savedKind = formKind;
     setSaving(true);
-    setError(null);
+    setModalError(null);
     setNotice(null);
     try {
       if (editing) {
         await communitiesApi.update(editing.id, {
-          name: formName.trim(),
+          name: savedName,
           slug: formSlug.trim() || undefined,
-          kind: formKind,
+          kind: savedKind,
           description: formDesc.trim(),
           is_active: formActive,
         });
-        setNotice(`Updated ${formName.trim()}.`);
+        setNotice(`Updated ${savedName}.`);
       } else {
         await communitiesApi.create({
-          name: formName.trim(),
+          name: savedName,
           slug: formSlug.trim() || undefined,
-          kind: formKind,
+          kind: savedKind,
           description: formDesc.trim(),
           is_active: formActive,
         });
-        setNotice(`Created ${formName.trim()}.`);
+        setNotice(`Created ${savedName}.`);
       }
+      invalidateMemoryCache(CACHE_KEYS.communities("?active_only=false"));
       setEditorOpen(false);
+      setModalError(null);
+      if (kindFilter !== "all" && kindFilter !== savedKind) {
+        setKindFilter(savedKind);
+        setPage(1);
+      } else if (!editing) {
+        setPage(1);
+      }
       await reload(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save community.");
+      setModalError(err instanceof ApiError ? err.message : "Failed to save community.");
     } finally {
       setSaving(false);
     }
@@ -117,7 +144,7 @@ export function CommunitiesManager() {
     e.preventDefault();
     if (!handoverTarget) return;
     setSaving(true);
-    setError(null);
+    setHandoverError(null);
     setNotice(null);
     try {
       const leadEmails = leadEmailsText
@@ -128,13 +155,17 @@ export function CommunitiesManager() {
         coordinator_email: coordEmail.trim() || null,
         lead_emails: leadEmails,
       });
+      invalidateMemoryCache(CACHE_KEYS.communities("?active_only=false"));
       setNotice(`Leadership handed over for ${handoverTarget.name}.`);
       setHandoverTarget(null);
+      setHandoverError(null);
       setCoordEmail("");
       setLeadEmailsText("");
       await reload(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to assign leadership.");
+      setHandoverError(
+        err instanceof ApiError ? err.message : "Failed to assign leadership."
+      );
     } finally {
       setSaving(false);
     }
@@ -300,6 +331,7 @@ export function CommunitiesManager() {
                                   setHandoverTarget(comm);
                                   setCoordEmail("");
                                   setLeadEmailsText("");
+                                  setHandoverError(null);
                                 }}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
                               >
@@ -328,7 +360,7 @@ export function CommunitiesManager() {
         )}
       </section>
 
-      {!hasCommunityAccess && (
+      {!authLoading && !hasCommunityAccess && (
         <p className="font-body text-body-sm text-on-surface-muted">
           Read-only view. Sign in as an authorized administrator with{" "}
           <code className="font-mono text-mono-sm">communities.manage</code> to manage
@@ -341,7 +373,7 @@ export function CommunitiesManager() {
         open={editorOpen}
         title={editing ? "Edit Community" : "Add Community"}
         closeLabel="Close modal"
-        onClose={() => setEditorOpen(false)}
+        onClose={closeEditorModal}
       >
         <form onSubmit={handleSaveCommunity} className="flex flex-col gap-3.5">
           <div className="flex flex-col gap-1">
@@ -349,7 +381,10 @@ export function CommunitiesManager() {
             <input
               required
               value={formName}
-              onChange={(e) => setFormName(e.target.value)}
+              onChange={(e) => {
+                setFormName(e.target.value);
+                if (modalError) setModalError(null);
+              }}
               className="h-10 px-3 rounded glass-input font-body text-body-sm"
             />
           </div>
@@ -358,7 +393,10 @@ export function CommunitiesManager() {
               <label className="font-label text-label-sm text-on-surface">Kind</label>
               <select
                 value={formKind}
-                onChange={(e) => setFormKind(e.target.value as CommunityKind)}
+                onChange={(e) => {
+                  setFormKind(e.target.value as CommunityKind);
+                  if (modalError) setModalError(null);
+                }}
                 className="h-10 px-3 rounded glass-input font-body text-body-sm"
               >
                 <option value="department">Department</option>
@@ -369,7 +407,10 @@ export function CommunitiesManager() {
               <label className="font-label text-label-sm text-on-surface">Slug</label>
               <input
                 value={formSlug}
-                onChange={(e) => setFormSlug(e.target.value)}
+                onChange={(e) => {
+                  setFormSlug(e.target.value);
+                  if (modalError) setModalError(null);
+                }}
                 placeholder="auto-generated"
                 className="h-10 px-3 rounded glass-input font-mono text-mono-sm"
               />
@@ -380,7 +421,10 @@ export function CommunitiesManager() {
             <textarea
               rows={3}
               value={formDesc}
-              onChange={(e) => setFormDesc(e.target.value)}
+              onChange={(e) => {
+                setFormDesc(e.target.value);
+                if (modalError) setModalError(null);
+              }}
               className="p-3 rounded glass-input font-body text-body-sm"
             />
           </div>
@@ -388,15 +432,26 @@ export function CommunitiesManager() {
             <input
               type="checkbox"
               checked={formActive}
-              onChange={(e) => setFormActive(e.target.checked)}
+              onChange={(e) => {
+                setFormActive(e.target.checked);
+                if (modalError) setModalError(null);
+              }}
               className="rounded border-border-strong text-primary focus:ring-primary"
             />
             Active community
           </label>
+          {modalError && (
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/30 text-status-danger font-body text-body-sm"
+            >
+              {modalError}
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setEditorOpen(false)}
+              onClick={closeEditorModal}
               className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
             >
               Cancel
@@ -420,7 +475,7 @@ export function CommunitiesManager() {
           handoverTarget ? `${handoverTarget.name} (${handoverTarget.kind})` : undefined
         }
         closeLabel="Close handover modal"
-        onClose={() => setHandoverTarget(null)}
+        onClose={closeHandoverModal}
       >
         {handoverTarget && (
           <form onSubmit={handleHandover} className="flex flex-col gap-3.5">
@@ -433,7 +488,10 @@ export function CommunitiesManager() {
               <input
                 type="email"
                 value={coordEmail}
-                onChange={(e) => setCoordEmail(e.target.value)}
+                onChange={(e) => {
+                  setCoordEmail(e.target.value);
+                  if (handoverError) setHandoverError(null);
+                }}
                 placeholder="hod@example.com"
                 className="h-10 px-3 rounded glass-input font-body text-body-sm"
               />
@@ -445,7 +503,10 @@ export function CommunitiesManager() {
               <textarea
                 rows={2}
                 value={leadEmailsText}
-                onChange={(e) => setLeadEmailsText(e.target.value)}
+                onChange={(e) => {
+                  setLeadEmailsText(e.target.value);
+                  if (handoverError) setHandoverError(null);
+                }}
                 placeholder="lead1@example.com, lead2@example.com"
                 className="p-3 rounded glass-input font-body text-body-sm"
               />
@@ -454,10 +515,18 @@ export function CommunitiesManager() {
               All past events, certificates, OD letters, and reports stay preserved under{" "}
               <strong>{handoverTarget.name}</strong>.
             </p>
+            {handoverError && (
+              <div
+                role="alert"
+                className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/30 text-status-danger font-body text-body-sm"
+              >
+                {handoverError}
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setHandoverTarget(null)}
+                onClick={closeHandoverModal}
                 className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
               >
                 Cancel

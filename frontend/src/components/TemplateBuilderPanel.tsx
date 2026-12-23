@@ -41,7 +41,7 @@ const FONT_FAMILIES = ["Plus Jakarta Sans", "JetBrains Mono", "Georgia", "Arial"
 const SAMPLE_PROFILES = [
   {
     id: "sample-1",
-    label: "Aafthab Rahman (No Reg No)",
+    label: "Aafthab Rahman (No Roll Number)",
     values: {
       attendee_name: "Aafthab Rahman",
       program_dept_year: "UG · BCA · 3rd Year",

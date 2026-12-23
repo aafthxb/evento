@@ -35,38 +35,36 @@ export { canAccessCommunitiesAndRoles, canManageCommunities, canManageRoles };
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-const GLIDE_DURATION_MS = 260;
+const GLIDE_DEFER_MS = 260;
+const GLIDE_SAFETY_TIMEOUT_MS = 650;
 const CANCELED_NAV_TIMEOUT_MS = 3000;
-const REST_RADIUS = "22px";
-const REST_RADIUS_4 = "22px 22px 22px 22px";
+const SPRING_STIFFNESS = 420;
+const SPRING_DAMPING = 32;
+const MAX_FRAME_DT = 0.032;
+const MAX_SUBSTEP_DT = 0.008;
+const MAX_SLIME_STRETCH = 0.18;
+const VELOCITY_HALF_SATURATION = 900;
+const SETTLE_POS_EPSILON = 0.2;
+const SETTLE_VEL_EPSILON = 4;
+
+interface SpringState {
+  x: number;
+  vx: number;
+  w: number;
+  vw: number;
+  baseWidth: number;
+  targetLeft: number;
+  targetX: number;
+  targetW: number;
+  visible: boolean;
+  lastTime: number;
+}
 
 function prefersReducedMotion(): boolean {
   return (
     typeof window !== "undefined" &&
     Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
   );
-}
-
-function readLiveTranslateX(el: HTMLElement, fallbackLeft: number): number {
-  if (typeof window === "undefined") return fallbackLeft;
-  const transform = window.getComputedStyle(el).transform;
-  if (!transform || transform === "none") return fallbackLeft;
-  try {
-    if (typeof DOMMatrixReadOnly !== "undefined") {
-      const matrix = new DOMMatrixReadOnly(transform);
-      return Number.isFinite(matrix.m41) ? matrix.m41 : fallbackLeft;
-    }
-  } catch {
-    // Fallback below if matrix parsing is unsupported.
-  }
-  const match = transform.match(/matrix\(([^)]+)\)/);
-  if (match) {
-    const parts = match[1].split(",").map((part) => Number(part.trim()));
-    if (parts.length >= 6 && Number.isFinite(parts[4])) {
-      return parts[4];
-    }
-  }
-  return fallbackLeft;
 }
 
 function getMobileRouteTitle(pathname: string): string {
@@ -113,12 +111,12 @@ export function MobileTopBar() {
     <header className="md:hidden sticky top-0 z-30 pt-[env(safe-area-inset-top)] glass-mobile-header">
       <div className="h-14 px-4 flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1 flex flex-col justify-center">
-          <h1 className="font-headline text-[18px] font-semibold tracking-tight text-slate-900 leading-tight truncate">
+          <h1 className="font-headline text-[16px] font-semibold tracking-[-0.01em] text-slate-900 leading-none truncate">
             {title}
           </h1>
         </div>
         {(showCommunitiesAction || showRolesAction) && (
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center justify-end gap-2 shrink-0 whitespace-nowrap">
             {showCommunitiesAction && (
               <Link
                 href="/admin/communities"
@@ -183,15 +181,23 @@ function MobileTabBarInner() {
   const activeHref = optimisticHref ?? routeActiveHref;
 
   const navRef = useRef<HTMLElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLSpanElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
 
   const hasMeasuredRef = useRef(false);
   const lastRenderedHrefRef = useRef<string | null>(null);
-  const currentGeomRef = useRef<{ left: number; width: number; visible: boolean }>({
-    left: 0,
-    width: 0,
+  const springRef = useRef<SpringState>({
+    x: 0,
+    vx: 0,
+    w: 0,
+    vw: 0,
+    baseWidth: 0,
+    targetLeft: 0,
+    targetX: 0,
+    targetW: 0,
     visible: false,
+    lastTime: 0,
   });
 
   const latestRouteHrefRef = useRef<string | null>(routeActiveHref);
@@ -199,7 +205,7 @@ function MobileTabBarInner() {
   const optimisticHrefRef = useRef<string | null>(optimisticHref);
   optimisticHrefRef.current = optimisticHref;
 
-  const activeAnimRef = useRef<Animation | null>(null);
+  const rafIdRef = useRef<number | null>(null);
   const glideGenRef = useRef(0);
   const lockUntilRef = useRef(0);
   const lockedTargetHrefRef = useRef<string | null>(null);
@@ -209,7 +215,11 @@ function MobileTabBarInner() {
   const pointerCleanupRef = useRef<(() => void) | null>(null);
 
   const isLocked = useCallback(() => {
-    return typeof performance !== "undefined" && performance.now() < lockUntilRef.current;
+    return (
+      lockedTargetHrefRef.current !== null &&
+      (rafIdRef.current !== null ||
+        (typeof performance !== "undefined" && performance.now() < lockUntilRef.current))
+    );
   }, []);
 
   const clearLockTimer = useCallback(() => {
@@ -227,11 +237,9 @@ function MobileTabBarInner() {
   }, []);
 
   const cancelActiveAnim = useCallback(() => {
-    const anim = activeAnimRef.current;
-    activeAnimRef.current = null;
-    if (anim) {
-      anim.onfinish = null;
-      anim.cancel();
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
     }
   }, []);
 
@@ -248,12 +256,24 @@ function MobileTabBarInner() {
       if (!pillEl || width <= 0) return;
       glideGenRef.current += 1;
       cancelActiveAnim();
+      const s = springRef.current;
+      const centerX = left + width / 2;
+      s.x = centerX;
+      s.vx = 0;
+      s.w = width;
+      s.vw = 0;
+      s.targetLeft = left;
+      s.targetX = centerX;
+      s.targetW = width;
+      s.visible = true;
+      s.lastTime = 0;
       pillEl.style.willChange = "";
-      pillEl.style.width = `${width}px`;
-      pillEl.style.transform = `translate3d(${left}px, 0, 0)`;
-      pillEl.style.borderRadius = REST_RADIUS;
+      if (Math.abs(s.baseWidth - width) > 0.01) {
+        pillEl.style.width = `${width}px`;
+        s.baseWidth = width;
+      }
+      pillEl.style.transform = `translate3d(${left}px, 0, 0) scaleX(1) scaleY(1)`;
       pillEl.style.opacity = "1";
-      currentGeomRef.current = { left, width, visible: true };
       hasMeasuredRef.current = true;
     },
     [cancelActiveAnim]
@@ -269,7 +289,16 @@ function MobileTabBarInner() {
     }
     hasMeasuredRef.current = false;
     lastRenderedHrefRef.current = null;
-    currentGeomRef.current = { left: 0, width: 0, visible: false };
+    const s = springRef.current;
+    s.x = 0;
+    s.vx = 0;
+    s.w = 0;
+    s.vw = 0;
+    s.targetLeft = 0;
+    s.targetX = 0;
+    s.targetW = 0;
+    s.visible = false;
+    s.lastTime = 0;
   }, [cancelActiveAnim]);
 
   const snapToHref = useCallback(
@@ -295,26 +324,21 @@ function MobileTabBarInner() {
 
       const toLeft = el.offsetLeft;
       const toWidth = el.offsetWidth;
+      const toCenterX = toLeft + toWidth / 2;
 
-      if (
-        !hasMeasuredRef.current ||
-        prefersReducedMotion() ||
-        typeof pillEl.animate !== "function"
-      ) {
+      if (!hasMeasuredRef.current || prefersReducedMotion()) {
         snapPillTo(toLeft, toWidth);
         lastRenderedHrefRef.current = targetHref;
         releaseLock();
         return true;
       }
 
-      const fromLeft = activeAnimRef.current
-        ? readLiveTranslateX(pillEl, currentGeomRef.current.left)
-        : currentGeomRef.current.left;
-      const fromWidth = currentGeomRef.current.width || toWidth;
-      const dx = toLeft - fromLeft;
-      const distance = Math.abs(dx);
-
-      if (distance < 1) {
+      const s = springRef.current;
+      if (
+        rafIdRef.current === null &&
+        Math.abs(toCenterX - s.x) < 0.5 &&
+        Math.abs(toWidth - s.w) < 0.5
+      ) {
         snapPillTo(toLeft, toWidth);
         lastRenderedHrefRef.current = targetHref;
         if (!options?.lock) {
@@ -328,82 +352,43 @@ function MobileTabBarInner() {
       const gen = glideGenRef.current + 1;
       glideGenRef.current = gen;
 
-      const movingRight = dx > 0;
-      const spanFactor = Math.min(distance / Math.max(toWidth, 1), 3);
-      const peakScaleX = Number(
-        (1.12 + Math.min(0.04, Math.max(0, spanFactor - 1) * 0.02)).toFixed(3)
-      );
-      const peakScaleY = 0.9;
-      const initialScaleX = toWidth > 0 ? fromWidth / toWidth : 1;
-      const initialLeft = fromLeft + (fromWidth - toWidth) / 2;
-      const midLeft = fromLeft + dx * 0.62;
-      const overshootLeft = toLeft + (movingRight ? 2 : -2);
+      s.targetLeft = toLeft;
+      s.targetX = toCenterX;
+      s.targetW = toWidth;
+      s.visible = true;
+      s.lastTime = 0;
 
-      const midRadius = movingRight
-        ? "18px 26px 26px 18px"
-        : "26px 18px 18px 26px";
-      const settleRadius = movingRight
-        ? "24px 20px 20px 24px"
-        : "20px 24px 24px 20px";
-
-      pillEl.style.width = `${toWidth}px`;
-      pillEl.style.transform = `translate3d(${toLeft}px, 0, 0)`;
-      pillEl.style.borderRadius = REST_RADIUS;
       pillEl.style.opacity = "1";
       pillEl.style.willChange = "transform";
-
-      currentGeomRef.current = { left: toLeft, width: toWidth, visible: true };
       lastRenderedHrefRef.current = targetHref;
 
       if (options?.lock) {
-        lockUntilRef.current = performance.now() + GLIDE_DURATION_MS;
+        lockUntilRef.current = performance.now() + GLIDE_DEFER_MS;
         lockedTargetHrefRef.current = targetHref;
-        markMobileTabGlide(GLIDE_DURATION_MS);
+        markMobileTabGlide(GLIDE_DEFER_MS);
       }
 
-      const anim = pillEl.animate(
-        [
-          {
-            offset: 0,
-            transform: `translate3d(${initialLeft}px, 0, 0) scale(${initialScaleX}, 1)`,
-            borderRadius: REST_RADIUS_4,
-            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-          },
-          {
-            offset: 0.38,
-            transform: `translate3d(${midLeft}px, 0, 0) scale(${peakScaleX}, ${peakScaleY})`,
-            borderRadius: midRadius,
-            easing: "cubic-bezier(0.25, 0.46, 0.45, 0.94)",
-          },
-          {
-            offset: 0.76,
-            transform: `translate3d(${overshootLeft}px, 0, 0) scale(0.985, 1.02)`,
-            borderRadius: settleRadius,
-            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-          },
-          {
-            offset: 1,
-            transform: `translate3d(${toLeft}px, 0, 0) scale(1, 1)`,
-            borderRadius: REST_RADIUS_4,
-          },
-        ],
-        {
-          duration: GLIDE_DURATION_MS,
-          fill: "none",
-        }
-      );
-
-      activeAnimRef.current = anim;
-
-      const handleSettle = () => {
+      const finishSettle = () => {
         if (glideGenRef.current !== gen) return;
         clearLockTimer();
-        activeAnimRef.current = null;
-        if (pillRef.current) {
-          pillRef.current.style.willChange = "";
+        cancelActiveAnim();
+        const livePill = pillRef.current;
+        s.x = s.targetX;
+        s.vx = 0;
+        s.w = s.targetW;
+        s.vw = 0;
+        s.lastTime = 0;
+        if (livePill) {
+          if (Math.abs(s.baseWidth - s.targetW) > 0.01) {
+            livePill.style.width = `${s.targetW}px`;
+            s.baseWidth = s.targetW;
+          }
+          livePill.style.transform = `translate3d(${s.targetLeft}px, 0, 0) scaleX(1) scaleY(1)`;
+          livePill.style.willChange = "";
         }
         lockUntilRef.current = 0;
         lockedTargetHrefRef.current = null;
+        clearMobileTabGlide();
 
         if (latestRouteHrefRef.current === targetHref) {
           clearCanceledNavTimer();
@@ -416,8 +401,57 @@ function MobileTabBarInner() {
         }
       };
 
-      anim.onfinish = handleSettle;
-      lockTimerRef.current = window.setTimeout(handleSettle, GLIDE_DURATION_MS + 24);
+      const stepFrame = (now: number) => {
+        if (glideGenRef.current !== gen) return;
+        const livePill = pillRef.current;
+        if (!livePill) {
+          finishSettle();
+          return;
+        }
+
+        const rawDt = s.lastTime > 0 ? (now - s.lastTime) / 1000 : 1 / 60;
+        s.lastTime = now;
+        let remaining = Math.min(Math.max(rawDt, 0.004), MAX_FRAME_DT);
+
+        while (remaining > 0) {
+          const dt = Math.min(remaining, MAX_SUBSTEP_DT);
+          const ax = (s.targetX - s.x) * SPRING_STIFFNESS - s.vx * SPRING_DAMPING;
+          s.vx += ax * dt;
+          s.x += s.vx * dt;
+
+          const aw = (s.targetW - s.w) * SPRING_STIFFNESS - s.vw * SPRING_DAMPING;
+          s.vw += aw * dt;
+          s.w += s.vw * dt;
+
+          remaining -= dt;
+        }
+
+        const settled =
+          Math.abs(s.targetX - s.x) < SETTLE_POS_EPSILON &&
+          Math.abs(s.vx) < SETTLE_VEL_EPSILON &&
+          Math.abs(s.targetW - s.w) < SETTLE_POS_EPSILON &&
+          Math.abs(s.vw) < SETTLE_VEL_EPSILON;
+
+        if (settled) {
+          finishSettle();
+          return;
+        }
+
+        const speed = Math.abs(s.vx);
+        const slimeStretch =
+          1 + MAX_SLIME_STRETCH * (speed / (speed + VELOCITY_HALF_SATURATION));
+        const widthScale = s.baseWidth > 0 ? s.w / s.baseWidth : 1;
+        const scaleX = widthScale * slimeStretch;
+        const scaleY = 1 / Math.sqrt(slimeStretch);
+        const translateX = s.x - s.baseWidth / 2;
+
+        livePill.style.transform = `translate3d(${translateX.toFixed(3)}px, 0, 0) scaleX(${scaleX.toFixed(4)}) scaleY(${scaleY.toFixed(4)})`;
+
+        rafIdRef.current = window.requestAnimationFrame(stepFrame);
+      };
+
+      rafIdRef.current = window.requestAnimationFrame(stepFrame);
+      lockTimerRef.current = window.setTimeout(finishSettle, GLIDE_SAFETY_TIMEOUT_MS);
       return true;
     },
     [
@@ -460,8 +494,8 @@ function MobileTabBarInner() {
     let resizeObserver: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(syncGeometry);
-      if (navRef.current) {
-        resizeObserver.observe(navRef.current);
+      if (trackRef.current) {
+        resizeObserver.observe(trackRef.current);
       }
       for (const href of tabKeys.split("|")) {
         const el = tabRefs.current[href];
@@ -577,48 +611,53 @@ function MobileTabBarInner() {
     <nav
       ref={navRef}
       aria-label="Mobile navigation"
-      className={`md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 right-3 z-40 max-w-[420px] mx-auto floating-tab-bar rounded-[28px] px-1.5 py-1.5 grid ${
-        user ? "grid-cols-5" : "grid-cols-4"
-      } items-center`}
+      className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 right-3 z-40 max-w-[420px] mx-auto floating-tab-bar rounded-full px-1.5 py-1.5"
     >
-      <span
-        ref={pillRef}
-        aria-hidden="true"
-        className="pointer-events-none absolute left-0 top-1.5 bottom-1.5 overflow-hidden rounded-[22px] bg-blue-600/[0.12] border border-blue-200/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_2px_10px_rgba(37,99,235,0.12)] opacity-0"
+      <div
+        ref={trackRef}
+        className={`floating-tab-bar-track rounded-full overflow-hidden grid ${
+          user ? "grid-cols-5" : "grid-cols-4"
+        } items-center`}
       >
         <span
+          ref={pillRef}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-2 top-[1px] h-[48%] rounded-full bg-gradient-to-b from-white/75 via-white/25 to-transparent"
-        />
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[radial-gradient(ellipse_at_50%_100%,rgba(59,130,246,0.16),transparent_68%)]"
-        />
-      </span>
-      {tabs.map((tab) => {
-        const Icon = tab.icon;
-        const isActive = tab.href === activeHref;
-        return (
-          <Link
-            key={tab.href}
-            ref={(el) => {
-              tabRefs.current[tab.href] = el;
-            }}
-            href={tab.href}
-            aria-current={isActive ? "page" : undefined}
-            onPointerDown={(e) => handleTabPointerDown(tab.href, e)}
-            onClick={(e) => handleTabClick(tab.href, e)}
-            className={`relative z-10 min-h-[44px] rounded-[22px] flex flex-col items-center justify-center gap-0.5 py-1 transition-colors duration-200 motion-reduce:transition-none touch-manipulation select-none ${
-              isActive
-                ? "text-blue-700 font-semibold"
-                : "text-slate-700 hover:text-slate-900 font-medium"
-            }`}
-          >
-            <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
-            <span className="text-[10px] leading-none">{tab.label}</span>
-          </Link>
-        );
-      })}
+          className="floating-tab-bar-pill pointer-events-none absolute left-0 top-0 bottom-0 overflow-hidden rounded-full bg-blue-600/[0.12] border border-blue-200/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_2px_rgba(37,99,235,0.10)] opacity-0"
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-2 top-[1px] h-[48%] rounded-full bg-gradient-to-b from-white/75 via-white/25 to-transparent"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(ellipse_at_50%_100%,rgba(59,130,246,0.16),transparent_68%)]"
+          />
+        </span>
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = tab.href === activeHref;
+          return (
+            <Link
+              key={tab.href}
+              ref={(el) => {
+                tabRefs.current[tab.href] = el;
+              }}
+              href={tab.href}
+              aria-current={isActive ? "page" : undefined}
+              onPointerDown={(e) => handleTabPointerDown(tab.href, e)}
+              onClick={(e) => handleTabClick(tab.href, e)}
+              className={`relative z-10 min-h-[44px] rounded-full flex flex-col items-center justify-center gap-0.5 py-1 transition-colors duration-200 motion-reduce:transition-none touch-manipulation select-none ${
+                isActive
+                  ? "text-blue-700 font-semibold"
+                  : "text-slate-700 hover:text-slate-900 font-medium"
+              }`}
+            >
+              <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
+              <span className="text-[10px] leading-none">{tab.label}</span>
+            </Link>
+          );
+        })}
+      </div>
     </nav>
   );
 }

@@ -3,7 +3,8 @@ from typing import Literal
 from uuid import UUID
 
 from django.core.cache import cache
-from django.db import transaction
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -50,25 +51,48 @@ def _serialize_community(comm: Community) -> CommunityOut:
     )
 
 
+def _parse_lead_uuids(raw_ids) -> list[UUID]:
+    parsed: list[UUID] = []
+    for raw in raw_ids or []:
+        try:
+            parsed.append(UUID(str(raw)))
+        except (TypeError, ValueError):
+            continue
+    return list(dict.fromkeys(parsed))
+
+
+def _resolve_community_by_slug_or_id(slug_or_id: str) -> Community | None:
+    qs = Community.objects.select_related("coordinator")
+    comm = None
+    try:
+        comm_uuid = UUID(slug_or_id)
+        comm = qs.filter(id=comm_uuid).first()
+    except ValueError:
+        pass
+    if comm is None:
+        comm = qs.filter(slug=slug_or_id).first()
+    return comm
+
+
 def _sync_leadership_roles(comm: Community, coordinator_id: UUID | None, lead_ids: list[UUID]) -> None:
-    """Sync community-scoped coordinator/lead UserRole entries on handover."""
+    """Sync community-scoped coordinator/lead UserRole entries on handover or kind change."""
     coord_slug = "hod" if comm.kind == CommunityKind.DEPARTMENT else "community_coordinator"
     coord_role = Role.objects.filter(slug=coord_slug).first()
     lead_role = Role.objects.filter(slug="community_lead").first()
 
-    if coord_role:
-        UserRole.objects.filter(
+    # Clear both coordinator role variants so club <-> department transitions leave no stale role.
+    UserRole.objects.filter(
+        role__slug__in=["hod", "community_coordinator"],
+        scope_type=ScopeType.COMMUNITY,
+        scope_id=comm.id,
+    ).delete()
+    if coord_role and coordinator_id:
+        UserRole.objects.get_or_create(
+            user_id=coordinator_id,
             role=coord_role,
             scope_type=ScopeType.COMMUNITY,
             scope_id=comm.id,
-        ).delete()
-        if coordinator_id:
-            UserRole.objects.get_or_create(
-                user_id=coordinator_id,
-                role=coord_role,
-                scope_type=ScopeType.COMMUNITY,
-                scope_id=comm.id,
-            )
+        )
 
     if lead_role:
         UserRole.objects.filter(
@@ -152,15 +176,7 @@ def get_community(request, response: HttpResponse, slug_or_id: str):
         response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
         return 200, cached
 
-    qs = Community.objects.select_related("coordinator")
-    comm = None
-    try:
-        comm_uuid = UUID(slug_or_id)
-        comm = qs.filter(id=comm_uuid).first()
-    except ValueError:
-        pass
-    if comm is None:
-        comm = qs.filter(slug=slug_or_id).first()
+    comm = _resolve_community_by_slug_or_id(slug_or_id)
     if comm is None:
         return 404, {"detail": "Community not found."}
     payload = _serialize_community(comm).model_dump()
@@ -172,10 +188,13 @@ def get_community(request, response: HttpResponse, slug_or_id: str):
 @router.post("/", response={201: CommunityOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
 @require_permission("communities.manage")
 def create_community(request, payload: CommunityCreateIn):
-    slug = (payload.slug or slugify(payload.name)).strip().lower()
+    name = payload.name.strip()
+    if not name:
+        return 400, {"detail": "Community name cannot be empty."}
+    slug = slugify(payload.slug) if payload.slug else slugify(name)
     if not slug:
         return 400, {"detail": "A valid slug or name is required."}
-    if Community.objects.filter(Q(slug=slug) | Q(name__iexact=payload.name.strip())).exists():
+    if Community.objects.filter(Q(slug=slug) | Q(name__iexact=name)).exists():
         return 409, {"detail": "A community with this name or slug already exists."}
 
     coordinator = None
@@ -194,41 +213,70 @@ def create_community(request, payload: CommunityCreateIn):
             raise HttpError(400, f"Lead user(s) not found: {', '.join(missing)}")
         lead_ids = list(dict.fromkeys(payload.lead_user_ids))
 
-    with transaction.atomic():
-        comm = Community.objects.create(
-            name=payload.name.strip(),
-            slug=slug,
-            kind=payload.kind,
-            description=payload.description.strip(),
-            logo_url=payload.logo_url or None,
-            is_active=payload.is_active,
-            coordinator=coordinator,
-            lead_user_ids=[str(uid) for uid in lead_ids],
-        )
-        _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
+    try:
+        with transaction.atomic():
+            comm = Community.objects.create(
+                name=name,
+                slug=slug,
+                kind=payload.kind,
+                description=payload.description.strip(),
+                logo_url=payload.logo_url or None,
+                is_active=payload.is_active,
+                coordinator=coordinator,
+                lead_user_ids=[str(uid) for uid in lead_ids],
+            )
+            _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
+    except DjangoValidationError as exc:
+        return 400, {"detail": "; ".join(exc.messages)}
+    except IntegrityError:
+        return 409, {"detail": "A community with this name or slug already exists."}
 
     invalidate_public_communities_cache()
     return 201, _serialize_community(comm)
 
 
-@router.patch("/{community_id}", response={200: CommunityOut, 409: MessageOut}, auth=JWTAuth())
+@router.patch(
+    "/{slug_or_id}",
+    response={200: CommunityOut, 400: MessageOut, 404: MessageOut, 409: MessageOut},
+    auth=JWTAuth(),
+)
 @require_permission("communities.manage")
-def update_community(request, community_id: UUID, payload: CommunityUpdateIn):
-    comm = get_object_or_404(Community, id=community_id)
+def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
+    comm = _resolve_community_by_slug_or_id(slug_or_id)
+    if comm is None:
+        return 404, {"detail": "Community not found."}
+
     data = payload.model_dump(exclude_unset=True)
+    previous_kind = comm.kind
+    previous_name = comm.name
 
     if "name" in data and data["name"] is not None:
         new_name = data["name"].strip()
+        if not new_name:
+            return 400, {"detail": "Community name cannot be empty."}
         if Community.objects.filter(name__iexact=new_name).exclude(id=comm.id).exists():
             return 409, {"detail": "Another community already uses this name."}
         comm.name = new_name
     if "slug" in data and data["slug"] is not None:
-        new_slug = slugify(data["slug"])
-        if Community.objects.filter(slug=new_slug).exclude(id=comm.id).exists():
-            return 409, {"detail": "Another community already uses this slug."}
-        comm.slug = new_slug
+        raw_slug = data["slug"].strip()
+        if raw_slug:
+            new_slug = slugify(raw_slug)
+            if not new_slug:
+                return 400, {"detail": "Slug must contain letters or numbers."}
+            if Community.objects.filter(slug=new_slug).exclude(id=comm.id).exists():
+                return 409, {"detail": "Another community already uses this slug."}
+            comm.slug = new_slug
     if "kind" in data and data["kind"] is not None:
-        comm.kind = data["kind"]
+        new_kind = data["kind"]
+        if (
+            previous_kind == CommunityKind.DEPARTMENT
+            and new_kind == CommunityKind.CLUB
+            and comm.department_members.exists()
+        ):
+            return 400, {
+                "detail": "Cannot change kind to club while members are assigned to this department."
+            }
+        comm.kind = new_kind
     if "description" in data and data["description"] is not None:
         comm.description = data["description"].strip()
     if "logo_url" in data:
@@ -236,7 +284,23 @@ def update_community(request, community_id: UUID, payload: CommunityUpdateIn):
     if "is_active" in data and data["is_active"] is not None:
         comm.is_active = data["is_active"]
 
-    comm.save()
+    try:
+        with transaction.atomic():
+            comm.full_clean()
+            comm.save()
+            if comm.kind != previous_kind:
+                _sync_leadership_roles(
+                    comm,
+                    comm.coordinator_id,
+                    _parse_lead_uuids(comm.lead_user_ids),
+                )
+            if comm.kind == CommunityKind.DEPARTMENT and comm.name != previous_name:
+                Profile.objects.filter(department=comm).update(department_name=comm.name)
+    except DjangoValidationError as exc:
+        return 400, {"detail": "; ".join(exc.messages)}
+    except IntegrityError:
+        return 409, {"detail": "A community with this name or slug already exists."}
+
     invalidate_public_communities_cache()
     return 200, _serialize_community(comm)
 

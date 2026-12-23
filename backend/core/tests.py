@@ -1808,3 +1808,185 @@ class EventoBackendTests(TestCase):
         self.assertEqual(roster_data["pending_scan_count"], 3)
         self.assertEqual(len(roster_data["entries"]), 5)
         self.assertLessEqual(len(roster_ctx), 10, f"Too many queries for attendance roster: {len(roster_ctx)}")
+
+    def test_community_patch_route_and_kind_transitions(self):
+        admin_token = self._login("admin@example.com")
+
+        # Assign a coordinator to a club and verify GET + PATCH share /{slug_or_id} (no 405)
+        handover = self.client.post(
+            f"/api/communities/{self.mulearn.id}/leadership",
+            data=json.dumps({"coordinator_email": self.teacher.email, "lead_emails": []}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(handover.status_code, 200, handover.content)
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=self.teacher,
+                role__slug="community_coordinator",
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.mulearn.id,
+            ).exists()
+        )
+
+        get_res = self.client.get(f"/api/communities/{self.mulearn.id}")
+        self.assertEqual(get_res.status_code, 200, get_res.content)
+
+        # Club -> department succeeds and syncs coordinator role to hod
+        to_dept = self.client.patch(
+            f"/api/communities/{self.mulearn.id}",
+            data=json.dumps({"kind": "department", "name": self.mulearn.name, "slug": self.mulearn.slug}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(to_dept.status_code, 200, to_dept.content)
+        self.assertEqual(to_dept.json()["kind"], "department")
+        self.assertFalse(
+            UserRole.objects.filter(
+                user=self.teacher,
+                role__slug="community_coordinator",
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.mulearn.id,
+            ).exists()
+        )
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=self.teacher,
+                role__slug="hod",
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.mulearn.id,
+            ).exists()
+        )
+
+        # Department -> club blocked (400) when members are assigned
+        blocked = self.client.patch(
+            f"/api/communities/{self.bca.id}",
+            data=json.dumps({"kind": "club"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(blocked.status_code, 400, blocked.content)
+        self.assertIn("members are assigned", blocked.json()["detail"].lower())
+
+        # Department -> club succeeds (200) when no members are assigned
+        back_to_club = self.client.patch(
+            f"/api/communities/{self.mulearn.id}",
+            data=json.dumps({"kind": "club"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(back_to_club.status_code, 200, back_to_club.content)
+        self.assertEqual(back_to_club.json()["kind"], "club")
+
+        # Duplicate name/slug returns 409, invalid slug returns 400 (never 500)
+        dup_name = self.client.patch(
+            f"/api/communities/{self.mulearn.id}",
+            data=json.dumps({"name": self.bca.name}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(dup_name.status_code, 409, dup_name.content)
+
+        bad_slug = self.client.patch(
+            f"/api/communities/{self.mulearn.id}",
+            data=json.dumps({"slug": "!!!"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(bad_slug.status_code, 400, bad_slug.content)
+
+    def test_multiple_events_in_same_community_and_global_custom_role_eligibility(self):
+        now = timezone.now()
+        admin_token = self._login("admin@example.com")
+        stu_token = self._login("student.a@example.com")
+
+        # Student already has events in BCA; creating 2+ events keeps BCA eligible
+        for idx in range(2):
+            res = self.client.post(
+                "/api/events/",
+                data=json.dumps(
+                    {
+                        "title": f"BCA Student Event {idx + 1}",
+                        "community_id": str(self.bca.id),
+                        "start_at": (now + timedelta(days=5 + idx)).isoformat(),
+                        "end_at": (now + timedelta(days=5 + idx, hours=2)).isoformat(),
+                        "publish": False,
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            )
+            self.assertEqual(res.status_code, 201, res.content)
+            elig = self.client.get(
+                "/api/events/eligible-communities",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            )
+            self.assertEqual(elig.status_code, 200)
+            self.assertIn(str(self.bca.id), [c["id"] for c in elig.json()])
+
+        # Admin can create multiple events in the same community and still sees all active communities
+        for idx in range(2):
+            res = self.client.post(
+                "/api/events/",
+                data=json.dumps(
+                    {
+                        "title": f"Admin MuLearn Event {idx + 1}",
+                        "community_id": str(self.mulearn.id),
+                        "start_at": (now + timedelta(days=8 + idx)).isoformat(),
+                        "end_at": (now + timedelta(days=8 + idx, hours=2)).isoformat(),
+                        "publish": False,
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+            )
+            self.assertEqual(res.status_code, 201, res.content)
+
+        # Global custom role granting communities.manage or event.create_community sees all active communities
+        custom_role = Role.objects.create(
+            name="Campus Coordinator",
+            slug="campus-coordinator",
+            rank=60,
+            is_custom=True,
+            permissions_json={"event.create_community": True},
+        )
+        custom_user = Profile.objects.create_user(
+            email="campus.coord@example.com",
+            password="StrongPassword123!",
+            full_name="Campus Coord",
+            base_role=BaseRole.STUDENT,
+            department=None,
+            department_name="",
+        )
+        UserRole.objects.create(
+            user=custom_user,
+            role=custom_role,
+            scope_type=ScopeType.GLOBAL,
+            scope_id=None,
+        )
+        custom_token = self._login("campus.coord@example.com")
+        custom_elig = self.client.get(
+            "/api/events/eligible-communities",
+            HTTP_AUTHORIZATION=f"Bearer {custom_token}",
+        )
+        self.assertEqual(custom_elig.status_code, 200, custom_elig.content)
+        active_ids = set(
+            str(cid) for cid in Community.objects.filter(is_active=True).values_list("id", flat=True)
+        )
+        self.assertEqual({c["id"] for c in custom_elig.json()}, active_ids)
+
+        custom_ev = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "Campus Wide Custom Role Draft",
+                    "community_id": str(self.commerce.id),
+                    "start_at": (now + timedelta(days=12)).isoformat(),
+                    "end_at": (now + timedelta(days=12, hours=2)).isoformat(),
+                    "publish": False,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {custom_token}",
+        )
+        self.assertEqual(custom_ev.status_code, 201, custom_ev.content)

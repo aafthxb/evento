@@ -184,6 +184,12 @@ export function StudentRegistrationForm() {
         return;
       }
 
+      if (!registerNo.trim()) {
+        setError("Roll Number is required.");
+        setSubmitting(false);
+        return;
+      }
+
       const res = await authApi.signup({
         full_name: fullName.trim(),
         email: email.trim(),
@@ -194,7 +200,7 @@ export function StudentRegistrationForm() {
         department_id: selectedDeptObj?.id || null,
         department,
         year_of_study: yearOfStudy,
-        register_no: registerNo.trim() || null,
+        register_no: registerNo.trim(),
       });
       setUser(res.user);
       router.push("/dashboard");
@@ -462,18 +468,18 @@ export function StudentRegistrationForm() {
                   </div>
                 </div>
 
-                {/* Optional Register Number */}
+                {/* Roll Number */}
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="register-no" className="font-label text-label-md text-on-surface">
-                    Register Number{" "}
-                    <span className="font-body text-label-sm text-on-surface-muted">(Optional)</span>
+                    Roll Number <span className="text-primary">*</span>
                   </label>
                   <input
                     id="register-no"
                     type="text"
+                    required
                     value={registerNo}
                     onChange={(e) => setRegisterNo(e.target.value.toUpperCase())}
-                    placeholder="e.g. WMAYBCA007"
+                    placeholder="e.g. 07"
                     className="h-11 px-3 rounded glass-input font-mono text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                   />
                 </div>

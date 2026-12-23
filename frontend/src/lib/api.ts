@@ -2,6 +2,7 @@
  * Typed Django Ninja API client with automatic single-flight JWT refresh.
  */
 import type { ProgramLevel } from "@/config/brand";
+import { clearAuthSnapshot } from "@/lib/authSnapshot";
 import {
   ACCESS_TOKEN_KEY,
   AUTH_CLEARED_EVENT,
@@ -152,6 +153,7 @@ export function setTokens(access: string, refresh?: string): void {
 
 export function clearTokens(): void {
   clearMemoryCache();
+  clearAuthSnapshot();
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(ACCESS_TOKEN_KEY);
   window.localStorage.removeItem(REFRESH_TOKEN_KEY);

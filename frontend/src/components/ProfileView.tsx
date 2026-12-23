@@ -328,6 +328,10 @@ export function ProfileView() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!user) return;
+    if (!registerNo.trim()) {
+      setError("Roll Number is required.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setSuccessMessage(null);
@@ -343,7 +347,7 @@ export function ProfileView() {
         department_id: selectedDeptObj?.id || null,
         department,
         year_of_study: yearOfStudy,
-        register_no: registerNo.trim() || null,
+        register_no: registerNo.trim(),
       });
       setUser(updated);
       hydrateFromProfile(updated);
@@ -669,7 +673,7 @@ export function ProfileView() {
               </div>
               <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
                 <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
-                  Register Number
+                  Roll Number
                 </dt>
                 <dd className="font-mono text-[13px] md:text-mono-md font-semibold text-on-surface tracking-wide text-right truncate">
                   {user.register_no || "Not added"}
@@ -835,15 +839,15 @@ export function ProfileView() {
                     htmlFor="register-no"
                     className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
                   >
-                    Register Number{" "}
-                    <span className="font-normal text-on-surface-muted">(Optional)</span>
+                    Roll Number <span className="text-primary">*</span>
                   </label>
                   <input
                     id="register-no"
                     type="text"
+                    required
                     value={registerNo}
                     onChange={(e) => setRegisterNo(e.target.value.toUpperCase())}
-                    placeholder="e.g. WMAYBCA007"
+                    placeholder="e.g. 07"
                     className="h-11 px-3.5 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-mono text-[13px] md:text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
                   />
                 </div>

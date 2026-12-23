@@ -537,7 +537,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
         </section>
       </div>
 
-      {/* Manual Override Search (Name, Phone, Email, Register No) */}
+      {/* Manual Override Search (Name, Phone, Email, Roll Number) */}
       <section className="glass-panel rounded-md overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -547,7 +547,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
                 Manual Check-In Override
               </h2>
               <p className="font-body text-label-sm text-on-surface-muted">
-                Search confirmed attendees by Name, Phone, Email, Register No, or QR token
+                Search confirmed attendees by Name, Phone, Email, Roll Number, or QR token
               </p>
             </div>
           </div>
@@ -562,7 +562,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Name, phone, email, reg no..."
+                placeholder="Name, phone, email, roll number..."
                 className="h-9 pl-8 pr-3 rounded glass-input font-body text-body-sm text-on-surface w-60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               />
             </div>
@@ -600,7 +600,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
               <thead>
                 <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                   <th className="py-2.5 px-4">Student</th>
-                  <th className="py-2.5 px-3">Cohort / Reg No</th>
+                  <th className="py-2.5 px-3">Cohort / Roll Number</th>
                   <th className="py-2.5 px-3">Tier</th>
                   <th className="py-2.5 px-3">Status</th>
                   {isDual && <th className="py-2.5 px-3">AM / PM</th>}

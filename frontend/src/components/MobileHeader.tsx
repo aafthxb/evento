@@ -26,29 +26,29 @@ export function MobileHeader({
       className={`md:hidden sticky top-0 z-30 -mx-4 sm:-mx-6 pt-[env(safe-area-inset-top)] glass-mobile-header ${className}`}
     >
       <div className="h-14 px-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {backHref && (
             <Link
               href={backHref}
               aria-label={backLabel}
-              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-slate-800 shrink-0 active:scale-95 transition-transform touch-manipulation"
+              className="w-8 h-8 -ml-1.5 rounded-full flex items-center justify-center text-slate-700 hover:text-slate-900 active:bg-slate-900/5 shrink-0 transition-colors touch-manipulation"
             >
               <ChevronLeft className="w-5 h-5" aria-hidden="true" />
             </Link>
           )}
           <div className="min-w-0 flex-1 flex flex-col justify-center">
-            <h1 className="font-headline text-[18px] font-semibold tracking-tight text-slate-900 leading-tight truncate">
+            <h1 className="font-headline text-[16px] font-semibold tracking-[-0.01em] text-slate-900 leading-none truncate">
               {title}
             </h1>
             {subtitle && (
-              <p className="text-[11px] text-slate-500 leading-tight truncate">
+              <p className="text-[11px] font-medium text-slate-500 leading-tight mt-0.5 truncate">
                 {subtitle}
               </p>
             )}
           </div>
         </div>
         {rightAction && (
-          <div className="w-9 h-9 shrink-0 flex items-center justify-center">
+          <div className="max-w-[42vw] shrink-0 flex items-center justify-end whitespace-nowrap">
             {rightAction}
           </div>
         )}

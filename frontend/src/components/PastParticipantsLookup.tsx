@@ -98,7 +98,7 @@ export function PastParticipantsLookup({ eventId, isPast }: PastParticipantsLook
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Name, phone, email, reg no..."
+              placeholder="Name, phone, email, roll number..."
               className="h-9 pl-8 pr-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary w-56"
             />
           </div>
@@ -149,7 +149,7 @@ export function PastParticipantsLookup({ eventId, isPast }: PastParticipantsLook
               <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                 <th className="py-2.5 px-4">Student</th>
                 <th className="py-2.5 px-3">Cohort</th>
-                <th className="py-2.5 px-3">Register No</th>
+                <th className="py-2.5 px-3">Roll Number</th>
                 <th className="py-2.5 px-3">Tier</th>
                 <th className="py-2.5 px-3">Scans</th>
                 <th className="py-2.5 px-3">Status</th>

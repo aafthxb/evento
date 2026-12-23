@@ -35,9 +35,9 @@ export const BRAND_COPY = {
   eventsTitle: "Campus Events",
   eventsSubtitle: "Discover workshops, fests, and department programs.",
   registerHeading: "Complete your profile",
-  registerSubheading: "Takes 20 seconds — no register number required.",
+  registerSubheading: "Takes 20 seconds — roll number required.",
   registerFootnote:
-    "Register number is optional for signup. Organizers may request it only if needed for official records.",
+    "Roll number is required for signup and official event records.",
   guestLabel: "Guest Student",
   guestMeta: "Sign in to sync passes",
 } as const;

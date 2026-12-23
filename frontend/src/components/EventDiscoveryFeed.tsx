@@ -14,6 +14,7 @@ import {
 
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { BRAND } from "@/config/brand";
 import { CACHE_KEYS, type Community, type EventSummary, type TimelineBucket } from "@/lib/api";
@@ -74,7 +75,7 @@ export function EventDiscoveryFeed({
   const [freeOnly, setFreeOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const { user } = useAuth();
+  const { user, authLoading } = useAuth();
   const isSignedIn = Boolean(user);
 
   useEffect(() => {
@@ -352,7 +353,9 @@ export function EventDiscoveryFeed({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-            {isSignedIn ? (
+            {authLoading && !isSignedIn ? (
+              <Skeleton className="min-h-[44px] w-[164px] rounded-full md:rounded" />
+            ) : isSignedIn ? (
               <Link
                 href="/dashboard"
                 className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
