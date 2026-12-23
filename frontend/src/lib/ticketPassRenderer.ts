@@ -17,7 +17,7 @@ import {
 const EXPORT_SCALE = 2;
 const QR_QUIET_PAD = 10;
 
-export const DEFAULT_QR_SIZE = 88;
+export const DEFAULT_QR_SIZE = 120;
 export const MIN_QR_SIZE = 48;
 export const MAX_QR_SIZE = 240;
 
@@ -48,10 +48,10 @@ export const DEFAULT_TICKET_TEMPLATE_CONFIG: TemplateConfig = {
       label: "Event Title",
       placeholder: "{{Event_Title}}",
       enabled: true,
-      x: 36,
-      y: 46,
+      x: 30,
+      y: 60,
       fontFamily: "Plus Jakarta Sans",
-      fontSize: 22,
+      fontSize: 20,
       fontWeight: "700",
       color: "#0F172A",
       align: "left",
@@ -61,10 +61,10 @@ export const DEFAULT_TICKET_TEMPLATE_CONFIG: TemplateConfig = {
       label: "Attendee Name",
       placeholder: "{{Attendee_Name}}",
       enabled: true,
-      x: 36,
-      y: 116,
+      x: 30,
+      y: 130,
       fontFamily: "Plus Jakarta Sans",
-      fontSize: 24,
+      fontSize: 28,
       fontWeight: "700",
       color: "#1D4ED8",
       align: "left",
@@ -74,8 +74,8 @@ export const DEFAULT_TICKET_TEMPLATE_CONFIG: TemplateConfig = {
       label: "Program / Dept / Year",
       placeholder: "{{Program_Dept_Year}}",
       enabled: true,
-      x: 36,
-      y: 162,
+      x: 30,
+      y: 180,
       fontFamily: "Plus Jakarta Sans",
       fontSize: 13,
       fontWeight: "500",
@@ -87,12 +87,12 @@ export const DEFAULT_TICKET_TEMPLATE_CONFIG: TemplateConfig = {
       label: "Competition Tier",
       placeholder: "{{Competition_Tier}}",
       enabled: true,
-      x: 36,
-      y: 198,
+      x: 30,
+      y: 210,
       fontFamily: "Plus Jakarta Sans",
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: "600",
-      color: "#0F172A",
+      color: "#334155",
       align: "left",
     },
     {
@@ -100,12 +100,12 @@ export const DEFAULT_TICKET_TEMPLATE_CONFIG: TemplateConfig = {
       label: "Date & Venue",
       placeholder: "{{Date_Venue}}",
       enabled: true,
-      x: 36,
-      y: 248,
+      x: 30,
+      y: 280,
       fontFamily: "Plus Jakarta Sans",
       fontSize: 12,
       fontWeight: "500",
-      color: "#475569",
+      color: "#64748B",
       align: "left",
     },
     {
@@ -113,8 +113,8 @@ export const DEFAULT_TICKET_TEMPLATE_CONFIG: TemplateConfig = {
       label: "QR Code Block",
       placeholder: "{{QR_Code}}",
       enabled: true,
-      x: 470,
-      y: 112,
+      x: 510,
+      y: 110,
       fontFamily: "JetBrains Mono",
       fontSize: 12,
       fontWeight: "500",
@@ -507,7 +507,12 @@ export async function renderTicketPassDataUrl(
       drawRoundedRectPath(ctx, qrBox.x, qrBox.y, qrBox.w, qrBox.h, 8);
       ctx.fillStyle = "#FFFFFF";
       ctx.fill();
-      ctx.strokeStyle = "#C7DBFA";
+      ctx.strokeStyle =
+        preset === "classic"
+          ? "#D6C5A7"
+          : preset === "collegiate"
+            ? "#BFDBFE"
+            : "#CBD5E1";
       ctx.lineWidth = 1;
       ctx.stroke();
 

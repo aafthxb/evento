@@ -144,7 +144,7 @@ export function TemplateBuilderPanel({
   const [data, setData] = useState<EventTemplatesResponse | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>("attendee_name");
   const [sampleId, setSampleId] = useState(SAMPLE_PROFILES[0].id);
-  const [zoomMode, setZoomMode] = useState<"fit" | 0.5 | 0.75 | 1>(1);
+  const [zoomMode, setZoomMode] = useState<"fit" | 0.5 | 0.75 | 1>("fit");
   const [availableViewportWidth, setAvailableViewportWidth] = useState<number>(0);
   const [activeDragKey, setActiveDragKey] = useState<string | null>(null);
   const [snapToGrid, setSnapToGrid] = useState(true);
@@ -212,12 +212,6 @@ export function TemplateBuilderPanel({
       ? data.ticket_template_url
       : data.cert_template_url
     : null;
-
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 640) {
-      setZoomMode("fit");
-    }
-  }, []);
 
   useEffect(() => {
     const el = canvasViewportRef.current;
@@ -661,6 +655,7 @@ export function TemplateBuilderPanel({
           onChange={(tab) => {
             setKind(tab);
             setSelectedKey("attendee_name");
+            setZoomMode("fit");
           }}
           activeTextClassName="text-primary font-semibold"
           options={[
@@ -717,7 +712,7 @@ export function TemplateBuilderPanel({
                 }`}
               >
                 <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{saving ? "Saving..." : isDirty ? "Save*" : "Save"}</span>
+                <span>{saving ? "Saving..." : "Save"}</span>
               </button>
             </>
           )}
@@ -930,7 +925,13 @@ export function TemplateBuilderPanel({
                           {field.key === "qr_code" ? (
                             <div
                               data-qr-svg="true"
-                              className="p-1.5 bg-white border border-border-subtle rounded"
+                              className={`p-2 bg-white border rounded-md shadow-[0_2px_8px_rgba(15,23,42,0.06)] ${
+                                kind === "ticket" && activeConfig.preset === "classic"
+                                  ? "border-[#D6C5A7]"
+                                  : kind === "ticket" && activeConfig.preset === "collegiate"
+                                    ? "border-[#BFDBFE]"
+                                    : "border-slate-200/90"
+                              }`}
                             >
                               <QRCodeSVG
                                 value={`SAMPLE-${eventId}`}
@@ -940,7 +941,7 @@ export function TemplateBuilderPanel({
                           ) : hiddenEmptyReg ? (
                             <span className="text-[11px] font-mono">(auto-hidden if empty)</span>
                           ) : (
-                            <span className="whitespace-nowrap">{rawVal}</span>
+                            <span className="whitespace-nowrap leading-tight block">{rawVal}</span>
                           )}
                         </div>
                       );

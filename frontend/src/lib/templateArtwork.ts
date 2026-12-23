@@ -553,8 +553,7 @@ export function getPresetChromeLabels(
   const upperBrand = brandName.toUpperCase();
 
   if (kind === "ticket") {
-    const stubX = Math.round(width * 0.6125);
-    const stubCenterX = Math.round(stubX + (width - stubX) / 2);
+    const stubAxisX = 510;
 
     if (preset === "minimal") {
       return [
@@ -562,12 +561,24 @@ export function getPresetChromeLabels(
           id: "ticket-brand",
           text: `${upperBrand} / ENTRY PASS`,
           x: 36,
-          y: 16,
+          y: 15,
           fontFamily: "Plus Jakarta Sans",
           fontSize: 9.5,
           fontWeight: "600",
           color: "#64748B",
           align: "left",
+          letterSpacing: "0.14em",
+        },
+        {
+          id: "ticket-stub",
+          text: "ADMIT ONE",
+          x: stubAxisX,
+          y: 16,
+          fontFamily: "JetBrains Mono",
+          fontSize: 9,
+          fontWeight: "600",
+          color: "#64748B",
+          align: "center",
           letterSpacing: "0.14em",
         },
       ];
@@ -590,13 +601,13 @@ export function getPresetChromeLabels(
         {
           id: "ticket-stub",
           text: "ADMIT ONE",
-          x: width - 36,
+          x: stubAxisX,
           y: 18,
           fontFamily: "Georgia",
           fontSize: 9,
           fontWeight: "700",
           color: "#8B6F47",
-          align: "right",
+          align: "center",
           letterSpacing: "0.14em",
         },
       ];
@@ -619,7 +630,7 @@ export function getPresetChromeLabels(
       {
         id: "ticket-stub",
         text: "ADMIT ONE",
-        x: stubCenterX,
+        x: stubAxisX,
         y: 16,
         fontFamily: "JetBrains Mono",
         fontSize: 9,
@@ -870,13 +881,19 @@ export function buildSamplePrintDocumentHtml({
       const qrBoxSize = Math.round(
         typeof f.qrSize === "number" && Number.isFinite(f.qrSize)
           ? Math.max(48, Math.min(240, f.qrSize))
-          : 88
+          : 120
       );
       if (f.key === "qr_code") {
+        const qrBorder =
+          kind === "ticket" && preset === "classic"
+            ? "#D6C5A7"
+            : kind === "ticket" && preset === "collegiate"
+              ? "#BFDBFE"
+              : "#CBD5E1";
         const innerQr = qrSvgMarkup
           ? `<div style="width:${qrBoxSize}px;height:${qrBoxSize}px;display:flex;align-items:center;justify-content:center;">${qrSvgMarkup}</div>`
           : `<div style="width:${qrBoxSize}px;height:${qrBoxSize}px;display:flex;align-items:center;justify-content:center;font-size:11px;font-family:monospace;color:#0F172A;">[QR PASS]</div>`;
-        return `<div style="position:absolute;left:${f.x}px;top:${f.y}px;transform:${transform};padding:6px;background:#FFFFFF;border:1px solid #C7DBFA;border-radius:4px;box-sizing:content-box;">${innerQr}</div>`;
+        return `<div style="position:absolute;left:${f.x}px;top:${f.y}px;transform:${transform};padding:8px;background:#FFFFFF;border:1px solid ${qrBorder};border-radius:6px;box-shadow:0 2px 8px rgba(15,23,42,0.06);box-sizing:content-box;">${innerQr}</div>`;
       }
       return `<div style="position:absolute;left:${f.x}px;top:${f.y}px;transform:${transform};font-family:'${escapeHtml(
         f.fontFamily
