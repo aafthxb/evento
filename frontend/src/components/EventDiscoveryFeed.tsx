@@ -377,9 +377,8 @@ export function EventDiscoveryFeed({
           ariaLabel="Event timeline"
           value={activeTab}
           onChange={handleTimelineChange}
-          className="self-start sm:self-auto h-10 items-center p-1 !rounded"
-          buttonClassName="h-full px-3.5 !rounded-[4px] font-label text-label-md"
-          pillClassName="bg-surface/85 backdrop-blur-md border border-white/40 shadow-[0_2px_8px_rgba(29,78,216,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] rounded-[4px]"
+          className="self-start sm:self-auto h-10 items-center p-1"
+          buttonClassName="h-full px-3.5 font-label text-label-md"
           options={timelineOptions}
         />
 
@@ -547,7 +546,7 @@ export function EventDiscoveryFeed({
                 <article
                   key={event.id}
                   style={{ animationDelay: `${Math.min(idx * 40, 240)}ms` }}
-                  className="glass-panel rounded-[22px] md:rounded-md overflow-hidden flex flex-col justify-between h-full transition-all duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md md:hover:border-primary/40 md:animate-fade-in-up"
+                  className="glass-panel rounded-[22px] md:rounded-md overflow-hidden flex flex-col justify-between h-full md:transition-all md:duration-200 md:hover:-translate-y-0.5 md:hover:shadow-md md:hover:border-primary/40 md:animate-fade-in-up"
                 >
                   <Link
                     href={`/event/${event.slug}`}
@@ -558,6 +557,8 @@ export function EventDiscoveryFeed({
                       <img
                         src={event.banner_url}
                         alt={event.title}
+                        loading={idx < 3 ? "eager" : "lazy"}
+                        decoding="async"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -576,7 +577,7 @@ export function EventDiscoveryFeed({
                       aria-hidden="true"
                       className="md:hidden absolute inset-0 bg-gradient-to-t from-slate-950/55 via-transparent to-transparent"
                     />
-                    <span className="md:hidden absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md text-[11px] font-semibold text-on-surface tabular-nums shadow-sm">
+                    <span className="md:hidden absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/95 text-[11px] font-semibold text-on-surface tabular-nums shadow-sm">
                       {formatCompactEventDate(event.start_at, event.timezone)}
                     </span>
                     <span
@@ -584,7 +585,7 @@ export function EventDiscoveryFeed({
                     >
                       {mobilePill.text}
                     </span>
-                    <span className="md:hidden absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded-full bg-white/25 backdrop-blur-md border border-white/40 text-white text-[11px] font-medium max-w-[75%] truncate">
+                    <span className="md:hidden absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded-full bg-slate-900/60 border border-white/25 text-white text-[11px] font-medium max-w-[75%] truncate">
                       {event.community_name}
                     </span>
 

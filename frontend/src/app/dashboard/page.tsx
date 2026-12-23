@@ -548,7 +548,7 @@ export default function DashboardPage() {
                         {featuredPass.community_name}
                       </span>
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-[11px] font-semibold whitespace-nowrap shrink-0">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/25 text-[11px] font-semibold whitespace-nowrap shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" aria-hidden="true" />
                       Confirmed
                     </span>

@@ -25,8 +25,45 @@ import {
   type TemplateConfig,
   type TemplateFieldConfig,
 } from "@/lib/api";
+import {
+  DEFAULT_QR_SIZE,
+  MAX_QR_SIZE,
+  MIN_QR_SIZE,
+  resolveQrSize,
+} from "@/lib/ticketPassRenderer";
 
 type BuilderKind = "ticket" | "certificate";
+type ResizeCorner = "nw" | "ne" | "sw" | "se";
+
+const MIN_FONT_SIZE = 10;
+const MAX_FONT_SIZE = 72;
+
+const RESIZE_HANDLES: {
+  corner: ResizeCorner;
+  className: string;
+  label: string;
+}[] = [
+  {
+    corner: "nw",
+    className: "-top-1.5 -left-1.5 cursor-nwse-resize",
+    label: "Resize top-left corner",
+  },
+  {
+    corner: "ne",
+    className: "-top-1.5 -right-1.5 cursor-nesw-resize",
+    label: "Resize top-right corner",
+  },
+  {
+    corner: "sw",
+    className: "-bottom-1.5 -left-1.5 cursor-nesw-resize",
+    label: "Resize bottom-left corner",
+  },
+  {
+    corner: "se",
+    className: "-bottom-1.5 -right-1.5 cursor-nwse-resize",
+    label: "Resize bottom-right corner",
+  },
+];
 
 const PRESETS: { id: "collegiate" | "minimal" | "classic"; label: string }[] = [
   { id: "collegiate", label: "Collegiate" },
@@ -76,6 +113,7 @@ interface TemplateBuilderPanelProps {
   eventTitle: string;
   eventVenue: string;
   eventDateLabel: string;
+  readOnly?: boolean;
 }
 
 export function TemplateBuilderPanel({
@@ -83,15 +121,18 @@ export function TemplateBuilderPanel({
   eventTitle,
   eventVenue,
   eventDateLabel,
+  readOnly = false,
 }: TemplateBuilderPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const canvasViewportRef = useRef<HTMLDivElement | null>(null);
 
   const [kind, setKind] = useState<BuilderKind>("ticket");
   const [data, setData] = useState<EventTemplatesResponse | null>(null);
   const [selectedKey, setSelectedKey] = useState<string>("attendee_name");
   const [sampleId, setSampleId] = useState(SAMPLE_PROFILES[0].id);
-  const [zoom, setZoom] = useState<0.75 | 1>(1);
+  const [zoomMode, setZoomMode] = useState<"fit" | 0.5 | 0.75 | 1>(1);
+  const [viewportWidth, setViewportWidth] = useState<number>(0);
   const [snapToGrid, setSnapToGrid] = useState(true);
 
   const [loading, setLoading] = useState(true);
@@ -106,6 +147,23 @@ export function TemplateBuilderPanel({
     startY: number;
     origX: number;
     origY: number;
+  } | null>(null);
+
+  const resizeState = useRef<{
+    key: string;
+    corner: ResizeCorner;
+    isQr: boolean;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+    origFontSize: number;
+    origQrSize: number;
+    chromeW: number;
+    chromeH: number;
+    align: "left" | "center" | "right";
   } | null>(null);
 
   useEffect(() => {
@@ -132,6 +190,37 @@ export function TemplateBuilderPanel({
       ? data.ticket_template_url
       : data.cert_template_url
     : null;
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 640) {
+      setZoomMode("fit");
+    }
+  }, []);
+
+  useEffect(() => {
+    const el = canvasViewportRef.current;
+    if (!el) return;
+    const measure = () => setViewportWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeConfig?.width]);
+
+  const zoom =
+    zoomMode === "fit"
+      ? (() => {
+          if (!activeConfig) return 0.5;
+          if (!viewportWidth) return 0.5;
+          const pad = viewportWidth < 640 ? 32 : 48;
+          const available = Math.max(200, viewportWidth - pad);
+          return Math.min(1, Math.max(0.35, Math.floor((available / activeConfig.width) * 100) / 100));
+        })()
+      : zoomMode;
 
   const isPdfBg = Boolean(activeBgUrl && /\.pdf(\?|$)/i.test(activeBgUrl));
 
@@ -180,6 +269,7 @@ export function TemplateBuilderPanel({
   ) => {
     e.stopPropagation();
     setSelectedKey(field.key);
+    if (readOnly) return;
     dragState.current = {
       key: field.key,
       startX: e.clientX,
@@ -190,12 +280,143 @@ export function TemplateBuilderPanel({
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
+  const handleResizePointerDown = (
+    e: ReactPointerEvent<HTMLSpanElement>,
+    field: TemplateFieldConfig,
+    corner: ResizeCorner
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    dragState.current = null;
+    setSelectedKey(field.key);
+    if (!activeConfig || !canvasRef.current) return;
+
+    const canvasRect = canvasRef.current.getBoundingClientRect();
+    const fieldRect = e.currentTarget.parentElement?.getBoundingClientRect();
+    const scaleX = activeConfig.width / canvasRect.width;
+    const scaleY = activeConfig.height / canvasRect.height;
+
+    const isQr = field.key === "qr_code";
+    const origQrSize = resolveQrSize(field);
+    const origW = fieldRect
+      ? fieldRect.width * scaleX
+      : isQr
+        ? origQrSize + 28
+        : 120;
+    const origH = fieldRect
+      ? fieldRect.height * scaleY
+      : isQr
+        ? origQrSize + 28
+        : field.fontSize * 1.4;
+
+    const chromeW = isQr
+      ? Math.max(0, origW - origQrSize)
+      : Math.min(origW * 0.5, 19 * scaleX);
+    const chromeH = isQr
+      ? Math.max(0, origH - origQrSize)
+      : Math.min(origH * 0.5, 7 * scaleY);
+
+    resizeState.current = {
+      key: field.key,
+      corner,
+      isQr,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: field.x,
+      origY: field.y,
+      origW,
+      origH,
+      origFontSize: field.fontSize,
+      origQrSize,
+      chromeW,
+      chromeH,
+      align: field.align,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const state = dragState.current;
-    if (!state || !activeConfig || !canvasRef.current) return;
+    if (!activeConfig || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const scaleX = activeConfig.width / rect.width;
     const scaleY = activeConfig.height / rect.height;
+
+    const rState = resizeState.current;
+    if (rState) {
+      const dx = (e.clientX - rState.startX) * scaleX;
+      const dy = (e.clientY - rState.startY) * scaleY;
+      const signX = rState.corner === "ne" || rState.corner === "se" ? 1 : -1;
+      const signY = rState.corner === "sw" || rState.corner === "se" ? 1 : -1;
+      const ax = rState.align === "center" ? 0.5 : rState.align === "right" ? 1 : 0;
+
+      const origLeft = rState.origX - ax * rState.origW;
+      const origRight = origLeft + rState.origW;
+      const origTop = rState.origY;
+      const origBottom = rState.origY + rState.origH;
+
+      if (rState.isQr) {
+        const delta = (signX * dx + signY * dy) / 2;
+        let rawSize = rState.origQrSize + delta;
+        rawSize = snapToGrid ? Math.round(rawSize / 10) * 10 : Math.round(rawSize);
+
+        const maxByX =
+          signX > 0
+            ? activeConfig.width - origLeft - rState.chromeW
+            : origRight - rState.chromeW;
+        const maxByY =
+          signY > 0
+            ? activeConfig.height - origTop - rState.chromeH
+            : origBottom - rState.chromeH;
+        const maxQr = Math.max(
+          MIN_QR_SIZE,
+          Math.min(MAX_QR_SIZE, Math.floor(maxByX), Math.floor(maxByY))
+        );
+        const nextQrSize = Math.max(MIN_QR_SIZE, Math.min(maxQr, rawSize));
+        const newW = nextQrSize + rState.chromeW;
+        const newH = nextQrSize + rState.chromeH;
+        const nextLeft = signX > 0 ? origLeft : origRight - newW;
+        const nextTop = signY > 0 ? origTop : origBottom - newH;
+        const nextX = Math.max(0, Math.min(activeConfig.width, Math.round(nextLeft + ax * newW)));
+        const nextY = Math.max(0, Math.min(activeConfig.height, Math.round(nextTop)));
+
+        updateField(rState.key, { qrSize: nextQrSize, x: nextX, y: nextY });
+      } else {
+        const rx = (rState.origW + signX * dx) / Math.max(1, rState.origW);
+        const ry = (rState.origH + signY * dy) / Math.max(1, rState.origH);
+        const ratio = (rx + ry) / 2;
+        const textW = Math.max(1, rState.origW - rState.chromeW);
+        const textH = Math.max(1, rState.origH - rState.chromeH);
+
+        const maxWAllowed = signX > 0 ? activeConfig.width - origLeft : origRight;
+        const maxHAllowed = signY > 0 ? activeConfig.height - origTop : origBottom;
+        const maxRatioX =
+          maxWAllowed > rState.chromeW ? (maxWAllowed - rState.chromeW) / textW : 1;
+        const maxRatioY =
+          maxHAllowed > rState.chromeH ? (maxHAllowed - rState.chromeH) / textH : 1;
+        const maxAllowedRatio = Math.max(1, Math.min(maxRatioX, maxRatioY));
+        const maxFont = Math.max(
+          MIN_FONT_SIZE,
+          Math.min(MAX_FONT_SIZE, Math.floor(rState.origFontSize * maxAllowedRatio))
+        );
+        const nextFontSize = Math.max(
+          MIN_FONT_SIZE,
+          Math.min(maxFont, Math.round(rState.origFontSize * ratio))
+        );
+        const actualRatio = nextFontSize / Math.max(1, rState.origFontSize);
+        const newW = rState.chromeW + textW * actualRatio;
+        const newH = rState.chromeH + textH * actualRatio;
+        const nextLeft = signX > 0 ? origLeft : origRight - newW;
+        const nextTop = signY > 0 ? origTop : origBottom - newH;
+        const nextX = Math.max(0, Math.min(activeConfig.width, Math.round(nextLeft + ax * newW)));
+        const nextY = Math.max(0, Math.min(activeConfig.height, Math.round(nextTop)));
+
+        updateField(rState.key, { fontSize: nextFontSize, x: nextX, y: nextY });
+      }
+      return;
+    }
+
+    const state = dragState.current;
+    if (!state) return;
     let nextX = Math.round(state.origX + (e.clientX - state.startX) * scaleX);
     let nextY = Math.round(state.origY + (e.clientY - state.startY) * scaleY);
     if (snapToGrid) {
@@ -209,6 +430,7 @@ export function TemplateBuilderPanel({
 
   const handlePointerUp = () => {
     dragState.current = null;
+    resizeState.current = null;
   };
 
   const handleSave = async () => {
@@ -302,8 +524,11 @@ export function TemplateBuilderPanel({
             : f.align === "right"
               ? "translateX(-100%)"
               : "none";
+        const qrBoxSize = resolveQrSize(f);
         return `<div style="position:absolute;left:${f.x}px;top:${f.y}px;transform:${transform};font-family:'${f.fontFamily}',sans-serif;font-size:${f.fontSize}px;font-weight:${f.fontWeight};color:${f.color};text-align:${f.align};white-space:nowrap;">${
-          f.key === "qr_code" ? "[QR PASS]" : val
+          f.key === "qr_code"
+            ? `<div style="width:${qrBoxSize}px;height:${qrBoxSize}px;display:flex;align-items:center;justify-content:center;border:1px solid #93C5FD;background:#FFFFFF;font-size:11px;font-family:monospace;">[QR PASS]</div>`
+            : val
         }</div>`;
       })
       .join("");
@@ -375,23 +600,27 @@ export function TemplateBuilderPanel({
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Sample PDF</span>
           </button>
-          <button
-            type="button"
-            onClick={handleSendTestEmail}
-            className="h-8 px-2.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary inline-flex items-center gap-1 transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
-          >
-            <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Test Email</span>
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleSave}
-            className="h-8 px-3.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-60 transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
-          >
-            <Save className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{saving ? "Saving..." : "Save"}</span>
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                onClick={handleSendTestEmail}
+                className="h-8 px-2.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary inline-flex items-center gap-1 transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+              >
+                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Test Email</span>
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                className="h-8 px-3.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-60 transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+              >
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{saving ? "Saving..." : "Save"}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -417,7 +646,8 @@ export function TemplateBuilderPanel({
         {/* Left: Live Dotted-Grid Canvas */}
         <div className="glass-panel rounded-md overflow-hidden flex flex-col">
           <div
-            className="p-5 sm:p-6 bg-surface-subtle/60 flex items-center justify-center overflow-auto min-h-[440px]"
+            ref={canvasViewportRef}
+            className="p-4 sm:p-6 bg-surface-subtle/60 flex items-center overflow-x-auto min-h-[260px] sm:min-h-[440px]"
             style={{
               backgroundImage: "radial-gradient(#93C5FD 1px, transparent 1px)",
               backgroundSize: "16px 16px",
@@ -427,6 +657,7 @@ export function TemplateBuilderPanel({
               ref={canvasRef}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
               style={{
                 width: activeConfig.width * zoom,
                 height: activeConfig.height * zoom,
@@ -437,7 +668,7 @@ export function TemplateBuilderPanel({
                 backgroundSize: "cover",
                 backgroundPosition: "center",
               }}
-              className={`rounded-sm overflow-hidden select-none shadow-[0_12px_32px_rgba(29,78,216,0.12)] ${presetClasses}`}
+              className={`mx-auto rounded-sm overflow-hidden select-none shadow-[0_12px_32px_rgba(29,78,216,0.12)] ${presetClasses}`}
             >
               {/* Decorative Preset Frame */}
               {activeConfig.preset === "collegiate" && !activeBgUrl && (
@@ -492,7 +723,7 @@ export function TemplateBuilderPanel({
                         textAlign: field.align,
                         touchAction: "none",
                       }}
-                      className={`cursor-move px-2 py-0.5 rounded-sm transition-shadow ${
+                      className={`${readOnly ? "cursor-default" : "cursor-move"} px-2 py-0.5 rounded-sm transition-shadow ${
                         isSelected
                           ? "border-[1.5px] border-primary bg-primary-container/25 z-20"
                           : "border border-dashed border-transparent hover:border-border-strong z-10"
@@ -501,17 +732,42 @@ export function TemplateBuilderPanel({
                       {isSelected && (
                         <>
                           <span className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-sm bg-on-surface text-surface font-mono text-[9px] whitespace-nowrap pointer-events-none">
-                            {field.label} · X:{field.x} Y:{field.y}
+                            {field.label} · X:{field.x} Y:{field.y} ·{" "}
+                            {field.key === "qr_code"
+                              ? `${resolveQrSize(field)}px`
+                              : `${field.fontSize}px`}
                           </span>
-                          <span className="absolute -top-1 -left-1 w-2 h-2 bg-surface border-[1.5px] border-primary" />
-                          <span className="absolute -top-1 -right-1 w-2 h-2 bg-surface border-[1.5px] border-primary" />
-                          <span className="absolute -bottom-1 -left-1 w-2 h-2 bg-surface border-[1.5px] border-primary" />
-                          <span className="absolute -bottom-1 -right-1 w-2 h-2 bg-surface border-[1.5px] border-primary" />
+                          {!readOnly &&
+                            RESIZE_HANDLES.map((handle) => (
+                              <span
+                                key={handle.corner}
+                                role="slider"
+                                aria-label={handle.label}
+                                aria-valuenow={
+                                  field.key === "qr_code"
+                                    ? resolveQrSize(field)
+                                    : field.fontSize
+                                }
+                                aria-valuemin={
+                                  field.key === "qr_code" ? MIN_QR_SIZE : MIN_FONT_SIZE
+                                }
+                                aria-valuemax={
+                                  field.key === "qr_code" ? MAX_QR_SIZE : MAX_FONT_SIZE
+                                }
+                                onPointerDown={(e) =>
+                                  handleResizePointerDown(e, field, handle.corner)
+                                }
+                                className={`absolute ${handle.className} w-2.5 h-2.5 bg-surface border-[1.5px] border-primary z-30 touch-none before:content-[''] before:absolute before:-inset-1.5`}
+                              />
+                            ))}
                         </>
                       )}
                       {field.key === "qr_code" ? (
                         <div className="p-1.5 bg-white border border-border-subtle rounded">
-                          <QRCodeSVG value={`SAMPLE-${eventId}`} size={Math.round(88 * zoom)} />
+                          <QRCodeSVG
+                            value={`SAMPLE-${eventId}`}
+                            size={Math.round(resolveQrSize(field) * zoom)}
+                          />
                         </div>
                       ) : hiddenEmptyReg ? (
                         <span className="text-[11px] font-mono">(auto-hidden if empty)</span>
@@ -526,23 +782,32 @@ export function TemplateBuilderPanel({
 
           <div className="px-4 py-2.5 border-t border-border-subtle flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface/60 p-0.5">
-              {([0.75, 1] as const).map((z) => (
+              {(["fit", 0.5, 0.75, 1] as const).map((z) => (
                 <button
                   key={z}
                   type="button"
-                  onClick={() => setZoom(z)}
+                  onClick={() => setZoomMode(z)}
                   className={`px-2 py-0.5 rounded-sm font-mono text-mono-sm ${
-                    zoom === z ? "bg-surface text-primary border border-border-subtle" : "text-on-surface-muted"
+                    zoomMode === z ? "bg-surface text-primary border border-border-subtle" : "text-on-surface-muted"
                   }`}
                 >
-                  {Math.round(z * 100)}%
+                  {z === "fit"
+                    ? zoomMode === "fit"
+                      ? `Fit (${Math.round(zoom * 100)}%)`
+                      : "Fit"
+                    : `${Math.round(z * 100)}%`}
                 </button>
               ))}
             </div>
-            <label className="inline-flex items-center gap-2 font-label text-label-sm text-on-surface-secondary cursor-pointer">
+            <label
+              className={`inline-flex items-center gap-2 font-label text-label-sm text-on-surface-secondary ${
+                readOnly ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+              }`}
+            >
               <input
                 type="checkbox"
                 checked={snapToGrid}
+                disabled={readOnly}
                 onChange={(e) => setSnapToGrid(e.target.checked)}
                 className="rounded border-border-strong text-primary focus:ring-primary"
               />
@@ -561,8 +826,9 @@ export function TemplateBuilderPanel({
                 <button
                   key={p.id}
                   type="button"
+                  disabled={readOnly}
                   onClick={() => updateActiveConfig((cfg) => ({ ...cfg, preset: p.id }))}
-                  className={`h-10 rounded font-label text-[11px] transition-colors ${
+                  className={`h-10 rounded font-label text-[11px] transition-colors disabled:opacity-70 disabled:cursor-not-allowed ${
                     activeConfig.preset === p.id
                       ? "border-2 border-primary bg-primary-container/50 text-primary font-semibold"
                       : "border border-border-subtle bg-surface/70 text-on-surface-secondary hover:border-border-strong"
@@ -573,27 +839,31 @@ export function TemplateBuilderPanel({
               ))}
             </div>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,application/pdf"
-              className="hidden"
-              onChange={(e) => handleUploadBg(e.target.files?.[0])}
-            />
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              className="border border-dashed border-border-strong rounded bg-surface/60 p-3 flex flex-col items-center text-center gap-1 hover:border-primary transition-colors"
-            >
-              <Upload className="w-4 h-4 text-primary" aria-hidden="true" />
-              <span className="font-label text-label-sm text-on-surface">
-                {uploading ? "Uploading..." : "Upload Custom Background"}
-              </span>
-              <span className="font-body text-[10px] text-on-surface-muted">
-                PNG, JPG, WebP, or PDF (max 5 MB)
-              </span>
-            </button>
+            {!readOnly && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,application/pdf"
+                  className="hidden"
+                  onChange={(e) => handleUploadBg(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="border border-dashed border-border-strong rounded bg-surface/60 p-3 flex flex-col items-center text-center gap-1 hover:border-primary transition-colors"
+                >
+                  <Upload className="w-4 h-4 text-primary" aria-hidden="true" />
+                  <span className="font-label text-label-sm text-on-surface">
+                    {uploading ? "Uploading..." : "Upload Custom Background"}
+                  </span>
+                  <span className="font-body text-[10px] text-on-surface-muted">
+                    PNG, JPG, WebP, or PDF (max 5 MB)
+                  </span>
+                </button>
+              </>
+            )}
 
             {activeBgUrl && (
               <div className="border border-border-subtle rounded bg-surface/70 p-2 flex items-center justify-between gap-2">
@@ -612,22 +882,24 @@ export function TemplateBuilderPanel({
                     Custom artwork
                   </span>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="font-label text-[11px] text-primary hover:underline"
-                  >
-                    Replace
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRemoveBg}
-                    className="font-label text-[11px] text-status-danger hover:underline"
-                  >
-                    Remove
-                  </button>
-                </div>
+                {!readOnly && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="font-label text-[11px] text-primary hover:underline"
+                    >
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRemoveBg}
+                      className="font-label text-[11px] text-status-danger hover:underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -657,10 +929,11 @@ export function TemplateBuilderPanel({
                     <input
                       type="checkbox"
                       checked={f.enabled}
+                      disabled={readOnly}
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => updateField(f.key, { enabled: e.target.checked })}
                       aria-label={`Toggle ${f.label}`}
-                      className="rounded border-border-strong text-primary focus:ring-primary"
+                      className="rounded border-border-strong text-primary focus:ring-primary disabled:opacity-60"
                     />
                   </div>
                 );
@@ -673,7 +946,7 @@ export function TemplateBuilderPanel({
               <hr className="border-t border-border-footer" />
 
               {/* Selected Field Inspector */}
-              <div className="flex flex-col gap-3">
+              <fieldset disabled={readOnly} className="flex flex-col gap-3">
                 <h3 className="font-headline text-label-lg text-on-surface truncate">
                   {selectedField.label}
                 </h3>
@@ -716,19 +989,59 @@ export function TemplateBuilderPanel({
                       ))}
                     </select>
                   </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="font-label text-[11px] text-on-surface-muted">Size (px)</span>
-                    <input
-                      type="number"
-                      min={8}
-                      max={72}
-                      value={selectedField.fontSize}
-                      onChange={(e) =>
-                        updateField(selectedField.key, { fontSize: Number(e.target.value) })
-                      }
-                      className="h-8 px-2 rounded glass-input font-mono text-mono-sm"
-                    />
-                  </label>
+                  {selectedField.key === "qr_code" ? (
+                    <label className="flex flex-col gap-1">
+                      <span className="font-label text-[11px] text-on-surface-muted">
+                        QR Size (px)
+                      </span>
+                      <input
+                        type="number"
+                        min={MIN_QR_SIZE}
+                        max={MAX_QR_SIZE}
+                        value={selectedField.qrSize ?? DEFAULT_QR_SIZE}
+                        onChange={(e) => {
+                          const raw = Number(e.target.value);
+                          if (Number.isFinite(raw)) {
+                            updateField(selectedField.key, { qrSize: raw });
+                          }
+                        }}
+                        onBlur={(e) => {
+                          const raw = Number(e.target.value);
+                          const clamped = Number.isFinite(raw)
+                            ? Math.round(Math.max(MIN_QR_SIZE, Math.min(MAX_QR_SIZE, raw)))
+                            : DEFAULT_QR_SIZE;
+                          updateField(selectedField.key, { qrSize: clamped });
+                        }}
+                        className="h-8 px-2 rounded glass-input font-mono text-mono-sm"
+                      />
+                    </label>
+                  ) : (
+                    <label className="flex flex-col gap-1">
+                      <span className="font-label text-[11px] text-on-surface-muted">
+                        Size (px)
+                      </span>
+                      <input
+                        type="number"
+                        min={MIN_FONT_SIZE}
+                        max={MAX_FONT_SIZE}
+                        value={selectedField.fontSize}
+                        onChange={(e) => {
+                          const raw = Number(e.target.value);
+                          if (Number.isFinite(raw)) {
+                            updateField(selectedField.key, { fontSize: raw });
+                          }
+                        }}
+                        onBlur={(e) => {
+                          const raw = Number(e.target.value);
+                          const clamped = Number.isFinite(raw)
+                            ? Math.round(Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, raw)))
+                            : selectedField.fontSize;
+                          updateField(selectedField.key, { fontSize: clamped });
+                        }}
+                        className="h-8 px-2 rounded glass-input font-mono text-mono-sm"
+                      />
+                    </label>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -772,10 +1085,11 @@ export function TemplateBuilderPanel({
                       <button
                         key={swatch}
                         type="button"
+                        disabled={readOnly}
                         aria-label={`Color ${swatch}`}
                         onClick={() => updateField(selectedField.key, { color: swatch })}
                         style={{ backgroundColor: swatch }}
-                        className={`w-6 h-6 rounded-full border-2 ${
+                        className={`w-6 h-6 rounded-full border-2 disabled:opacity-70 disabled:cursor-not-allowed ${
                           selectedField.color === swatch
                             ? "border-primary ring-2 ring-primary/30"
                             : "border-white"
@@ -784,7 +1098,7 @@ export function TemplateBuilderPanel({
                     ))}
                   </div>
                 </div>
-              </div>
+              </fieldset>
             </>
           )}
         </aside>

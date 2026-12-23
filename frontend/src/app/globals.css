@@ -17,20 +17,32 @@
   html {
     scrollbar-gutter: stable;
     scroll-behavior: smooth;
+    background-color: #EAF2FF;
   }
 
   html,
   body {
     min-height: 100%;
     color: #0F172A;
-    background-color: #EAF2FF;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-color: transparent;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -20;
+    pointer-events: none;
+    transform: translateZ(0);
     background-image:
       radial-gradient(at 10% 15%, rgba(96, 165, 250, 0.36) 0px, transparent 52%),
       radial-gradient(at 88% 12%, rgba(56, 189, 248, 0.30) 0px, transparent 48%),
       radial-gradient(at 78% 85%, rgba(37, 99, 235, 0.24) 0px, transparent 52%),
       radial-gradient(at 18% 88%, rgba(147, 197, 253, 0.38) 0px, transparent 50%);
-    background-attachment: fixed;
-    -webkit-font-smoothing: antialiased;
   }
 
   ::-webkit-scrollbar {
@@ -160,11 +172,13 @@
   }
 
   .glass-mobile-header {
-    background: rgba(234, 243, 255, 0.86);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(234, 243, 255, 0.90);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     border-bottom: 1px solid rgba(203, 213, 225, 0.72);
     box-shadow: 0 1px 0 rgba(255, 255, 255, 0.75);
+    transform: translateZ(0);
+    contain: layout style;
   }
 
   .glass-mobile-header a,
@@ -185,12 +199,13 @@
 
   .floating-tab-bar {
     background: rgba(255, 255, 255, 0.94);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     border: 1px solid rgba(203, 213, 225, 0.88);
     border-radius: 9999px;
     isolation: isolate;
     contain: layout style;
+    transform: translateZ(0);
     box-shadow:
       0 10px 28px rgba(15, 23, 42, 0.13),
       0 2px 6px rgba(29, 78, 216, 0.06),
@@ -250,6 +265,7 @@
   .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
+    overscroll-behavior-x: contain;
   }
 
   .skeleton-shimmer {
@@ -331,16 +347,58 @@
   }
 }
 
+@keyframes mobilePageEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @media (max-width: 767px) {
-  .glass-panel {
-    backdrop-filter: blur(12px) saturate(135%);
-    -webkit-backdrop-filter: blur(12px) saturate(135%);
+  html {
+    scroll-behavior: auto;
+    overflow-x: clip;
+    overscroll-behavior-y: contain;
   }
 
-  .glass-input,
+  body {
+    overflow-x: clip;
+    overscroll-behavior-y: contain;
+  }
+
+  .mobile-page-enter {
+    animation: mobilePageEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .glass-panel {
+    background: linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(241, 246, 255, 0.88) 100%
+    );
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-color: rgba(255, 255, 255, 0.85);
+    box-shadow:
+      0 2px 10px rgba(15, 23, 42, 0.05),
+      inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  }
+
+  .glass-input {
+    background: rgba(255, 255, 255, 0.90);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  }
+
   .glass-subtle {
-    backdrop-filter: blur(10px) saturate(130%);
-    -webkit-backdrop-filter: blur(10px) saturate(130%);
+    background-color: rgba(226, 238, 255, 0.86);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }
 
@@ -352,6 +410,12 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .mobile-page-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   .skeleton-shimmer {

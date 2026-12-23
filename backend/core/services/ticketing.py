@@ -250,6 +250,7 @@ def default_ticket_config() -> dict:
                 "fontWeight": "500",
                 "color": "#0F172A",
                 "align": "center",
+                "qrSize": 88,
             },
         ],
     }

@@ -127,7 +127,7 @@ export function SlidingTabs<T extends string>({
           width: `${pillStyle.width}px`,
           opacity: pillStyle.width > 0 ? 1 : 0,
         }}
-        className={`pointer-events-none absolute left-0 top-1 bottom-1 will-change-[transform,width] motion-reduce:transition-none ${
+        className={`pointer-events-none absolute left-0 top-1 bottom-1 motion-reduce:transition-none ${
           pillStyle.animate
             ? "transition-[transform,width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
             : ""

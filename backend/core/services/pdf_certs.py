@@ -17,6 +17,9 @@ from django.core.mail import EmailMessage
 from django.utils import timezone
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
+from reportlab.graphics import renderPDF
+from reportlab.graphics.barcode import qr
+from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import ImageReader
@@ -194,6 +197,20 @@ def _draw_default_certificate_chrome(c: canvas.Canvas, width: float, height: flo
     c.line(68, 108, 220, 108)
 
 
+def _resolve_qr_size(field: dict, default: float = 88.0) -> float:
+    for key in ("qrSize", "size", "width"):
+        val = field.get(key)
+        if val is None or isinstance(val, bool):
+            continue
+        try:
+            parsed = float(val)
+        except (TypeError, ValueError):
+            continue
+        if parsed > 0:
+            return max(48.0, min(240.0, parsed))
+    return default
+
+
 def _stamp_fields(
     c: canvas.Canvas,
     width: float,
@@ -211,6 +228,52 @@ def _stamp_fields(
         if not field.get("enabled", True):
             continue
         key = str(field.get("key") or "")
+        if key == "qr_code":
+            qr_val = (values.get("qr_code") or values.get("cert_id") or "").strip()
+            if not qr_val:
+                continue
+            scale = (scale_x + scale_y) / 2.0
+            logical_qr = _resolve_qr_size(field, default=88.0)
+            qr_pt = logical_qr * scale
+            pad_pt = 6.0 * scale
+            box_pt = qr_pt + pad_pt * 2
+
+            max_box = max(24.0, min(width, height) - 8.0)
+            if box_pt > max_box:
+                box_pt = max_box
+                qr_pt = max(16.0, box_pt - pad_pt * 2)
+
+            align = str(field.get("align") or "left").lower()
+            raw_x_pt = float(field.get("x") or 0) * scale_x
+            if align == "center":
+                raw_x_pt -= box_pt / 2.0
+            elif align == "right":
+                raw_x_pt -= box_pt
+            x_pt = max(4.0, min(max(4.0, width - box_pt - 4.0), raw_x_pt))
+
+            raw_y_pt = height - (float(field.get("y") or 0) * scale_y) - box_pt
+            y_pt = max(4.0, min(max(4.0, height - box_pt - 4.0), raw_y_pt))
+
+            c.saveState()
+            c.setFillColor(colors.white)
+            c.setStrokeColor(colors.HexColor("#C7DBFA"))
+            c.setLineWidth(0.75)
+            c.rect(x_pt, y_pt, box_pt, box_pt, stroke=1, fill=1)
+            c.restoreState()
+
+            qr_widget = qr.QrCodeWidget(qr_val)
+            bounds = qr_widget.getBounds()
+            bw = bounds[2] - bounds[0]
+            bh = bounds[3] - bounds[1]
+            drawing = Drawing(
+                qr_pt,
+                qr_pt,
+                transform=[qr_pt / bw, 0, 0, qr_pt / bh, 0, 0],
+            )
+            drawing.add(qr_widget)
+            renderPDF.draw(drawing, c, x_pt + pad_pt, y_pt + pad_pt)
+            continue
+
         text = values.get(key, "")
         if key == "register_no":
             if not text.strip():
@@ -257,6 +320,7 @@ def generate_certificate_pdf(reg: Registration) -> bytes:
 
     values = {
         "cert_id": cert_id,
+        "qr_code": reg.qr_token or cert_id,
         "attendee_name": student.full_name,
         "program_dept_year": student.academic_label or student.department_name or "Student",
         "register_no": student.register_no or "",

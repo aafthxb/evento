@@ -631,6 +631,8 @@ export interface EventDetail extends EventSummary {
   can_delete: boolean;
   can_approve: boolean;
   can_manage_collaborators: boolean;
+  can_view_manage?: boolean;
+  can_customize_templates?: boolean;
   can_scan?: boolean;
   can_verify?: boolean;
   can_manage_certificates?: boolean;
@@ -1011,6 +1013,7 @@ export interface TemplateFieldConfig {
   fontWeight: string;
   color: string;
   align: "left" | "center" | "right";
+  qrSize?: number;
 }
 
 export interface TemplateConfig {

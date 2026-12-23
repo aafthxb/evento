@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/AuthProvider";
 import { MobileTopBar } from "@/components/MobileTabBar";
@@ -13,6 +14,7 @@ interface AppShellProps {
 
 export function AppShell({ children, hideMobileTopBar = false }: AppShellProps) {
   const { user, authLoading } = useAuth();
+  const pathname = usePathname();
 
   return (
     <div className="relative min-h-screen w-full flex flex-col md:flex-row">
@@ -37,11 +39,12 @@ export function AppShell({ children, hideMobileTopBar = false }: AppShellProps) 
 
       <Sidebar user={user} authLoading={authLoading} />
       {!hideMobileTopBar && <MobileTopBar />}
-      <main className="relative flex-1 min-w-0 bg-transparent md:overflow-y-auto [scrollbar-gutter:stable] pb-28 md:pb-8">
+      <main className="relative flex-1 min-w-0 bg-transparent md:overflow-y-auto md:[scrollbar-gutter:stable] pb-28 md:pb-8">
         <div
+          key={pathname}
           className={`max-w-6xl mx-auto px-4 sm:px-6 md:px-8 ${
             hideMobileTopBar ? "pt-0 pb-4 md:py-8" : "py-4 md:py-8"
-          } md:animate-fade-in-up`}
+          } mobile-page-enter md:animate-fade-in-up`}
         >
           {children}
         </div>

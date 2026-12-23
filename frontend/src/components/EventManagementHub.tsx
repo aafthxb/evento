@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Eye,
   Loader2,
   MapPin,
   Share2,
@@ -22,7 +23,6 @@ import { GuestsPanel } from "@/components/GuestsPanel";
 import { InsightsPanel } from "@/components/InsightsPanel";
 import { MobileHeader } from "@/components/MobileHeader";
 import { ODAndReportsPanel } from "@/components/ODAndReportsPanel";
-import { PastParticipantsLookup } from "@/components/PastParticipantsLookup";
 import { PaymentsWaitlistPanel } from "@/components/PaymentsWaitlistPanel";
 import { QRScannerPanel } from "@/components/QRScannerPanel";
 import { TemplateBuilderPanel } from "@/components/TemplateBuilderPanel";
@@ -79,22 +79,27 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   const actionBusy = pendingAction !== null;
   const tabScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileTabScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const [mobileCanScrollLeft, setMobileCanScrollLeft] = useState(false);
   const [mobileCanScrollRight, setMobileCanScrollRight] = useState(false);
 
   const updateScrollButtons = useCallback(() => {
-    const el = tabScrollRef.current;
-    if (el) {
-      setCanScrollLeft(el.scrollLeft > 2);
-      setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
-    }
-    const mel = mobileTabScrollRef.current;
-    if (mel) {
-      setMobileCanScrollLeft(mel.scrollLeft > 2);
-      setMobileCanScrollRight(mel.scrollLeft + mel.clientWidth < mel.scrollWidth - 2);
-    }
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = tabScrollRef.current;
+      if (el) {
+        setCanScrollLeft(el.scrollLeft > 2);
+        setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+      }
+      const mel = mobileTabScrollRef.current;
+      if (mel) {
+        setMobileCanScrollLeft(mel.scrollLeft > 2);
+        setMobileCanScrollRight(mel.scrollLeft + mel.clientWidth < mel.scrollWidth - 2);
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -125,6 +130,10 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
 
     window.addEventListener("resize", updateScrollButtons);
     return () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       resizeObserver?.disconnect();
       window.removeEventListener("resize", updateScrollButtons);
     };
@@ -236,6 +245,19 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   }
 
   const statusLabel = formatEventStatusLabel(event.status);
+  const hasAnyWritePermission = Boolean(
+    event.can_edit ||
+      event.can_delete ||
+      event.can_approve ||
+      event.can_manage_collaborators ||
+      event.can_scan ||
+      event.can_verify ||
+      event.can_customize_templates ||
+      event.can_manage_certificates ||
+      event.can_generate_od ||
+      event.can_create_report
+  );
+  const isReadOnly = Boolean(event.can_view_manage && !hasAnyWritePermission);
 
   return (
     <div className="flex flex-col gap-3.5 md:gap-6">
@@ -354,6 +376,16 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
           </span>
         </div>
       </header>
+
+      {isReadOnly && (
+        <div
+          role="status"
+          className="px-4 py-2.5 rounded-md bg-primary-container/60 border border-primary/20 text-primary font-label text-label-sm flex items-center gap-2"
+        >
+          <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Read-only view — you don&apos;t have permission to modify this event.</span>
+        </div>
+      )}
 
       {error && (
         <div
@@ -542,18 +574,13 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
               )}
             </div>
           </section>
-
-          <PastParticipantsLookup
-            eventId={event.id}
-            isPast={event.timeline_bucket === "past"}
-          />
         </div>
       )}
 
       {/* TAB: Edit Event */}
       {activeTab === "edit" && (
-        event.can_edit ? (
-          <EventEditor event={event} onUpdated={setEvent} />
+        event.can_edit || event.can_view_manage ? (
+          <EventEditor event={event} onUpdated={setEvent} readOnly={!event.can_edit} />
         ) : (
           <div className="glass-panel rounded-md p-6 text-body-md text-on-surface-muted">
             You do not have edit permissions for this event.
@@ -562,7 +589,12 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       )}
 
       {/* TAB: Guests */}
-      {activeTab === "guests" && <GuestsPanel event={event} />}
+      {activeTab === "guests" && (
+        <GuestsPanel
+          event={event}
+          readOnly={!(event.can_verify || event.can_edit || event.can_scan)}
+        />
+      )}
 
       {/* TAB: Insights */}
       {activeTab === "insights" && <InsightsPanel event={event} />}
@@ -576,7 +608,9 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       )}
 
       {/* Phase 3 Active Tabs */}
-      {activeTab === "payments" && <PaymentsWaitlistPanel eventId={event.id} />}
+      {activeTab === "payments" && (
+        <PaymentsWaitlistPanel eventId={event.id} readOnly={!event.can_verify} />
+      )}
       {activeTab === "builder" && (
         <TemplateBuilderPanel
           eventId={event.id}
@@ -587,11 +621,16 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             day: "numeric",
             year: "numeric",
           })}
+          readOnly={!event.can_customize_templates}
         />
       )}
       {activeTab === "scanner" && (
-        event.can_scan || event.can_edit ? (
-          <QRScannerPanel event={event} onEventUpdated={setEvent} />
+        event.can_scan || event.can_edit || event.can_view_manage ? (
+          <QRScannerPanel
+            event={event}
+            onEventUpdated={setEvent}
+            readOnly={!event.can_scan}
+          />
         ) : (
           <div className="glass-panel rounded-md p-6 text-body-md text-on-surface-muted">
             You do not have scanner permissions for this event. Ask an organizer to invite you as a Scanner collaborator.
@@ -602,8 +641,18 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         event.can_generate_od ||
         event.can_create_report ||
         event.can_manage_certificates ||
+        event.can_view_manage ||
         event.timeline_bucket === "past" ? (
-          <ODAndReportsPanel event={event} />
+          <ODAndReportsPanel
+            event={event}
+            readOnly={
+              !(
+                event.can_generate_od ||
+                event.can_create_report ||
+                event.can_manage_certificates
+              )
+            }
+          />
         ) : (
           <div className="glass-panel rounded-md p-6 text-body-md text-on-surface-muted">
             OD Letters, Post-Event Reports, and Certificate Delivery require organizer, coordinator, or HOD access.

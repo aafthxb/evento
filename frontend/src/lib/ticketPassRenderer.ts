@@ -10,8 +10,21 @@ import type {
 } from "@/lib/api";
 
 const EXPORT_SCALE = 2;
-const QR_LOGICAL_SIZE = 88;
 const QR_QUIET_PAD = 10;
+
+export const DEFAULT_QR_SIZE = 88;
+export const MIN_QR_SIZE = 48;
+export const MAX_QR_SIZE = 240;
+
+export function resolveQrSize(
+  field?: Partial<TemplateFieldConfig> & { size?: number; width?: number }
+): number {
+  const candidate = field?.qrSize ?? field?.size ?? field?.width;
+  if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0) {
+    return Math.round(Math.max(MIN_QR_SIZE, Math.min(MAX_QR_SIZE, candidate)));
+  }
+  return DEFAULT_QR_SIZE;
+}
 
 /**
  * Exact client-side mirror of `default_ticket_config()` in
@@ -102,6 +115,7 @@ export const DEFAULT_TICKET_TEMPLATE_CONFIG: TemplateConfig = {
       fontWeight: "500",
       color: "#0F172A",
       align: "center",
+      qrSize: DEFAULT_QR_SIZE,
     },
   ],
 };
@@ -303,8 +317,12 @@ function computeQrBox(
   canvasWidth: number,
   canvasHeight: number
 ) {
-  const boxW = QR_LOGICAL_SIZE + QR_QUIET_PAD * 2;
-  const boxH = QR_LOGICAL_SIZE + QR_QUIET_PAD * 2;
+  const qrSize = Math.min(
+    resolveQrSize(field),
+    Math.max(MIN_QR_SIZE, Math.min(canvasWidth, canvasHeight) - QR_QUIET_PAD * 2 - 30)
+  );
+  const boxW = qrSize + QR_QUIET_PAD * 2;
+  const boxH = qrSize + QR_QUIET_PAD * 2;
   let rawX = field.x;
   if (field.align === "center") {
     rawX = field.x - boxW / 2;
@@ -313,7 +331,7 @@ function computeQrBox(
   }
   const x = Math.max(8, Math.min(canvasWidth - boxW - 8, rawX));
   const y = Math.max(8, Math.min(canvasHeight - boxH - 22, field.y));
-  return { x, y, w: boxW, h: boxH };
+  return { x, y, w: boxW, h: boxH, qrSize };
 }
 
 export interface RenderTicketPassOptions {
@@ -334,6 +352,9 @@ export async function renderTicketPassDataUrl(
   const width = config.width;
   const height = config.height;
 
+  const qrField = config.fields.find((f) => f.key === "qr_code" && f.enabled);
+  const qrBox = qrField ? computeQrBox(qrField, width, height) : null;
+
   // Wait briefly for web fonts (Plus Jakarta Sans / JetBrains Mono) before drawing.
   if (typeof document !== "undefined" && document.fonts?.ready) {
     await Promise.race([
@@ -344,7 +365,7 @@ export async function renderTicketPassDataUrl(
 
   const [bgImg, qrImg] = await Promise.all([
     templateUrl ? loadImageWithCors(templateUrl) : Promise.resolve(null),
-    loadQrSvgAsImage(qrSvgEl, QR_LOGICAL_SIZE * EXPORT_SCALE * 2),
+    loadQrSvgAsImage(qrSvgEl, (qrBox?.qrSize ?? DEFAULT_QR_SIZE) * EXPORT_SCALE * 2),
   ]);
 
   const canvas = document.createElement("canvas");
@@ -429,9 +450,6 @@ export async function renderTicketPassDataUrl(
     ticket_code: reg.qr_token || "",
   };
 
-  const qrField = config.fields.find((f) => f.key === "qr_code" && f.enabled);
-  const qrBox = qrField ? computeQrBox(qrField, width, height) : null;
-
   // 3. Render enabled fields in builder order
   for (const field of config.fields) {
     if (!field.enabled) continue;
@@ -453,8 +471,8 @@ export async function renderTicketPassDataUrl(
         qrImg,
         qrBox.x + QR_QUIET_PAD,
         qrBox.y + QR_QUIET_PAD,
-        QR_LOGICAL_SIZE,
-        QR_LOGICAL_SIZE
+        qrBox.qrSize,
+        qrBox.qrSize
       );
       ctx.restore();
 
