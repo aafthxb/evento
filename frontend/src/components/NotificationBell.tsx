@@ -5,12 +5,14 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   Bell,
   CheckCheck,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   Loader2,
+  RefreshCw,
   X,
   XCircle,
 } from "lucide-react";
@@ -30,6 +32,7 @@ interface NotificationStoreState {
   items: NotificationItem[];
   unreadCount: number;
   loading: boolean;
+  refreshing: boolean;
   hasLoaded: boolean;
   error: string | null;
 }
@@ -38,6 +41,7 @@ const INITIAL_STATE: NotificationStoreState = {
   items: [],
   unreadCount: 0,
   loading: false,
+  refreshing: false,
   hasLoaded: false,
   error: null,
 };
@@ -77,13 +81,15 @@ export function refreshNotifications(options?: { force?: boolean }): Promise<voi
   storeState = {
     ...storeState,
     loading: !storeState.hasLoaded,
-    error: null,
+    refreshing: storeState.hasLoaded,
+    error: storeState.hasLoaded ? storeState.error : null,
   };
   emitStore();
 
   const request = notificationsApi
     .list(20)
     .then((res) => {
+      if (inFlightFetch !== request) return;
       if (!getAccessToken()) {
         resetStore();
         return;
@@ -92,21 +98,28 @@ export function refreshNotifications(options?: { force?: boolean }): Promise<voi
         items: res.items,
         unreadCount: res.unread_count,
         loading: false,
+        refreshing: false,
         hasLoaded: true,
         error: null,
       };
       emitStore();
     })
     .catch((err) => {
+      if (inFlightFetch !== request) return;
       if (err instanceof ApiError && err.status === 401) {
         resetStore();
         return;
       }
+      const message =
+        err instanceof ApiError && err.message.trim()
+          ? err.message.trim()
+          : "Could not load notifications.";
       storeState = {
         ...storeState,
         loading: false,
+        refreshing: false,
         hasLoaded: true,
-        error: err instanceof ApiError ? err.message : "Could not load notifications.",
+        error: message,
       };
       emitStore();
     })
@@ -279,8 +292,18 @@ export function NotificationBell({
     emitStore();
     try {
       await notificationsApi.markAllRead();
-    } catch {
-      storeState = prevState;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        resetStore();
+        return;
+      }
+      storeState = {
+        ...prevState,
+        error:
+          err instanceof ApiError && err.message.trim()
+            ? err.message.trim()
+            : "Could not mark notifications as read.",
+      };
       emitStore();
     } finally {
       setMarkingAll(false);
@@ -339,12 +362,12 @@ export function NotificationBell({
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          {snapshot.unreadCount > 0 && (
+          {user && (
             <button
               type="button"
-              disabled={markingAll}
+              disabled={markingAll || snapshot.unreadCount === 0}
               onClick={() => void handleMarkAllRead()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-semibold text-primary hover:bg-primary-container/70 disabled:opacity-60 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-semibold text-primary hover:bg-primary-container/70 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors whitespace-nowrap"
             >
               {markingAll ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
@@ -368,15 +391,36 @@ export function NotificationBell({
       </div>
 
       <div className="overflow-y-auto overscroll-contain flex-1">
-        {snapshot.error && (
-          <div className="m-3 px-3 py-2 rounded-xl bg-status-danger-bg border border-status-danger/20 text-status-danger text-[12.5px] flex items-center justify-between gap-2">
-            <span className="leading-snug">{snapshot.error}</span>
+        {snapshot.error && hasContent && (
+          <div
+            role="alert"
+            className="mx-3 my-2.5 px-3 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 text-amber-900 text-[12px] flex items-center justify-between gap-2"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle
+                className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div className="min-w-0 leading-snug">
+                <p className="font-medium text-amber-900">Couldn&apos;t load notifications</p>
+                {snapshot.error !== "Could not load notifications." && (
+                  <p className="text-[11.5px] text-amber-800/90 break-words">
+                    {snapshot.error}
+                  </p>
+                )}
+              </div>
+            </div>
             <button
               type="button"
+              disabled={snapshot.refreshing}
               onClick={() => void refreshNotifications({ force: true })}
-              className="font-semibold underline shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/80 border border-amber-200/90 text-[11.5px] font-semibold text-amber-900 hover:bg-white disabled:opacity-60 transition-colors shrink-0"
             >
-              Retry
+              <RefreshCw
+                className={`w-3 h-3 shrink-0 ${snapshot.refreshing ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              <span>{snapshot.refreshing ? "Retrying" : "Retry"}</span>
             </button>
           </div>
         )}
@@ -392,6 +436,35 @@ export function NotificationBell({
                 </div>
               </div>
             ))}
+          </div>
+        ) : snapshot.error && !hasContent ? (
+          <div
+            role="alert"
+            className="py-8 px-6 flex flex-col items-center text-center gap-2.5"
+          >
+            <span className="w-10 h-10 rounded-full bg-amber-500/12 text-amber-700 flex items-center justify-center">
+              <AlertCircle className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <p className="font-headline text-[14px] font-semibold text-on-surface">
+              Couldn&apos;t load notifications
+            </p>
+            {snapshot.error !== "Could not load notifications." && (
+              <p className="font-body text-[12px] text-on-surface-muted max-w-[240px] leading-snug break-words">
+                {snapshot.error}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={snapshot.refreshing}
+              onClick={() => void refreshNotifications({ force: true })}
+              className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/80 border border-border-subtle text-[12px] font-semibold text-on-surface hover:border-primary/40 hover:text-primary disabled:opacity-60 transition-colors"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 shrink-0 ${snapshot.refreshing ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              <span>{snapshot.refreshing ? "Retrying..." : "Retry"}</span>
+            </button>
           </div>
         ) : !hasContent ? (
           <div className="py-10 px-6 flex flex-col items-center text-center gap-2">
