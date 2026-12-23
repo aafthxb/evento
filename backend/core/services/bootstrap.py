@@ -123,6 +123,44 @@ def ensure_builtin_role(slug: str) -> Role:
     return role
 
 
+SIGNUP_ALLOWED_ROLE_SLUGS: frozenset[str] = frozenset(
+    {"student", "teacher", "hod", "principal"}
+)
+
+
+def assign_signup_role(
+    user: Profile,
+    role_slug: str,
+    *,
+    department: Community | None = None,
+) -> tuple[UserRole, bool]:
+    """Assign an explicit built-in UserRole on signup from the strict allowlist."""
+    if role_slug not in SIGNUP_ALLOWED_ROLE_SLUGS:
+        raise ValueError(f"Role '{role_slug}' is not permitted for self-registration.")
+    role = ensure_builtin_role(role_slug)
+    if role_slug == "principal":
+        scope_type = ScopeType.GLOBAL
+        scope_id = None
+    else:
+        dept_id = (
+            department.id
+            if department is not None
+            else _resolve_user_department_community_id(user)
+        )
+        if dept_id is not None:
+            scope_type = ScopeType.COMMUNITY
+            scope_id = dept_id
+        else:
+            scope_type = ScopeType.GLOBAL
+            scope_id = None
+    return UserRole.objects.get_or_create(
+        user=user,
+        role=role,
+        scope_type=scope_type,
+        scope_id=scope_id,
+    )
+
+
 def assign_default_student_role(
     user: Profile,
     *,

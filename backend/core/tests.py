@@ -12,6 +12,7 @@ from config.permissions import (
     has_permission,
 )
 from core.models import (
+    AttendanceMode,
     BaseRole,
     CollaboratorRole,
     Community,
@@ -207,7 +208,8 @@ class EventoBackendTests(TestCase):
             event_role=CollaboratorRole.SCANNER,
             added_by=self.teacher,
         )
-        res = self.client.post(
+        # Public self-signup is now disabled
+        public_res = self.client.post(
             "/api/auth/signup",
             data=json.dumps(
                 {
@@ -218,32 +220,62 @@ class EventoBackendTests(TestCase):
                     "program_level": "UG",
                     "department": "BCA",
                     "year_of_study": 2,
+                    "register_no": "WMO26BCA555",
                 }
             ),
             content_type="application/json",
         )
+        self.assertEqual(public_res.status_code, 403, public_res.content)
+
+        # Admin provisions account -> auto-links pending collaborator
+        admin_token = self._login("admin@example.com")
+        res = self.client.post(
+            "/api/accounts/",
+            data=json.dumps(
+                {
+                    "full_name": "New Student",
+                    "email": "newstudent@gmail.com",
+                    "phone": "+91 98470 55555",
+                    "password": "SafePassword123!",
+                    "program_level": "UG",
+                    "department": "BCA",
+                    "year_of_study": 2,
+                    "register_no": "WMO26BCA555",
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
         self.assertEqual(res.status_code, 201, res.content)
         body = res.json()
         self.assertEqual(body["user"]["linked_collaborations_count"], 1)
-        self.assertIsNone(body["user"]["register_no"])
+        self.assertEqual(body["user"]["register_no"], "WMO26BCA555")
         self.assertEqual(body["user"]["department_name"], "BCA")
+        self.assertIsNone(body["generated_password"])
 
         new_user = Profile.objects.get(email="newstudent@gmail.com")
         self.assertTrue(has_event_permission(new_user, self.event_bca, "attendance.scan"))
         self.assertFalse(has_event_permission(new_user, self.event_commerce, "attendance.scan"))
 
-        # /me works with bearer access token
+        # Provisioned user can log in, hit /me, and /refresh
+        login_res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": "newstudent@gmail.com", "password": "SafePassword123!"}),
+            content_type="application/json",
+        )
+        self.assertEqual(login_res.status_code, 200, login_res.content)
+        tokens = login_res.json()
+
         me_res = self.client.get(
             "/api/auth/me",
-            HTTP_AUTHORIZATION=f"Bearer {body['access']}",
+            HTTP_AUTHORIZATION=f"Bearer {tokens['access']}",
         )
         self.assertEqual(me_res.status_code, 200)
         self.assertEqual(me_res.json()["email"], "newstudent@gmail.com")
 
-        # /refresh yields a new access token
         ref_res = self.client.post(
             "/api/auth/refresh",
-            data=json.dumps({"refresh": body["refresh"]}),
+            data=json.dumps({"refresh": tokens["refresh"]}),
             content_type="application/json",
         )
         self.assertEqual(ref_res.status_code, 200)
@@ -2545,9 +2577,10 @@ class EventoBackendTests(TestCase):
                     ]
                 )
 
-        # Signup normalizes email and returns clean 409 on case-variant duplicate
+        # Provisioning normalizes email and returns clean 409 on case-variant duplicate
+        admin_token = self._login("admin@example.com")
         dup_signup = self.client.post(
-            "/api/auth/signup",
+            "/api/accounts/",
             data=json.dumps(
                 {
                     "full_name": "Duplicate Signup",
@@ -2561,6 +2594,7 @@ class EventoBackendTests(TestCase):
                 }
             ),
             content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
         )
         self.assertEqual(dup_signup.status_code, 409, dup_signup.content)
         self.assertIn("already exists", dup_signup.json()["detail"].lower())
@@ -3270,9 +3304,12 @@ class EventoBackendTests(TestCase):
         from django.core.management import call_command
         from config.permissions import is_teacher
 
-        # 1. Signup with a matched department ("BCA") creates community-scoped student UserRole
+        admin_token = self._login("admin@example.com")
+        admin_hdr = {"HTTP_AUTHORIZATION": f"Bearer {admin_token}"}
+
+        # 1. Provisioning with a matched department ("BCA") creates community-scoped student UserRole
         matched_res = self.client.post(
-            "/api/auth/signup",
+            "/api/accounts/",
             data=json.dumps(
                 {
                     "full_name": "Auto Role BCA Student",
@@ -3286,6 +3323,7 @@ class EventoBackendTests(TestCase):
                 }
             ),
             content_type="application/json",
+            **admin_hdr,
         )
         self.assertEqual(matched_res.status_code, 201, matched_res.content)
         matched_body = matched_res.json()
@@ -3299,9 +3337,9 @@ class EventoBackendTests(TestCase):
             matched_body["user"]["roles"],
         )
 
-        # 2. Signup with an unmatched department creates global-scoped student UserRole
+        # 2. Provisioning with an unmatched department creates global-scoped student UserRole
         unmatched_res = self.client.post(
-            "/api/auth/signup",
+            "/api/accounts/",
             data=json.dumps(
                 {
                     "full_name": "Auto Role Global Student",
@@ -3315,10 +3353,9 @@ class EventoBackendTests(TestCase):
                 }
             ),
             content_type="application/json",
+            **admin_hdr,
         )
         self.assertEqual(unmatched_res.status_code, 201, unmatched_res.content)
-
-        admin_token = self._login("admin@example.com")
         assignments_before = self.client.get(
             "/api/roles/assignments",
             HTTP_AUTHORIZATION=f"Bearer {admin_token}",
@@ -3615,10 +3652,10 @@ class ImageUploadPolicyTests(TestCase):
             self.assertEqual(patch_https.status_code, 200, patch_https.content)
             self.assertEqual(patch_https.json()["avatar_url"], "https://cdn.example.com/avatars/me.jpg")
 
-            # 3. Signup accepts valid JPEG data URI
+            # 3. Account provisioning accepts valid JPEG data URI
             jpeg_uri = self._make_data_uri(self._make_image_bytes("JPEG", (48, 48)), "image/jpeg")
             signup_res = self.client.post(
-                "/api/auth/signup",
+                "/api/accounts/",
                 data=json.dumps(
                     {
                         "full_name": "Avatar Signup Student",
@@ -3633,6 +3670,7 @@ class ImageUploadPolicyTests(TestCase):
                     }
                 ),
                 content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {self.admin_token}",
             )
             self.assertEqual(signup_res.status_code, 201, signup_res.content)
             self.assertTrue(signup_res.json()["user"]["avatar_url"].startswith("data:image/jpeg;base64,"))
@@ -3975,3 +4013,681 @@ class ImageUploadPolicyTests(TestCase):
                 persist_profile_avatar(user_id=self.student.id, validated=validated_webp, filename="me.webp")
             self.assertEqual(ctx.exception.status_code, 502)
             self.assertEqual(ctx.exception.http_status, 500)
+
+
+class AccountTypeSignupRBACTests(TestCase):
+    """Tests for student vs. staff account_type provisioning, strict RBAC allowlist, and empty roll numbers."""
+
+    def setUp(self):
+        from core.services.bootstrap import seed_builtin_roles, seed_starter_communities
+
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.bca = Community.objects.get(slug="bca")
+        self.admin_user = Profile.objects.create_superuser(
+            email="acct.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Provisioning Admin",
+        )
+        admin_login = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": "acct.admin@example.com", "password": "StrongPassword123!"}),
+            content_type="application/json",
+        )
+        self.admin_hdr = {"HTTP_AUTHORIZATION": f"Bearer {admin_login.json()['access']}"}
+        self.teacher_admin_creator = Profile.objects.create_user(
+            email="creator@example.com",
+            password="StrongPassword123!",
+            full_name="Creator",
+            base_role=BaseRole.TEACHER,
+            department=self.bca,
+        )
+        self.event = Event.objects.create(
+            slug="faculty-summit",
+            title="Faculty Summit",
+            start_at=timezone.now() - timedelta(days=1),
+            end_at=timezone.now() - timedelta(hours=20),
+            community=self.bca,
+            status=EventStatus.COMPLETED,
+            attendance_mode=AttendanceMode.SINGLE,
+            created_by=self.teacher_admin_creator,
+        )
+
+    def test_student_signup_requires_roll_program_year_and_assigns_student_role(self):
+        missing_roll = self.client.post(
+            "/api/accounts/",
+            data=json.dumps(
+                {
+                    "account_type": "student",
+                    "full_name": "Missing Roll",
+                    "email": "missingroll@example.com",
+                    "phone": "+919847001001",
+                    "password": "SafePassword123!",
+                    "program_level": "UG",
+                    "department": "BCA",
+                    "year_of_study": 1,
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(missing_roll.status_code, 400, missing_roll.content)
+
+        ok = self.client.post(
+            "/api/accounts/",
+            data=json.dumps(
+                {
+                    "account_type": "student",
+                    "full_name": "Valid Student",
+                    "email": "valid.stu@example.com",
+                    "phone": "+919847001002",
+                    "password": "SafePassword123!",
+                    "program_level": "UG",
+                    "department": "BCA",
+                    "year_of_study": 3,
+                    "register_no": "wmo26bca099",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(ok.status_code, 201, ok.content)
+        user_data = ok.json()["user"]
+        self.assertEqual(user_data["account_type"], "student")
+        self.assertEqual(user_data["base_role"], "student")
+        self.assertEqual(user_data["register_no"], "WMO26BCA099")
+        self.assertIsNone(user_data["designation"])
+        self.assertTrue(
+            any(
+                r["role_slug"] == "student"
+                and r["scope_type"] == "community"
+                and r["scope_id"] == str(self.bca.id)
+                for r in user_data["roles"]
+            ),
+            user_data["roles"],
+        )
+
+    def test_staff_signup_auto_assigns_teacher_hod_principal_without_roll_number(self):
+        cases = [
+            ("teacher", "teacher", "BCA", "EMP-101", "community", str(self.bca.id)),
+            ("hod", "hod", "BCA", None, "community", str(self.bca.id)),
+            ("principal", "principal", None, "PRN-001", "global", None),
+        ]
+        for designation, expected_role, dept, staff_id, scope_type, scope_id in cases:
+            payload = {
+                "account_type": "staff",
+                "designation": designation,
+                "full_name": f"Staff {designation.title()}",
+                "email": f"staff.{designation}@example.com",
+                "phone": "+919847002000",
+                "password": "SafePassword123!",
+            }
+            if dept:
+                payload["department"] = dept
+            if staff_id:
+                payload["staff_id"] = staff_id
+            res = self.client.post(
+                "/api/accounts/",
+                data=json.dumps(payload),
+                content_type="application/json",
+                **self.admin_hdr,
+            )
+            self.assertEqual(res.status_code, 201, f"{designation}: {res.content}")
+            user_data = res.json()["user"]
+            self.assertEqual(user_data["account_type"], "staff")
+            self.assertEqual(user_data["designation"], designation)
+            self.assertEqual(user_data["base_role"], expected_role)
+            self.assertIsNone(user_data["register_no"])
+            self.assertIsNone(user_data["program_level"])
+            self.assertIsNone(user_data["year_of_study"])
+            self.assertEqual(user_data["staff_id"], staff_id)
+            self.assertTrue(
+                any(
+                    r["role_slug"] == expected_role
+                    and r["scope_type"] == scope_type
+                    and r["scope_id"] == scope_id
+                    for r in user_data["roles"]
+                ),
+                f"{designation} roles: {user_data['roles']}",
+            )
+
+    def test_signup_rejects_admin_super_admin_and_invalid_designations(self):
+        attempts = [
+            {"account_type": "admin"},
+            {"account_type": "super_admin"},
+            {"account_type": "staff", "designation": "admin"},
+            {"account_type": "staff", "designation": "super_admin"},
+            {"account_type": "staff", "designation": "teacher", "role": "admin", "department": "BCA"},
+            {"account_type": "student", "base_role": "super_admin", "program_level": "UG", "year_of_study": 1, "department": "BCA", "register_no": "X1"},
+        ]
+        for idx, extra in enumerate(attempts):
+            payload = {
+                "full_name": f"Attempt {idx}",
+                "email": f"attempt.{idx}@example.com",
+                "phone": "+919847003000",
+                "password": "SafePassword123!",
+                **extra,
+            }
+            res = self.client.post(
+                "/api/accounts/",
+                data=json.dumps(payload),
+                content_type="application/json",
+                **self.admin_hdr,
+            )
+            self.assertEqual(res.status_code, 403, f"{extra}: {res.status_code} {res.content}")
+            self.assertFalse(Profile.objects.filter(email=payload["email"]).exists())
+
+        invalid_desig = self.client.post(
+            "/api/accounts/",
+            data=json.dumps(
+                {
+                    "account_type": "staff",
+                    "designation": "dean",
+                    "full_name": "Invalid Desig",
+                    "email": "dean@example.com",
+                    "phone": "+919847003999",
+                    "password": "SafePassword123!",
+                    "department": "BCA",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(invalid_desig.status_code, 400, invalid_desig.content)
+
+    def test_profile_update_allows_optional_roll_number_for_staff_and_blocks_admin(self):
+        signup = self.client.post(
+            "/api/accounts/",
+            data=json.dumps(
+                {
+                    "account_type": "staff",
+                    "designation": "teacher",
+                    "full_name": "Dr. Alice",
+                    "email": "alice.faculty@example.com",
+                    "phone": "+919847004001",
+                    "password": "SafePassword123!",
+                    "department": "BCA",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(signup.status_code, 201, signup.content)
+        alice_login = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": "alice.faculty@example.com", "password": "SafePassword123!"}),
+            content_type="application/json",
+        )
+        self.assertEqual(alice_login.status_code, 200, alice_login.content)
+        token = alice_login.json()["access"]
+        hdr = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+        upd = self.client.patch(
+            "/api/auth/me",
+            data=json.dumps(
+                {
+                    "full_name": "Dr. Alice Nair",
+                    "staff_id": "fac-77",
+                    "register_no": None,
+                }
+            ),
+            content_type="application/json",
+            **hdr,
+        )
+        self.assertEqual(upd.status_code, 200, upd.content)
+        self.assertEqual(upd.json()["staff_id"], "FAC-77")
+        self.assertIsNone(upd.json()["register_no"])
+        self.assertEqual(upd.json()["academic_label"], "Teacher / Faculty · BCA")
+
+        blocked = self.client.patch(
+            "/api/auth/me",
+            data=json.dumps({"designation": "super_admin"}),
+            content_type="application/json",
+            **hdr,
+        )
+        self.assertEqual(blocked.status_code, 403, blocked.content)
+
+    def test_staff_without_roll_number_renders_clean_od_and_certificate_pdf(self):
+        from pypdf import PdfReader
+        from io import BytesIO
+        from core.services.pdf_certs import generate_certificate_pdf
+
+        staff_user = Profile.objects.create_user(
+            email="faculty.attendee@example.com",
+            password="StrongPassword123!",
+            full_name="Faculty Attendee",
+            account_type="staff",
+            designation="teacher",
+            base_role=BaseRole.TEACHER,
+            department=self.bca,
+            register_no=None,
+        )
+        reg = Registration.objects.create(
+            event=self.event,
+            student=staff_user,
+            qr_token="EV-FAC-0001",
+            status=RegistrationStatus.ATTENDED,
+        )
+        cert_bytes = generate_certificate_pdf(reg)
+        self.assertTrue(cert_bytes.startswith(b"%PDF-"))
+        cert_text = "".join(p.extract_text() or "" for p in PdfReader(BytesIO(cert_bytes)).pages)
+        self.assertNotIn("No Roll Number", cert_text)
+        self.assertNotIn("Reg. No:", cert_text)
+
+        login = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": "creator@example.com", "password": "StrongPassword123!"}),
+            content_type="application/json",
+        )
+        od_pdf = self.client.get(
+            f"/api/events/{self.event.id}/od-letters/pdf",
+            HTTP_AUTHORIZATION=f"Bearer {login.json()['access']}",
+        )
+        self.assertEqual(od_pdf.status_code, 200)
+        od_text = "".join(p.extract_text() or "" for p in PdfReader(BytesIO(od_pdf.content)).pages)
+        self.assertNotIn("No Roll Number", od_text)
+        self.assertIn("Faculty Attendee", od_text)
+
+
+class HierarchicalAccountProvisioningTests(TestCase):
+    """Comprehensive tests for locked-down signup, hierarchical provisioning, and bulk CSV import."""
+
+    def setUp(self):
+        from core.services.bootstrap import seed_builtin_roles, seed_starter_communities
+
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.bca = Community.objects.get(slug="bca")
+        self.commerce = Community.objects.get(slug="commerce")
+
+        self.admin = Profile.objects.create_superuser(
+            email="hier.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Hier Admin",
+        )
+        self.principal = Profile.objects.create_user(
+            email="hier.principal@example.com",
+            password="StrongPassword123!",
+            full_name="Hier Principal",
+            account_type="staff",
+            designation="principal",
+            base_role=BaseRole.PRINCIPAL,
+        )
+        self.hod_bca = Profile.objects.create_user(
+            email="hier.hod.bca@example.com",
+            password="StrongPassword123!",
+            full_name="Hier HOD BCA",
+            account_type="staff",
+            designation="hod",
+            base_role=BaseRole.HOD,
+            department=self.bca,
+        )
+        self.teacher_bca = Profile.objects.create_user(
+            email="hier.teacher.bca@example.com",
+            password="StrongPassword123!",
+            full_name="Hier Teacher BCA",
+            account_type="staff",
+            designation="teacher",
+            base_role=BaseRole.TEACHER,
+            department=self.bca,
+        )
+        self.student_bca = Profile.objects.create_user(
+            email="hier.student.bca@example.com",
+            password="StrongPassword123!",
+            full_name="Hier Student BCA",
+            account_type="student",
+            base_role=BaseRole.STUDENT,
+            department=self.bca,
+            program_level=ProgramLevel.UG,
+            year_of_study=1,
+            register_no="BCA26001",
+        )
+
+        self.admin_hdr = self._auth_header("hier.admin@example.com")
+        self.principal_hdr = self._auth_header("hier.principal@example.com")
+        self.hod_hdr = self._auth_header("hier.hod.bca@example.com")
+        self.teacher_hdr = self._auth_header("hier.teacher.bca@example.com")
+        self.student_hdr = self._auth_header("hier.student.bca@example.com")
+
+    def _auth_header(self, email: str, password: str = "StrongPassword123!") -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return {"HTTP_AUTHORIZATION": f"Bearer {res.json()['access']}"}
+
+    def _post_account(self, payload: dict, hdr: dict[str, str] | None = None):
+        kwargs = {"content_type": "application/json"}
+        if hdr:
+            kwargs.update(hdr)
+        return self.client.post("/api/accounts/", data=json.dumps(payload), **kwargs)
+
+    def _upload_csv(self, csv_text: str, hdr: dict[str, str], *, bom: bool = False):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        encoding = "utf-8-sig" if bom else "utf-8"
+        upload = SimpleUploadedFile(
+            "accounts.csv",
+            csv_text.encode(encoding),
+            content_type="text/csv",
+        )
+        return self.client.post("/api/accounts/bulk-import", {"file": upload}, **hdr)
+
+    def test_public_signup_blocked_and_lower_roles_denied_provisioning(self):
+        # Public /api/auth/signup returns 403 and creates no profile
+        pub = self.client.post(
+            "/api/auth/signup",
+            data=json.dumps(
+                {
+                    "full_name": "Self Signup Attempt",
+                    "email": "self.signup@example.com",
+                    "phone": "+919847009001",
+                    "password": "SafePassword123!",
+                    "program_level": "UG",
+                    "department": "BCA",
+                    "year_of_study": 1,
+                    "register_no": "SELF001",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(pub.status_code, 403, pub.content)
+        self.assertFalse(Profile.objects.filter(email="self.signup@example.com").exists())
+
+        sample_student = {
+            "account_type": "student",
+            "full_name": "Blocked Create",
+            "email": "blocked.create@example.com",
+            "phone": "+919847009002",
+            "program_level": "UG",
+            "department": "BCA",
+            "year_of_study": 1,
+            "register_no": "BLK001",
+        }
+        # Unauthenticated -> 401
+        self.assertEqual(self._post_account(sample_student).status_code, 401)
+        # Student & Teacher -> 403
+        self.assertEqual(self._post_account(sample_student, self.student_hdr).status_code, 403)
+        self.assertEqual(self._post_account(sample_student, self.teacher_hdr).status_code, 403)
+
+    def test_me_exposes_provisioning_capability_flags(self):
+        cases = [
+            (self.admin_hdr, True, ["student", "teacher", "hod", "principal"], []),
+            (self.principal_hdr, True, ["student", "teacher", "hod"], []),
+            (self.hod_hdr, True, ["student", "teacher"], [str(self.bca.id)]),
+            (self.teacher_hdr, False, [], []),
+            (self.student_hdr, False, [], []),
+        ]
+        for hdr, can_create, roles, dept_ids in cases:
+            res = self.client.get("/api/auth/me", **hdr)
+            self.assertEqual(res.status_code, 200, res.content)
+            data = res.json()
+            self.assertEqual(data["can_create_accounts"], can_create, data["email"])
+            self.assertEqual(data["creatable_account_roles"], roles, data["email"])
+            self.assertEqual(data["account_creation_department_ids"], dept_ids, data["email"])
+
+    def test_hod_permissions_same_dept_allowed_other_dept_and_higher_roles_blocked(self):
+        # Allowed: student in own dept (department omitted -> auto-locked to BCA, password omitted -> auto-generated)
+        stu = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "HOD Created Student",
+                "email": "hod.stu@example.com",
+                "phone": "+919847010001",
+                "program_level": "UG",
+                "year_of_study": 2,
+                "roll_number": "bca26h01",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(stu.status_code, 201, stu.content)
+        stu_body = stu.json()
+        self.assertEqual(stu_body["user"]["department_name"], "BCA")
+        self.assertEqual(stu_body["user"]["register_no"], "BCA26H01")
+        self.assertTrue(stu_body["generated_password"] and len(stu_body["generated_password"]) >= 8)
+        # Generated temp password actually works for login
+        self._auth_header("hod.stu@example.com", stu_body["generated_password"])
+
+        # Allowed: teacher in own dept (optional roll number)
+        tch = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "HOD Created Teacher",
+                "email": "hod.tch@example.com",
+                "phone": "+919847010002",
+                "department": "BCA",
+                "staff_id": "EMP-BCA-2",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(tch.status_code, 201, tch.content)
+        self.assertEqual(tch.json()["user"]["base_role"], "teacher")
+        self.assertIsNone(tch.json()["user"]["register_no"])
+
+        # Blocked (403): student in other dept by name
+        other_name = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "Other Dept Name",
+                "email": "hod.othername@example.com",
+                "phone": "+919847010003",
+                "department": "Commerce",
+                "program_level": "UG",
+                "year_of_study": 1,
+                "register_no": "COM26001",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(other_name.status_code, 403, other_name.content)
+
+        # Blocked (403): teacher in other dept by UUID
+        other_id = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "Other Dept UUID",
+                "email": "hod.otherid@example.com",
+                "phone": "+919847010004",
+                "department_id": str(self.commerce.id),
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(other_id.status_code, 403, other_id.content)
+
+        # Blocked (403): unknown department
+        unknown_dept = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "Unknown Dept",
+                "email": "hod.unknowndept@example.com",
+                "phone": "+919847010005",
+                "department": "Astrology",
+                "program_level": "UG",
+                "year_of_study": 1,
+                "register_no": "AST26001",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(unknown_dept.status_code, 403, unknown_dept.content)
+
+        # Blocked (403): HOD cannot create hod, principal, or admin (even with duplicate email -> no leak)
+        for desig in ("hod", "principal", "admin", "super_admin"):
+            blocked = self._post_account(
+                {
+                    "account_type": "staff",
+                    "designation": desig,
+                    "full_name": f"Blocked {desig}",
+                    "email": "hier.student.bca@example.com",
+                    "phone": "+919847010009",
+                    "department": "BCA",
+                },
+                self.hod_hdr,
+            )
+            self.assertEqual(blocked.status_code, 403, f"HOD->{desig}: {blocked.content}")
+
+    def test_principal_and_admin_tier_enforcement(self):
+        # Principal CAN create student, teacher, hod in ANY department
+        p_stu = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "Principal Student",
+                "email": "prn.stu@example.com",
+                "phone": "+919847020001",
+                "department": "Commerce",
+                "program_level": "PG",
+                "year_of_study": 1,
+                "register_no": "COM26PG1",
+            },
+            self.principal_hdr,
+        )
+        self.assertEqual(p_stu.status_code, 201, p_stu.content)
+
+        p_tch = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "Principal Teacher",
+                "email": "prn.tch@example.com",
+                "phone": "+919847020002",
+                "department": "Commerce",
+            },
+            self.principal_hdr,
+        )
+        self.assertEqual(p_tch.status_code, 201, p_tch.content)
+
+        p_hod = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "hod",
+                "full_name": "Principal HOD",
+                "email": "prn.hod@example.com",
+                "phone": "+919847020003",
+                "department": "Commerce",
+            },
+            self.principal_hdr,
+        )
+        self.assertEqual(p_hod.status_code, 201, p_hod.content)
+        self.assertEqual(p_hod.json()["user"]["base_role"], "hod")
+
+        # Principal CANNOT create principal or admin
+        for desig in ("principal", "admin", "super_admin"):
+            res = self._post_account(
+                {
+                    "account_type": "staff",
+                    "designation": desig,
+                    "full_name": f"Prn Blocked {desig}",
+                    "email": f"prn.blocked.{desig}@example.com",
+                    "phone": "+919847020009",
+                },
+                self.principal_hdr,
+            )
+            self.assertEqual(res.status_code, 403, f"Principal->{desig}: {res.content}")
+
+        # Admin CAN create student, teacher, hod, principal in any dept (principal dept optional)
+        for idx, (acct_type, desig, dept, extra) in enumerate(
+            [
+                ("student", None, "Commerce", {"program_level": "UG", "year_of_study": 4, "register_no": "ADM26S1"}),
+                ("staff", "teacher", "Commerce", {"staff_id": "ADM-TCH-1"}),
+                ("staff", "hod", "Physics", {"staff_id": "ADM-HOD-1"}),
+                ("staff", "principal", None, {"staff_id": "ADM-PRN-1"}),
+            ]
+        ):
+            payload = {
+                "account_type": acct_type,
+                "full_name": f"Admin Created {idx}",
+                "email": f"adm.created.{idx}@example.com",
+                "phone": "+919847030001",
+                **extra,
+            }
+            if desig:
+                payload["designation"] = desig
+            if dept:
+                payload["department"] = dept
+            res = self._post_account(payload, self.admin_hdr)
+            self.assertEqual(res.status_code, 201, f"Admin->{acct_type}/{desig}: {res.content}")
+
+        # Admin cannot create another admin via provisioning API
+        blocked_admin = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "admin",
+                "full_name": "Blocked Admin",
+                "email": "adm.blocked@example.com",
+                "phone": "+919847030099",
+            },
+            self.admin_hdr,
+        )
+        self.assertEqual(blocked_admin.status_code, 403, blocked_admin.content)
+
+    def test_bulk_csv_import_partial_failures_and_tier_scoping(self):
+        # 1. HOD bulk import with UTF-8 BOM + mixed valid & invalid rows
+        hod_csv = "\n".join(
+            [
+                "full_name,email,phone,account_type,designation,department,program,year,roll_number,staff_id,password",
+                "CSV BCA Student,csv.bca.stu@example.com,+919847040001,student,,BCA,UG,2nd,CSVBCA01,,",
+                "CSV BCA Teacher,csv.bca.tch@example.com,+919847040002,staff,teacher,BCA,,,,CSVEMP01,StrongCsv@1",
+                "CSV Dup Email,hier.student.bca@example.com,+919847040003,student,,BCA,UG,1,CSVBCA02,,",
+                "CSV Out Dept,csv.com.stu@example.com,+919847040004,student,,Commerce,UG,1,CSVCOM01,,",
+                "CSV Disallowed HOD,csv.hod@example.com,+919847040005,staff,hod,BCA,,,,CSVHOD01,",
+                "CSV Missing Roll,csv.noroll@example.com,+919847040006,student,,BCA,UG,1,,,",
+            ]
+        )
+        hod_res = self._upload_csv(hod_csv, self.hod_hdr, bom=True)
+        self.assertEqual(hod_res.status_code, 200, hod_res.content)
+        report = hod_res.json()
+        self.assertEqual(report["total_rows"], 6)
+        self.assertEqual(report["created_count"], 2)
+        self.assertEqual(report["failed_count"], 4)
+
+        by_row = {r["row_number"]: r for r in report["results"]}
+        self.assertEqual(by_row[2]["status"], "created")
+        self.assertTrue(by_row[2]["generated_password"])
+        self._auth_header("csv.bca.stu@example.com", by_row[2]["generated_password"])
+
+        self.assertEqual(by_row[3]["status"], "created")
+        self.assertIsNone(by_row[3]["generated_password"])
+        self._auth_header("csv.bca.tch@example.com", "StrongCsv@1")
+
+        self.assertEqual(by_row[4]["status"], "failed")
+        self.assertIn("already exists", by_row[4]["reason"].lower())
+        self.assertEqual(by_row[5]["status"], "failed")
+        self.assertIn("own department", by_row[5]["reason"].lower())
+        self.assertEqual(by_row[6]["status"], "failed")
+        self.assertIn("hod", by_row[6]["reason"].lower())
+        self.assertEqual(by_row[7]["status"], "failed")
+        self.assertIn("roll number", by_row[7]["reason"].lower())
+
+        # 2. Principal bulk import creates student/teacher/hod across depts, rejects principal
+        prn_csv = "\n".join(
+            [
+                "full_name,email,phone,account_type,designation,department,program,year,roll_number,staff_id,password",
+                "PRN CSV HOD,prn.csv.hod@example.com,+919847050001,staff,hod,Commerce,,,,PRNHOD1,",
+                "PRN CSV Principal,prn.csv.prn@example.com,+919847050002,staff,principal,,,,,PRNPRN1,",
+            ]
+        )
+        prn_res = self._upload_csv(prn_csv, self.principal_hdr)
+        self.assertEqual(prn_res.status_code, 200, prn_res.content)
+        prn_report = prn_res.json()
+        self.assertEqual(prn_report["created_count"], 1)
+        self.assertEqual(prn_report["failed_count"], 1)
+        self.assertEqual(prn_report["results"][0]["status"], "created")
+        self.assertEqual(prn_report["results"][1]["status"], "failed")
+
+        # 3. Admin bulk import creates principal, rejects admin
+        adm_csv = "\n".join(
+            [
+                "full_name,email,phone,account_type,designation,department,program,year,roll_number,staff_id,password",
+                "ADM CSV Principal,adm.csv.prn@example.com,+919847060001,staff,principal,,,,,ADMPRN1,",
+                "ADM CSV Admin,adm.csv.adm@example.com,+919847060002,staff,admin,,,,,ADMADM1,",
+            ]
+        )
+        adm_res = self._upload_csv(adm_csv, self.admin_hdr)
+        self.assertEqual(adm_res.status_code, 200, adm_res.content)
+        adm_report = adm_res.json()
+        self.assertEqual(adm_report["created_count"], 1)
+        self.assertEqual(adm_report["failed_count"], 1)
+        self.assertEqual(adm_report["results"][0]["status"], "created")
+        self.assertEqual(adm_report["results"][1]["status"], "failed")

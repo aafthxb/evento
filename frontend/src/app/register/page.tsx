@@ -7,7 +7,7 @@ import {
 import { BRAND } from "@/config/brand";
 
 export const metadata = {
-  title: `Sign In & Registration — ${BRAND.name}`,
+  title: `Sign In — ${BRAND.name}`,
 };
 
 export default function RegisterPage() {

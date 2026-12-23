@@ -23,10 +23,15 @@ class SignupIn(Schema):
     phone: str = Field(min_length=7, max_length=20)
     password: str = Field(min_length=8, max_length=128)
     avatar_url: str | None = None
-    program_level: Literal["UG", "PG"] | None = "UG"
+    account_type: str = "student"
+    designation: str | None = None
+    staff_id: str | None = Field(default=None, max_length=40)
+    role: str | None = None
+    base_role: str | None = None
+    program_level: Literal["UG", "PG"] | None = None
     department_id: UUID | None = None
     department: str | None = None
-    year_of_study: int | None = Field(default=1, ge=1, le=4)
+    year_of_study: int | None = Field(default=None, ge=1, le=4)
     register_no: str | None = Field(default=None, max_length=40)
 
     @field_validator("full_name", "phone")
@@ -42,9 +47,22 @@ class SignupIn(Schema):
     def normalize_email(cls, value: EmailStr) -> str:
         return str(value).strip().lower()
 
-    @field_validator("register_no")
+    @field_validator("account_type")
     @classmethod
-    def normalize_register_no(cls, value: str | None) -> str | None:
+    def normalize_account_type(cls, value: str) -> str:
+        return (value or "student").strip().lower()
+
+    @field_validator("designation", "role", "base_role")
+    @classmethod
+    def normalize_optional_slug(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
+
+    @field_validator("register_no", "staff_id")
+    @classmethod
+    def normalize_identifier(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip().upper()
@@ -112,15 +130,26 @@ class ProfileUpdateIn(Schema):
     full_name: str | None = Field(default=None, min_length=2, max_length=150)
     phone: str | None = Field(default=None, min_length=7, max_length=20)
     avatar_url: str | None = None
+    account_type: str | None = None
+    designation: str | None = None
+    staff_id: str | None = Field(default=None, max_length=40)
     program_level: Literal["UG", "PG"] | None = None
     department_id: UUID | None = None
     department: str | None = None
     year_of_study: int | None = Field(default=None, ge=1, le=4)
     register_no: str | None = Field(default=None, max_length=40)
 
-    @field_validator("register_no")
+    @field_validator("account_type", "designation")
     @classmethod
-    def normalize_register_no(cls, value: str | None) -> str | None:
+    def normalize_optional_slug(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
+
+    @field_validator("register_no", "staff_id")
+    @classmethod
+    def normalize_identifier(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip().upper()
@@ -149,6 +178,9 @@ class ProfileOut(Schema):
     email: str
     phone: str
     avatar_url: str | None = None
+    account_type: str = "student"
+    designation: str | None = None
+    staff_id: str | None = None
     program_level: str | None = None
     department_id: UUID | None = None
     department_name: str = ""
@@ -159,6 +191,9 @@ class ProfileOut(Schema):
     can_manage_roles: bool = False
     can_manage_roles_globally: bool = False
     manageable_role_community_ids: list[UUID] = Field(default_factory=list)
+    can_create_accounts: bool = False
+    creatable_account_roles: list[str] = Field(default_factory=list)
+    account_creation_department_ids: list[UUID] = Field(default_factory=list)
     max_role_rank: int = 0
     academic_label: str = ""
     roles: list[UserRoleOut] = Field(default_factory=list)
@@ -171,6 +206,111 @@ class AuthTokenOut(Schema):
     access: str
     refresh: str
     user: ProfileOut
+
+
+class AccountCreateIn(Schema):
+    full_name: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    phone: str = Field(min_length=7, max_length=20)
+    password: str | None = Field(default=None, max_length=128)
+    avatar_url: str | None = None
+    account_type: str = "student"
+    designation: str | None = None
+    staff_id: str | None = Field(default=None, max_length=40)
+    role: str | None = None
+    base_role: str | None = None
+    program_level: Literal["UG", "PG"] | None = None
+    department_id: UUID | None = None
+    department: str | None = None
+    year_of_study: int | None = Field(default=None, ge=1, le=4)
+    register_no: str | None = Field(default=None, max_length=40)
+    roll_number: str | None = Field(default=None, max_length=40)
+
+    @field_validator("full_name", "phone")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("This field cannot be blank.")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
+
+    @field_validator("password")
+    @classmethod
+    def normalize_optional_password(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.strip():
+            return None
+        if len(value) < 8:
+            raise ValueError("Password must be at least 8 characters long.")
+        return value
+
+    @field_validator("account_type")
+    @classmethod
+    def normalize_account_type(cls, value: str) -> str:
+        return (value or "student").strip().lower()
+
+    @field_validator("designation", "role", "base_role")
+    @classmethod
+    def normalize_optional_slug(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
+
+    @field_validator("register_no", "roll_number", "staff_id")
+    @classmethod
+    def normalize_identifier(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().upper()
+        return cleaned or None
+
+    @field_validator("department")
+    @classmethod
+    def normalize_department(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def normalize_roll_and_year(self) -> "AccountCreateIn":
+        if not self.register_no and self.roll_number:
+            self.register_no = self.roll_number
+        if self.program_level == "PG" and self.year_of_study is not None and self.year_of_study > 2:
+            raise ValueError("PG students must select 1st Year (1) or 2nd Year (2).")
+        if self.program_level == "UG" and self.year_of_study is not None and self.year_of_study > 4:
+            raise ValueError("UG students must select 1st through 4th Year (1–4).")
+        return self
+
+
+class AccountCreateOut(Schema):
+    user: ProfileOut
+    generated_password: str | None = None
+
+
+class BulkImportRowResultOut(Schema):
+    row_number: int
+    email: str = ""
+    full_name: str = ""
+    role: str = ""
+    department: str = ""
+    status: Literal["created", "failed"]
+    reason: str = ""
+    generated_password: str | None = None
+
+
+class BulkImportOut(Schema):
+    total_rows: int
+    created_count: int
+    failed_count: int
+    results: list[BulkImportRowResultOut] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,7 @@ import {
   Shield,
   Ticket,
   User,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -38,6 +39,7 @@ import { MobileHeader } from "@/components/MobileHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
+  canCreateAccounts,
   canManageCommunities,
   canManageRoles,
   isAdmin,
@@ -53,9 +55,17 @@ import {
   BRAND,
   FALLBACK_DEPARTMENTS,
   PROGRAM_LEVELS,
+  STAFF_DESIGNATIONS,
   YEAR_OPTIONS_BY_LEVEL,
+  type AccountType,
   type ProgramLevel,
+  type StaffDesignation,
 } from "@/config/brand";
+import {
+  buildProfileUpdatePayload,
+  formatOptionalRollNumber,
+  validateAccountFields,
+} from "@/lib/accountSignup";
 import {
   ApiError,
   authApi,
@@ -153,6 +163,9 @@ export function ProfileView() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   // Editable form state
+  const [accountType, setAccountType] = useState<AccountType>("student");
+  const [designation, setDesignation] = useState<StaffDesignation>("teacher");
+  const [staffId, setStaffId] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -169,15 +182,29 @@ export function ProfileView() {
   const yearOptions = useMemo(() => YEAR_OPTIONS_BY_LEVEL[programLevel], [programLevel]);
   const showCommunitiesAdmin = canManageCommunities(user);
   const showRolesAdmin = canManageRoles(user);
+  const showCreateAccountAdmin = canCreateAccounts(user);
 
   const hydrateFromProfile = useCallback((profile: Profile) => {
     setFullName(profile.full_name || "");
     setEmail(profile.email || "");
     setPhone(profile.phone || "");
+    const nextType: AccountType =
+      profile.account_type === "staff" ? "staff" : "student";
+    setAccountType(nextType);
+    const nextDesignation: StaffDesignation =
+      profile.designation === "hod" ||
+      profile.designation === "principal" ||
+      profile.designation === "teacher"
+        ? profile.designation
+        : "teacher";
+    setDesignation(nextDesignation);
+    setStaffId(profile.staff_id || "");
     const level: ProgramLevel = profile.program_level === "PG" ? "PG" : "UG";
     setProgramLevel(level);
     if (profile.department_name) {
       setDepartment(profile.department_name);
+    } else if (nextType === "staff" && nextDesignation === "principal") {
+      setDepartment("");
     }
     const maxYear = level === "PG" ? 2 : 4;
     const savedYear =
@@ -269,12 +296,18 @@ export function ProfileView() {
   const academicSummary = useMemo(() => {
     if (!user) return "";
     if (user.academic_label) return user.academic_label;
+    if (user.account_type === "staff") {
+      const desigLabel = STAFF_DESIGNATIONS.find(
+        (d) => d.value === user.designation
+      )?.label;
+      return [desigLabel || "Staff", user.department_name].filter(Boolean).join(" · ");
+    }
     const yearLabel = user.year_of_study
       ? YEAR_OPTIONS_BY_LEVEL[user.program_level === "PG" ? "PG" : "UG"].find(
           (opt) => opt.value === user.year_of_study
         )?.label
       : undefined;
-    return [user.program_level || "UG", user.department_name || "Student", yearLabel]
+    return [user.program_level, user.department_name, yearLabel]
       .filter(Boolean)
       .join(" · ");
   }, [user]);
@@ -349,8 +382,22 @@ export function ProfileView() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!user) return;
-    if (!registerNo.trim()) {
-      setError("Roll Number is required.");
+    const isStaffPrincipal =
+      accountType === "staff" && designation === "principal";
+    const validationError = validateAccountFields({
+      accountType,
+      fullName,
+      phone,
+      programLevel: accountType === "student" ? programLevel : null,
+      departmentId: isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
+      department: isStaffPrincipal && !department ? null : department,
+      yearOfStudy: accountType === "student" ? yearOfStudy : null,
+      registerNo: accountType === "student" ? registerNo : null,
+      designation: accountType === "staff" ? designation : null,
+      staffId: accountType === "staff" ? staffId : null,
+    });
+    if (validationError) {
+      setError(validationError);
       return;
     }
     setSubmitting(true);
@@ -358,18 +405,24 @@ export function ProfileView() {
     setSuccessMessage(null);
 
     try {
-      const updated = await authApi.updateMe({
-        full_name: fullName.trim(),
-        phone: phone.trim(),
-        ...(photoPreview && photoPreview !== user.avatar_url
-          ? { avatar_url: photoPreview }
-          : {}),
-        program_level: programLevel,
-        department_id: selectedDeptObj?.id || null,
-        department,
-        year_of_study: yearOfStudy,
-        register_no: registerNo.trim(),
-      });
+      const updated = await authApi.updateMe(
+        buildProfileUpdatePayload(
+          {
+            accountType,
+            fullName,
+            phone,
+            avatarUrl: photoPreview,
+            programLevel: accountType === "student" ? programLevel : null,
+            departmentId: isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
+            department: isStaffPrincipal && !department ? null : department,
+            yearOfStudy: accountType === "student" ? yearOfStudy : null,
+            registerNo: accountType === "student" ? registerNo : null,
+            designation: accountType === "staff" ? designation : null,
+            staffId: accountType === "staff" ? staffId : null,
+          },
+          user.avatar_url
+        )
+      );
       setUser(updated);
       hydrateFromProfile(updated);
       setSuccessMessage("Profile updated.");
@@ -421,12 +474,6 @@ export function ProfileView() {
                 className="btn-glass-primary inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
               >
                 Sign In
-              </Link>
-              <Link
-                href="/register?mode=signup"
-                className="btn-glass-secondary inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
-              >
-                Create Account
               </Link>
             </div>
           </section>
@@ -681,34 +728,90 @@ export function ProfileView() {
             <dl className="divide-y divide-slate-200/75 mt-1 md:mt-3">
               <div className="py-2.5 md:py-3.5 first:pt-1 flex items-center justify-between gap-3">
                 <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
+                  Account Type
+                </dt>
+                <dd className="text-[13px] md:text-body-md font-semibold text-on-surface capitalize text-right truncate">
+                  {user.account_type === "staff" ? "Staff" : "Student"}
+                </dd>
+              </div>
+              <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
+                <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
                   Phone Number
                 </dt>
                 <dd className="font-mono text-[13px] md:text-mono-md font-medium text-on-surface tabular-nums text-right truncate">
                   {user.phone || "Not added"}
                 </dd>
               </div>
-              <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
-                <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
-                  Academic Info
-                </dt>
-                <dd className="text-[13px] md:text-body-md font-semibold text-on-surface text-right truncate">
-                  {academicSummary || "Not set"}
-                </dd>
-              </div>
-              <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
-                <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
-                  Roll Number
-                </dt>
-                <dd className="font-mono text-[13px] md:text-mono-md font-semibold text-on-surface tracking-wide text-right truncate">
-                  {user.register_no || "Not added"}
-                </dd>
-              </div>
-              {(showCommunitiesAdmin || showRolesAdmin) && (
+              {user.account_type === "staff" ? (
+                <>
+                  <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
+                    <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
+                      Designation
+                    </dt>
+                    <dd className="text-[13px] md:text-body-md font-semibold text-on-surface text-right truncate">
+                      {STAFF_DESIGNATIONS.find((d) => d.value === user.designation)?.label ||
+                        academicSummary ||
+                        "Staff"}
+                    </dd>
+                  </div>
+                  {user.department_name && (
+                    <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
+                      <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
+                        Department
+                      </dt>
+                      <dd className="text-[13px] md:text-body-md font-semibold text-on-surface text-right truncate">
+                        {user.department_name}
+                      </dd>
+                    </div>
+                  )}
+                  {user.staff_id && (
+                    <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
+                      <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
+                        Staff ID
+                      </dt>
+                      <dd className="font-mono text-[13px] md:text-mono-md font-semibold text-on-surface tracking-wide text-right truncate">
+                        {user.staff_id}
+                      </dd>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
+                    <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
+                      Academic Info
+                    </dt>
+                    <dd className="text-[13px] md:text-body-md font-semibold text-on-surface text-right truncate">
+                      {academicSummary || "Not set"}
+                    </dd>
+                  </div>
+                  {formatOptionalRollNumber(user.register_no) && (
+                    <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
+                      <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
+                        Roll Number
+                      </dt>
+                      <dd className="font-mono text-[13px] md:text-mono-md font-semibold text-on-surface tracking-wide text-right truncate">
+                        {formatOptionalRollNumber(user.register_no)}
+                      </dd>
+                    </div>
+                  )}
+                </>
+              )}
+              {(showCommunitiesAdmin || showRolesAdmin || showCreateAccountAdmin) && (
                 <div className="py-2.5 md:py-3.5 last:pb-0.5 flex items-center justify-between gap-3">
                   <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
                     Administration
                   </dt>
                   <dd className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                    {showCreateAccountAdmin && (
+                      <Link
+                        href="/admin/accounts"
+                        className="inline-flex items-center gap-1 text-[13px] font-semibold text-primary hover:underline whitespace-nowrap"
+                      >
+                        <span>Create Account</span>
+                        <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </Link>
+                    )}
                     {showCommunitiesAdmin && (
                       <Link
                         href="/admin/communities"
@@ -792,89 +895,192 @@ export function ProfileView() {
 
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface">
-                    Program Level <span className="text-primary">*</span>
+                    Account Type <span className="text-primary">*</span>
                   </span>
                   <SlidingTabs
                     role="radiogroup"
-                    ariaLabel="Program Level"
+                    ariaLabel="Account Type"
                     fullWidth
-                    value={programLevel}
-                    onChange={handleProgramLevelChange}
+                    value={accountType}
+                    onChange={(nextType) => {
+                      setAccountType(nextType);
+                      setError(null);
+                    }}
                     className="h-11 bg-slate-200/65 border border-white/80 p-1 !rounded-xl"
                     buttonClassName="h-full font-label text-label-md !rounded-[10px]"
                     pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-[10px]"
                     activeTextClassName="text-[#1D4ED8] font-semibold"
                     inactiveTextClassName="text-slate-600 hover:text-slate-900"
-                    options={PROGRAM_LEVELS.map((level) => ({
-                      value: level,
-                      label: level,
-                    }))}
+                    options={[
+                      { value: "student", label: "Student" },
+                      { value: "staff", label: "Staff" },
+                    ]}
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 md:contents">
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="department-select"
-                      className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
-                    >
-                      Department <span className="text-primary">*</span>
-                    </label>
-                    <select
-                      id="department-select"
-                      required
-                      value={department}
-                      onChange={(e) => setDepartment(e.target.value)}
-                      className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
-                    >
-                      {departments.map((dept) => (
-                        <option key={dept.slug} value={dept.name}>
-                          {dept.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                {accountType === "student" ? (
+                  <>
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface">
+                        Program Level <span className="text-primary">*</span>
+                      </span>
+                      <SlidingTabs
+                        role="radiogroup"
+                        ariaLabel="Program Level"
+                        fullWidth
+                        value={programLevel}
+                        onChange={handleProgramLevelChange}
+                        className="h-11 bg-slate-200/65 border border-white/80 p-1 !rounded-xl"
+                        buttonClassName="h-full font-label text-label-md !rounded-[10px]"
+                        pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-[10px]"
+                        activeTextClassName="text-[#1D4ED8] font-semibold"
+                        inactiveTextClassName="text-slate-600 hover:text-slate-900"
+                        options={PROGRAM_LEVELS.map((level) => ({
+                          value: level,
+                          label: level,
+                        }))}
+                      />
+                    </div>
 
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="year-select"
-                      className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
-                    >
-                      Year of Study <span className="text-primary">*</span>
-                    </label>
-                    <select
-                      id="year-select"
-                      required
-                      value={String(yearOfStudy)}
-                      onChange={(e) => setYearOfStudy(Number(e.target.value))}
-                      className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
-                    >
-                      {yearOptions.map((opt) => (
-                        <option key={opt.value} value={String(opt.value)}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                    <div className="grid grid-cols-2 gap-3 md:contents">
+                      <div className="flex flex-col gap-1.5">
+                        <label
+                          htmlFor="department-select"
+                          className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
+                        >
+                          Department <span className="text-primary">*</span>
+                        </label>
+                        <select
+                          id="department-select"
+                          required
+                          value={department}
+                          onChange={(e) => setDepartment(e.target.value)}
+                          className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                        >
+                          {departments.map((dept) => (
+                            <option key={dept.slug} value={dept.name}>
+                              {dept.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                <div className="flex flex-col gap-1.5 md:col-span-2">
-                  <label
-                    htmlFor="register-no"
-                    className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
-                  >
-                    Roll Number <span className="text-primary">*</span>
-                  </label>
-                  <input
-                    id="register-no"
-                    type="text"
-                    required
-                    value={registerNo}
-                    onChange={(e) => setRegisterNo(e.target.value.toUpperCase())}
-                    placeholder="e.g. 07"
-                    className="h-11 px-3.5 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-mono text-[13px] md:text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
-                  />
-                </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label
+                          htmlFor="year-select"
+                          className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
+                        >
+                          Year of Study <span className="text-primary">*</span>
+                        </label>
+                        <select
+                          id="year-select"
+                          required
+                          value={String(yearOfStudy)}
+                          onChange={(e) => setYearOfStudy(Number(e.target.value))}
+                          className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                        >
+                          {yearOptions.map((opt) => (
+                            <option key={opt.value} value={String(opt.value)}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5 md:col-span-2">
+                      <label
+                        htmlFor="register-no"
+                        className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
+                      >
+                        Roll Number <span className="text-primary">*</span>
+                      </label>
+                      <input
+                        id="register-no"
+                        type="text"
+                        required
+                        value={registerNo}
+                        onChange={(e) => setRegisterNo(e.target.value.toUpperCase())}
+                        placeholder="e.g. 07"
+                        className="h-11 px-3.5 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-mono text-[13px] md:text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="designation-select"
+                        className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
+                      >
+                        Designation <span className="text-primary">*</span>
+                      </label>
+                      <select
+                        id="designation-select"
+                        required
+                        value={designation}
+                        onChange={(e) =>
+                          setDesignation(e.target.value as StaffDesignation)
+                        }
+                        className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                      >
+                        {STAFF_DESIGNATIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="department-select"
+                        className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
+                      >
+                        Department{" "}
+                        {designation !== "principal" && (
+                          <span className="text-primary">*</span>
+                        )}
+                      </label>
+                      <select
+                        id="department-select"
+                        required={designation !== "principal"}
+                        value={department}
+                        onChange={(e) => setDepartment(e.target.value)}
+                        className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                      >
+                        {designation === "principal" && (
+                          <option value="">All Departments (Optional)</option>
+                        )}
+                        {departments.map((dept) => (
+                          <option key={dept.slug} value={dept.name}>
+                            {dept.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="staff-id"
+                        className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
+                      >
+                        Staff ID{" "}
+                        <span className="text-on-surface-muted font-normal">
+                          (Optional)
+                        </span>
+                      </label>
+                      <input
+                        id="staff-id"
+                        type="text"
+                        value={staffId}
+                        onChange={(e) => setStaffId(e.target.value.toUpperCase())}
+                        placeholder="Optional, e.g. EMP-042"
+                        className="h-11 px-3.5 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-mono text-[13px] md:text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="grid grid-cols-2 md:flex md:items-center md:justify-end gap-2.5 md:gap-3 pt-2 md:border-t md:border-border-subtle">
@@ -991,6 +1197,20 @@ export function ProfileView() {
                 </span>
                 <ChevronRight className="w-4 h-4 text-on-surface-muted" aria-hidden="true" />
               </Link>
+
+              {showCreateAccountAdmin && (
+                <Link
+                  href="/admin/accounts"
+                  onClick={() => setSettingsOpen(false)}
+                  className="min-h-[48px] px-3.5 rounded-2xl bg-[#1D4ED8]/8 hover:bg-[#1D4ED8]/12 border border-[#1D4ED8]/15 flex items-center justify-between gap-3 text-[14px] font-semibold text-primary"
+                >
+                  <span className="inline-flex items-center gap-3">
+                    <UserPlus className="w-4 h-4 text-primary" aria-hidden="true" />
+                    <span>Create Account</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-primary" aria-hidden="true" />
+                </Link>
+              )}
 
               {showCommunitiesAdmin && (
                 <Link

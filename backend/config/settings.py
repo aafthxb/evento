@@ -200,8 +200,8 @@ NINJA_JWT = {
     "USER_ID_CLAIM": "user_id",
 }
 
-# Signup Policy (PRD Section 29 Default: Open registration)
-ALLOW_OPEN_SIGNUP = _get_bool("ALLOW_OPEN_SIGNUP", default=True)
+# Signup Policy (Disabled by default; accounts are provisioned by HOD, Principal, or Admin)
+ALLOW_OPEN_SIGNUP = _get_bool("ALLOW_OPEN_SIGNUP", default=False)
 ALLOWED_SIGNUP_DOMAINS = [d.lower().lstrip("@") for d in _get_list("ALLOWED_SIGNUP_DOMAINS", "")]
 
 # Supabase Storage

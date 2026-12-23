@@ -59,7 +59,7 @@ export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelPro
       setEmail("");
       setNotice(
         created.is_pending
-          ? `Invite saved for ${created.email} (links automatically when they sign up).`
+          ? `Invite saved for ${created.email} (links automatically when their account is created).`
           : `Added ${created.user_name || created.email} as ${created.event_role}.`
       );
       await load();
@@ -91,7 +91,7 @@ export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelPro
           </h2>
           <p className="font-body text-body-sm text-on-surface-muted">
             Access is strictly isolated to this single event. Unregistered emails stay pending until
-            signup.
+            account creation.
           </p>
         </div>
 
@@ -212,7 +212,7 @@ export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelPro
                       {collab.is_pending ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-status-warning-bg text-status-warning font-label text-label-sm">
                           <Clock className="w-3 h-3" aria-hidden="true" />
-                          <span>Pending signup</span>
+                          <span>Pending account</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">

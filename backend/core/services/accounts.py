@@ -1,0 +1,462 @@
+"""Shared hierarchical account provisioning logic for single and bulk CSV creation."""
+import logging
+import re
+import secrets
+from typing import Any
+from uuid import UUID
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from ninja.errors import HttpError
+
+from config.permissions import get_account_provisioning_scope
+from config.upload_policy import AVATAR_IMAGE_MAX_BYTES
+from core.models import (
+    AccountType,
+    BaseRole,
+    Community,
+    CommunityKind,
+    EventCollaborator,
+    Profile,
+    StaffDesignation,
+)
+from core.services.bootstrap import assign_signup_role
+from core.services.media_validation import validate_image_url
+from core.services.storage import (
+    SupabaseStorageError,
+    is_supabase_storage_configured,
+    persist_profile_avatar,
+)
+
+logger = logging.getLogger(__name__)
+
+FORBIDDEN_PROVISION_VALUES: frozenset[str] = frozenset(
+    {"admin", "super_admin", "superadmin", "administrator"}
+)
+
+ALLOWED_STAFF_DESIGNATION_TO_ROLE: dict[str, tuple[str, str]] = {
+    StaffDesignation.TEACHER: (BaseRole.TEACHER, "teacher"),
+    StaffDesignation.HOD: (BaseRole.HOD, "hod"),
+    StaffDesignation.PRINCIPAL: (BaseRole.PRINCIPAL, "principal"),
+}
+
+_TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+_YEAR_PREFIX_RE = re.compile(r"^\s*([1-4])\s*(?:st|nd|rd|th)?(?:\s*year)?\s*$", re.IGNORECASE)
+
+
+class AccountProvisionError(Exception):
+    """Structured error carrying HTTP status code and user-facing detail."""
+
+    def __init__(self, status_code: int, detail: str):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def generate_temp_password(length: int = 10) -> str:
+    """Generate a secure 12-character temporary password using unambiguous characters."""
+    suffix = "".join(secrets.choice(_TEMP_PASSWORD_ALPHABET) for _ in range(length))
+    return f"Ev{suffix}"
+
+
+def _clean_str(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _parse_uuid(value: Any) -> UUID | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, UUID):
+        return value
+    try:
+        return UUID(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_csv_year(raw: Any) -> int | None:
+    """Parse a year value like '1', '2nd', or '3rd Year' into an integer 1–4."""
+    if raw is None:
+        return None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        if 1 <= raw <= 4:
+            return raw
+        raise AccountProvisionError(400, "Year of study must be between 1 and 4.")
+    cleaned = _clean_str(raw)
+    if not cleaned:
+        return None
+    match = _YEAR_PREFIX_RE.match(cleaned)
+    if not match:
+        raise AccountProvisionError(
+            400, f"Invalid year of study '{cleaned}'. Expected 1, 2, 3, or 4."
+        )
+    return int(match.group(1))
+
+
+def resolve_department(
+    department_id: Any = None,
+    department_name: str | None = None,
+) -> tuple[Community | None, str]:
+    """Resolve a department Community by UUID or case-insensitive name/slug."""
+    dept_uuid = _parse_uuid(department_id)
+    if department_id and dept_uuid is None:
+        raise AccountProvisionError(400, "Invalid department ID.")
+    if dept_uuid is not None:
+        dept = Community.objects.filter(
+            id=dept_uuid,
+            kind=CommunityKind.DEPARTMENT,
+        ).first()
+        if dept is None:
+            raise AccountProvisionError(400, "Selected department does not exist.")
+        return dept, dept.name
+    if department_name:
+        cleaned = department_name.strip()
+        dept = (
+            Community.objects.filter(kind=CommunityKind.DEPARTMENT)
+            .filter(Q(name__iexact=cleaned) | Q(slug__iexact=cleaned))
+            .first()
+        )
+        if dept:
+            return dept, dept.name
+        return None, cleaned
+    return None, ""
+
+
+def _resolve_hod_department(
+    department_id: Any,
+    department_name: str | None,
+    allowed_dept_ids: set[UUID],
+) -> tuple[Community, str]:
+    """Enforce that HODs can only target their own department Community(ies)."""
+    if not department_id and not department_name:
+        if len(allowed_dept_ids) == 1:
+            sole_id = next(iter(allowed_dept_ids))
+            dept = Community.objects.filter(
+                id=sole_id,
+                kind=CommunityKind.DEPARTMENT,
+            ).first()
+            if dept is None:
+                raise AccountProvisionError(
+                    403, "Your assigned department could not be verified."
+                )
+            return dept, dept.name
+        raise AccountProvisionError(400, "Department is required.")
+
+    dept_uuid = _parse_uuid(department_id)
+    if department_id and dept_uuid is None:
+        raise AccountProvisionError(400, "Invalid department ID.")
+
+    dept: Community | None = None
+    if dept_uuid is not None:
+        dept = Community.objects.filter(
+            id=dept_uuid,
+            kind=CommunityKind.DEPARTMENT,
+        ).first()
+    elif department_name:
+        cleaned = department_name.strip()
+        dept = (
+            Community.objects.filter(kind=CommunityKind.DEPARTMENT)
+            .filter(Q(name__iexact=cleaned) | Q(slug__iexact=cleaned))
+            .first()
+        )
+
+    if dept is None or dept.id not in allowed_dept_ids:
+        raise AccountProvisionError(
+            403, "HODs can only create accounts within their own department."
+        )
+    return dept, dept.name
+
+
+def provision_single_account(
+    actor: Profile,
+    raw: dict[str, Any],
+    *,
+    scope: dict | None = None,
+) -> tuple[Profile, str | None, int]:
+    """Validate hierarchy, department scope, and fields, then create a user + RBAC role."""
+    resolved_scope = scope if scope is not None else get_account_provisioning_scope(actor)
+    if not resolved_scope["can_create_accounts"]:
+        raise AccountProvisionError(
+            403, "Only HOD, Principal, or Admin accounts can create new users."
+        )
+
+    allowed_roles: list[str] = list(resolved_scope["allowed_roles"])
+    tier_label = (resolved_scope["tier"] or "").upper() or "Your role"
+
+    raw_account_type = _clean_str(raw.get("account_type")).lower()
+    raw_designation = _clean_str(raw.get("designation")).lower() or None
+    raw_role = _clean_str(raw.get("role")).lower() or None
+    raw_base_role = _clean_str(raw.get("base_role")).lower() or None
+
+    # 1. Always reject forbidden admin/super_admin values in any role-bearing field
+    for candidate in (raw_account_type, raw_designation, raw_role, raw_base_role):
+        if candidate and candidate in FORBIDDEN_PROVISION_VALUES:
+            raise AccountProvisionError(
+                403, "Creating Admin or Super Admin accounts is not allowed."
+            )
+
+    # 2. Check explicit role/base_role overrides against caller's allowed tier
+    for explicit_role in (raw_role, raw_base_role):
+        if explicit_role and explicit_role not in allowed_roles:
+            raise AccountProvisionError(
+                403,
+                f"{tier_label} accounts cannot create '{explicit_role}' accounts.",
+            )
+
+    # 3. Normalize account_type (infer 'staff' only when blank and designation is provided)
+    if not raw_account_type:
+        if raw_designation or raw_role in ALLOWED_STAFF_DESIGNATION_TO_ROLE:
+            account_type = AccountType.STAFF
+        else:
+            account_type = AccountType.STUDENT
+    else:
+        account_type = raw_account_type
+
+    if account_type not in (AccountType.STUDENT, AccountType.STAFF):
+        raise AccountProvisionError(
+            400, "Account type must be either 'student' or 'staff'."
+        )
+
+    # 4. Determine target role and validate designation
+    if account_type == AccountType.STAFF:
+        designation = raw_designation or (
+            raw_role if raw_role in ALLOWED_STAFF_DESIGNATION_TO_ROLE else None
+        )
+        if not designation:
+            raise AccountProvisionError(
+                400, "Designation is required for staff accounts."
+            )
+        if designation not in ALLOWED_STAFF_DESIGNATION_TO_ROLE:
+            raise AccountProvisionError(
+                400,
+                "Designation must be Teacher / Faculty (teacher), HOD (hod), or Principal (principal).",
+            )
+        assigned_base_role, assigned_role_slug = ALLOWED_STAFF_DESIGNATION_TO_ROLE[
+            designation
+        ]
+    else:
+        designation = None
+        assigned_base_role = BaseRole.STUDENT
+        assigned_role_slug = "student"
+
+    # 5. Enforce hierarchical tier BEFORE uniqueness/field checks (prevents info leaks)
+    if assigned_role_slug not in allowed_roles:
+        raise AccountProvisionError(
+            403,
+            f"{tier_label} accounts cannot create '{assigned_role_slug}' accounts.",
+        )
+
+    # 6. Enforce department scoping BEFORE uniqueness checks
+    raw_dept_id = raw.get("department_id")
+    raw_dept_name = _clean_str(raw.get("department")) or _clean_str(
+        raw.get("department_name")
+    ) or None
+
+    if resolved_scope["is_department_scoped"]:
+        dept_obj, dept_name = _resolve_hod_department(
+            raw_dept_id,
+            raw_dept_name,
+            set(resolved_scope["department_ids"]),
+        )
+    else:
+        if (
+            assigned_role_slug in {"student", "teacher", "hod"}
+            and not raw_dept_id
+            and not raw_dept_name
+        ):
+            role_label = (
+                "student"
+                if assigned_role_slug == "student"
+                else "Faculty and HOD"
+            )
+            raise AccountProvisionError(
+                400, f"Department is required for {role_label} accounts."
+            )
+        dept_obj, dept_name = resolve_department(raw_dept_id, raw_dept_name)
+
+    # 7. Validate core identity fields
+    full_name = _clean_str(raw.get("full_name"))
+    if len(full_name) < 2 or len(full_name) > 150:
+        raise AccountProvisionError(
+            400, "Full name must be between 2 and 150 characters."
+        )
+
+    email = _clean_str(raw.get("email")).lower()
+    if not email:
+        raise AccountProvisionError(400, "Email address is required.")
+    try:
+        validate_email(email)
+    except DjangoValidationError:
+        raise AccountProvisionError(400, f"Invalid email address: '{email}'.")
+
+    phone = _clean_str(raw.get("phone"))
+    if len(phone) < 7 or len(phone) > 20:
+        raise AccountProvisionError(
+            400, "Phone number must be between 7 and 20 characters."
+        )
+
+    raw_password = raw.get("password")
+    password_str = "" if raw_password is None else str(raw_password)
+    if password_str.strip():
+        if len(password_str) < 8 or len(password_str) > 128:
+            raise AccountProvisionError(
+                400, "Password must be between 8 and 128 characters."
+            )
+        final_password = password_str
+        generated_password: str | None = None
+    else:
+        final_password = generate_temp_password()
+        generated_password = final_password
+
+    # 8. Uniqueness check on email
+    if Profile.objects.filter(email__iexact=email).exists():
+        raise AccountProvisionError(
+            409, "An account with this email already exists."
+        )
+
+    # 9. Role-specific fields
+    if account_type == AccountType.STAFF:
+        staff_id_raw = _clean_str(raw.get("staff_id")).upper() or None
+        if staff_id_raw and len(staff_id_raw) > 40:
+            raise AccountProvisionError(
+                400, "Staff ID must be 40 characters or fewer."
+            )
+        if staff_id_raw and Profile.objects.filter(staff_id__iexact=staff_id_raw).exists():
+            raise AccountProvisionError(
+                409, "This Staff ID is already linked to another account."
+            )
+        resolved_program_level = None
+        resolved_year = None
+        resolved_register_no = None
+        resolved_designation = designation
+        resolved_staff_id = staff_id_raw
+    else:
+        register_no_raw = (
+            _clean_str(raw.get("register_no"))
+            or _clean_str(raw.get("roll_number"))
+        ).upper()
+        if not register_no_raw:
+            raise AccountProvisionError(
+                400, "Roll number is required for student accounts."
+            )
+        if len(register_no_raw) > 40:
+            raise AccountProvisionError(
+                400, "Roll number must be 40 characters or fewer."
+            )
+
+        program_raw = (
+            _clean_str(raw.get("program_level"))
+            or _clean_str(raw.get("program"))
+        ).upper()
+        if program_raw not in ("UG", "PG"):
+            raise AccountProvisionError(
+                400, "Program (UG or PG) is required for student accounts."
+            )
+
+        raw_year_val = raw.get("year_of_study")
+        if raw_year_val is None or _clean_str(raw_year_val) == "":
+            raw_year_val = raw.get("year")
+        year_val = parse_csv_year(raw_year_val)
+        if year_val is None:
+            raise AccountProvisionError(
+                400, "Year of study is required for student accounts."
+            )
+        if program_raw == "PG" and year_val > 2:
+            raise AccountProvisionError(
+                400, "PG students must select 1st Year (1) or 2nd Year (2)."
+            )
+        if program_raw == "UG" and year_val > 4:
+            raise AccountProvisionError(
+                400, "UG students must select 1st through 4th Year (1–4)."
+            )
+
+        if Profile.objects.filter(register_no__iexact=register_no_raw).exists():
+            raise AccountProvisionError(
+                409, "This roll number is already linked to another account."
+            )
+
+        resolved_program_level = program_raw
+        resolved_year = year_val
+        resolved_register_no = register_no_raw
+        resolved_designation = None
+        resolved_staff_id = None
+
+    # 10. Validate optional avatar URL/data URI
+    try:
+        avatar_url, validated_avatar = validate_image_url(
+            raw.get("avatar_url"),
+            field_label="Profile photo",
+            allow_data_uri=True,
+            max_bytes=AVATAR_IMAGE_MAX_BYTES,
+        )
+    except HttpError as exc:
+        raise AccountProvisionError(exc.status_code, exc.message)
+
+    # 11. Persist profile, RBAC role, and pending collaborator links atomically
+    try:
+        with transaction.atomic():
+            user = Profile(
+                full_name=full_name,
+                email=email,
+                phone=phone,
+                avatar_url=None,
+                account_type=account_type,
+                designation=resolved_designation,
+                staff_id=resolved_staff_id,
+                program_level=resolved_program_level,
+                department=dept_obj,
+                department_name=dept_name,
+                year_of_study=resolved_year,
+                register_no=resolved_register_no,
+                base_role=assigned_base_role,
+            )
+            if validated_avatar is not None:
+                try:
+                    persisted_url, storage_backend = persist_profile_avatar(
+                        user_id=user.id,
+                        validated=validated_avatar,
+                    )
+                except SupabaseStorageError as exc:
+                    logger.error(
+                        "Avatar upload failed during provisioning: user_id=%s status=%s bucket=%s object_key=%s detail=%s",
+                        user.id,
+                        exc.http_status,
+                        exc.bucket,
+                        exc.object_path,
+                        exc.error_detail,
+                    )
+                    raise AccountProvisionError(
+                        exc.status_code, exc.message or "Avatar upload failed."
+                    )
+                if storage_backend == "database" and is_supabase_storage_configured():
+                    logger.warning(
+                        "Provisioned avatar persisted via database fallback (user_id=%s content_type=%s)",
+                        user.id,
+                        validated_avatar.content_type,
+                    )
+                user.avatar_url = persisted_url
+            else:
+                user.avatar_url = avatar_url
+
+            user.set_password(final_password)
+            user.full_clean(exclude=["password"])
+            user.save()
+
+            assign_signup_role(user, assigned_role_slug, department=dept_obj)
+
+            linked_count = EventCollaborator.objects.filter(
+                email__iexact=user.email,
+                user__isnull=True,
+            ).update(user=user)
+    except DjangoValidationError as exc:
+        raise AccountProvisionError(400, "; ".join(exc.messages))
+    except IntegrityError:
+        raise AccountProvisionError(
+            409, "Account with this email, roll number, or staff ID already exists."
+        )
+
+    return user, generated_password, linked_count

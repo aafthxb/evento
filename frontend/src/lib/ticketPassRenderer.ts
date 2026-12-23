@@ -8,6 +8,11 @@ import type {
   TemplateConfig,
   TemplateFieldConfig,
 } from "@/lib/api";
+import {
+  PRESET_PALETTES,
+  buildPresetArtworkSvg,
+  getPresetChromeLabels,
+} from "@/lib/templateArtwork";
 
 const EXPORT_SCALE = 2;
 const QR_QUIET_PAD = 10;
@@ -153,6 +158,7 @@ export function resolveTicketTemplateConfig(
       candidate.background_color || DEFAULT_TICKET_TEMPLATE_CONFIG.background_color,
     accent_color:
       candidate.accent_color || DEFAULT_TICKET_TEMPLATE_CONFIG.accent_color,
+    showPresetOverlay: Boolean(candidate.showPresetOverlay),
     fields: candidate.fields,
   };
 }
@@ -240,6 +246,35 @@ function loadImageWithCors(url: string, timeoutMs = 8000): Promise<HTMLImageElem
     img.onload = () => finish(img);
     img.onerror = () => finish(null);
     img.src = url;
+  });
+}
+
+function loadSvgMarkupAsImage(
+  svgMarkup: string,
+  pixelW: number,
+  pixelH: number
+): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    try {
+      const sized = svgMarkup
+        .replace('width="100%"', `width="${Math.round(pixelW)}"`)
+        .replace('height="100%"', `height="${Math.round(pixelH)}"`);
+      const blob = new Blob([sized], { type: "image/svg+xml;charset=utf-8" });
+      const blobUrl = URL.createObjectURL(blob);
+
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(blobUrl);
+        resolve(img);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(blobUrl);
+        resolve(null);
+      };
+      img.src = blobUrl;
+    } catch {
+      resolve(null);
+    }
   });
 }
 
@@ -363,10 +398,33 @@ export async function renderTicketPassDataUrl(
     ]);
   }
 
+  const preset = config.preset || "collegiate";
+  const showOverlay = Boolean(config.showPresetOverlay);
+
   const [bgImg, qrImg] = await Promise.all([
     templateUrl ? loadImageWithCors(templateUrl) : Promise.resolve(null),
     loadQrSvgAsImage(qrSvgEl, (qrBox?.qrSize ?? DEFAULT_QR_SIZE) * EXPORT_SCALE * 2),
   ]);
+
+  const artworkSvg =
+    !bgImg || showOverlay
+      ? buildPresetArtworkSvg({
+          kind: "ticket",
+          preset,
+          width,
+          height,
+          overlayOnly: Boolean(bgImg),
+          idPrefix: "export-ticket",
+        })
+      : null;
+
+  const artworkImg = artworkSvg
+    ? await loadSvgMarkupAsImage(
+        artworkSvg,
+        width * EXPORT_SCALE,
+        height * EXPORT_SCALE
+      )
+    : null;
 
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(width * EXPORT_SCALE);
@@ -376,59 +434,46 @@ export async function renderTicketPassDataUrl(
 
   ctx.scale(EXPORT_SCALE, EXPORT_SCALE);
 
-  // 1. Preset background fill & artwork / decorative borders
-  const preset = config.preset || "collegiate";
-  const accentColor = config.accent_color || BRAND.colors.primary;
-  const baseFill =
-    preset === "minimal"
-      ? "#FFFFFF"
-      : preset === "classic"
-        ? "#EAF2FF"
-        : config.background_color || "#F8FBFF";
-
-  ctx.fillStyle = baseFill;
+  // 1. Preset background fill & artwork / custom background + optional overlay
+  const palette = PRESET_PALETTES.ticket[preset];
+  ctx.fillStyle = palette.backgroundColor;
   ctx.fillRect(0, 0, width, height);
 
   if (bgImg) {
     drawCoverImage(ctx, bgImg, width, height);
+    if (showOverlay && artworkImg) {
+      ctx.drawImage(artworkImg, 0, 0, width, height);
+    }
   } else {
-    if (preset === "minimal") {
-      ctx.strokeStyle = "#C7DBFA";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(0.5, 0.5, width - 1, height - 1);
-    } else if (preset === "classic") {
-      ctx.strokeStyle = "rgba(29, 78, 216, 0.40)";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(1, 1, width - 2, height - 2);
-
-      // Inner double border (matches `inset-2 border-4 border-double border-primary/25`)
-      ctx.strokeStyle = "rgba(29, 78, 216, 0.25)";
-      ctx.lineWidth = 1.25;
-      ctx.strokeRect(8.5, 8.5, width - 17, height - 17);
-      ctx.strokeRect(11.5, 11.5, width - 23, height - 23);
+    if (artworkImg) {
+      ctx.drawImage(artworkImg, 0, 0, width, height);
     } else {
-      // Collegiate preset
-      ctx.strokeStyle = "#93C5FD";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = palette.secondaryColor;
+      ctx.lineWidth = preset === "minimal" ? 1 : 2;
       ctx.strokeRect(1, 1, width - 2, height - 2);
-
-      // Inner decorative frame (matches `inset-3 border border-primary/25`)
-      ctx.strokeStyle = "rgba(29, 78, 216, 0.25)";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(12.5, 12.5, width - 25, height - 25);
     }
 
-    // Subtle Brand Header on Empty Preset (matches TemplateBuilderPanel top-4 left-6)
-    ctx.save();
-    ctx.font = `600 10px ${resolveFontStack("Plus Jakarta Sans")}`;
-    ctx.fillStyle = accentColor;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    if ("letterSpacing" in ctx) {
-      (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0.8px";
+    // Static chrome labels matching TemplateBuilderPanel
+    const labels = getPresetChromeLabels("ticket", preset, width, height, BRAND.name);
+    for (const label of labels) {
+      ctx.save();
+      ctx.font = `${label.fontWeight} ${label.fontSize}px ${resolveFontStack(
+        label.fontFamily
+      )}`;
+      ctx.fillStyle = label.color;
+      ctx.textAlign = label.align;
+      ctx.textBaseline = "top";
+      if ("letterSpacing" in ctx && label.letterSpacing) {
+        const emMatch = label.letterSpacing.match(/(-?[\d.]+)em/);
+        const pxSpacing = emMatch
+          ? `${(parseFloat(emMatch[1]) * label.fontSize).toFixed(2)}px`
+          : label.letterSpacing;
+        (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
+          pxSpacing;
+      }
+      ctx.fillText(label.text, label.x, label.y);
+      ctx.restore();
     }
-    ctx.fillText(`${BRAND.name.toUpperCase()} · ENTRY PASS`, 24, 16);
-    ctx.restore();
   }
 
   // 2. Resolve real attendee field values

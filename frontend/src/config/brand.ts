@@ -35,9 +35,9 @@ export const BRAND_COPY = {
   eventsTitle: "Campus Events",
   eventsSubtitle: "Discover workshops, fests, and department programs.",
   registerHeading: "Complete your profile",
-  registerSubheading: "Takes 20 seconds — roll number required.",
+  registerSubheading: "Choose Student or Staff to set up your account.",
   registerFootnote:
-    "Roll number is required for signup and official event records.",
+    "Roll number is required for student accounts. Staff accounts select Faculty, HOD, or Principal.",
   guestLabel: "Guest Student",
   guestMeta: "Sign in to sync passes",
 } as const;
@@ -52,6 +52,18 @@ export const BRAND = {
 } as const;
 
 export type ProgramLevel = "UG" | "PG";
+
+export type AccountType = "student" | "staff";
+export type StaffDesignation = "teacher" | "hod" | "principal";
+
+export const STAFF_DESIGNATIONS: readonly {
+  value: StaffDesignation;
+  label: string;
+}[] = [
+  { value: "teacher", label: "Teacher / Faculty" },
+  { value: "hod", label: "HOD" },
+  { value: "principal", label: "Principal" },
+] as const;
 
 export const PROGRAM_LEVELS: readonly ProgramLevel[] = ["UG", "PG"] as const;
 

@@ -40,3 +40,26 @@ export function canViewManagedEvents(
     user && (isAdmin(user) || user.permissions.includes("event.view_manage"))
   );
 }
+
+export function canCreateAccounts(user: Profile | null | undefined): boolean {
+  return Boolean(user && (isAdmin(user) || user.can_create_accounts));
+}
+
+export function getCreatableAccountRoles(
+  user: Profile | null | undefined
+): string[] {
+  if (!user) return [];
+  if (user.creatable_account_roles && user.creatable_account_roles.length > 0) {
+    return user.creatable_account_roles;
+  }
+  if (isAdmin(user)) {
+    return ["student", "teacher", "hod", "principal"];
+  }
+  return [];
+}
+
+export function getAccountCreationDepartmentIds(
+  user: Profile | null | undefined
+): string[] {
+  return user?.account_creation_department_ids ?? [];
+}

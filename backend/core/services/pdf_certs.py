@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 import re
 import time
@@ -136,65 +137,371 @@ def _hex_color(value: str | None, fallback: str = "#0F172A"):
         return colors.HexColor(fallback)
 
 
-def _draw_default_certificate_chrome(c: canvas.Canvas, width: float, height: float, config: dict):
-    preset = str(config.get("preset") or "collegiate").lower()
-    bg_color = _hex_color(config.get("background_color"), "#F8FBFF")
-    accent = _hex_color(config.get("accent_color"), "#1D4ED8")
+def _draw_corner_flourish(
+    c: canvas.Canvas,
+    tx: float,
+    ty: float,
+    sx: float,
+    sy: float,
+    scale: float,
+):
+    c.saveState()
+    c.translate(tx, ty)
+    c.scale(sx, sy)
+    c.setStrokeColor(colors.HexColor("#8B6F47"))
+    c.setLineWidth(1.6 * scale)
+    p = c.beginPath()
+    p.moveTo(0, 0)
+    p.lineTo(42 * scale, 0)
+    p.moveTo(0, 0)
+    p.lineTo(0, -42 * scale)
+    c.drawPath(p, stroke=1, fill=0)
 
-    c.setFillColor(bg_color)
-    c.rect(0, 0, width, height, stroke=0, fill=1)
+    c.setStrokeColor(colors.HexColor("#B89352"))
+    c.setLineWidth(1.0 * scale)
+    p2 = c.beginPath()
+    p2.moveTo(6 * scale, -6 * scale)
+    p2.lineTo(30 * scale, -6 * scale)
+    p2.moveTo(6 * scale, -6 * scale)
+    p2.lineTo(6 * scale, -30 * scale)
+    c.drawPath(p2, stroke=1, fill=0)
+
+    c.setFillColor(colors.HexColor("#8B6F47"))
+    c.rect(0, -5 * scale, 5 * scale, 5 * scale, stroke=0, fill=1)
+    c.circle(10 * scale, -10 * scale, 2.2 * scale, stroke=0, fill=1)
+    c.restoreState()
+
+
+def _draw_custom_bg_certificate_overlay(
+    c: canvas.Canvas,
+    width: float,
+    height: float,
+    config: dict,
+):
+    """Subtle translucent preset framing rendered over a custom background image."""
+    preset = str(config.get("preset") or "collegiate").lower()
+    sx = width / 700.0
+    sy = height / 495.0
+    sc = (sx + sy) / 2.0
+
+    c.saveState()
+    if hasattr(c, "setStrokeAlpha"):
+        c.setStrokeAlpha(0.58)
+    if hasattr(c, "setFillAlpha"):
+        c.setFillAlpha(0.55)
 
     if preset == "minimal":
         c.setStrokeColor(colors.HexColor("#CBD5E1"))
-        c.setLineWidth(1.5)
-        c.rect(28, 28, width - 56, height - 56, stroke=1, fill=0)
-        c.setFillColor(accent)
-        c.rect(28, height - 38, width - 56, 10, stroke=0, fill=1)
+        c.setLineWidth(1.0 * sc)
+        c.rect(18 * sx, 18 * sy, width - 36 * sx, height - 36 * sy, stroke=1, fill=0)
+        c.setFillColor(colors.HexColor("#1D4ED8"))
+        c.rect(18 * sx, 18 * sy, 4.5 * sx, height - 36 * sy, stroke=0, fill=1)
     elif preset == "classic":
-        c.setStrokeColor(colors.HexColor("#1E3A8A"))
-        c.setLineWidth(4)
-        c.rect(24, 24, width - 48, height - 48, stroke=1, fill=0)
-        c.setStrokeColor(colors.HexColor("#B45309"))
-        c.setLineWidth(1.2)
-        c.rect(34, 34, width - 68, height - 68, stroke=1, fill=0)
+        c.setStrokeColor(colors.HexColor("#334155"))
+        c.setLineWidth(2.0 * sc)
+        c.rect(14 * sx, 14 * sy, width - 28 * sx, height - 28 * sy, stroke=1, fill=0)
+        c.setStrokeColor(colors.HexColor("#B89352"))
+        c.setLineWidth(1.2 * sc)
+        c.rect(21 * sx, 21 * sy, width - 42 * sx, height - 42 * sy, stroke=1, fill=0)
+        _draw_corner_flourish(c, 24 * sx, height - 24 * sy, 1, 1, sc)
+        _draw_corner_flourish(c, width - 24 * sx, height - 24 * sy, -1, 1, sc)
+        _draw_corner_flourish(c, 24 * sx, 24 * sy, 1, -1, sc)
+        _draw_corner_flourish(c, width - 24 * sx, 24 * sy, -1, -1, sc)
     else:
-        # Collegiate default
-        c.setStrokeColor(accent)
-        c.setLineWidth(3)
-        c.rect(22, 22, width - 44, height - 44, stroke=1, fill=0)
-        c.setStrokeColor(colors.HexColor("#93C5FD"))
-        c.setLineWidth(1)
-        c.rect(30, 30, width - 60, height - 60, stroke=1, fill=0)
-        # Subtle royal-blue corner accents
-        c.setFillColor(accent)
-        c.rect(22, height - 34, width - 44, 12, stroke=0, fill=1)
+        # Collegiate
+        c.setStrokeColor(colors.HexColor("#1E3A8A"))
+        c.setLineWidth(3.0 * sc)
+        c.rect(14 * sx, 14 * sy, width - 28 * sx, height - 28 * sy, stroke=1, fill=0)
+        c.setStrokeColor(colors.HexColor("#1D4ED8"))
+        c.setLineWidth(1.0 * sc)
+        c.rect(22 * sx, 22 * sy, width - 44 * sx, height - 44 * sy, stroke=1, fill=0)
+        c.setFillColor(colors.HexColor("#1E3A8A"))
+        c.rect(14 * sx, height - 22 * sy, width - 28 * sx, 8 * sy, stroke=0, fill=1)
+        sq = 12 * sc
+        c.rect(14 * sx, height - 14 * sy - sq, sq, sq, stroke=0, fill=1)
+        c.rect(width - 14 * sx - sq, height - 14 * sy - sq, sq, sq, stroke=0, fill=1)
+        c.rect(14 * sx, 14 * sy, sq, sq, stroke=0, fill=1)
+        c.rect(width - 14 * sx - sq, 14 * sy, sq, sq, stroke=0, fill=1)
 
-    # College heading and certificate title
-    c.setFillColor(colors.HexColor("#1E40AF"))
-    c.setFont("Helvetica-Bold", 13)
-    c.drawCentredString(width / 2, height - 92, COLLEGE_TITLE.upper())
+    c.restoreState()
+
+
+def _draw_default_certificate_chrome(c: canvas.Canvas, width: float, height: float, config: dict):
+    preset = str(config.get("preset") or "collegiate").lower()
+    sx = width / 700.0
+    sy = height / 495.0
+    sc = (sx + sy) / 2.0
+    cx = width / 2.0
+    sig_y = height - 412.0 * sy
+
+    if preset == "minimal":
+        c.setFillColor(colors.HexColor("#FFFFFF"))
+        c.rect(0, 0, width, height, stroke=0, fill=1)
+
+        # Ultra-clean hairline outer frame
+        c.setStrokeColor(colors.HexColor("#E2E8F0"))
+        c.setLineWidth(1.0 * sc)
+        c.rect(18 * sx, 18 * sy, width - 36 * sx, height - 36 * sy, stroke=1, fill=0)
+
+        # Single refined vertical royal-blue accent bar on the left
+        c.setFillColor(colors.HexColor("#1D4ED8"))
+        c.rect(18 * sx, 18 * sy, 4.5 * sx, height - 36 * sy, stroke=0, fill=1)
+
+        # Short top-center accent bar
+        c.rect(cx - 24 * sx, height - 64.5 * sy, 48 * sx, 2.5 * sy, stroke=0, fill=1)
+
+        # Eyebrow, heading & subtle rule
+        c.setFillColor(colors.HexColor("#64748B"))
+        c.setFont("Helvetica-Bold", 9.5 * sc)
+        c.drawCentredString(cx, height - 90 * sy, COLLEGE_TITLE.upper())
+
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.setFont("Helvetica-Bold", 24 * sc)
+        c.drawCentredString(cx, height - 128 * sy, "Certificate of Participation")
+
+        c.setStrokeColor(colors.HexColor("#CBD5E1"))
+        c.setLineWidth(0.9 * sc)
+        c.line(cx - 64 * sx, height - 148 * sy, cx + 64 * sx, height - 148 * sy)
+
+        c.setFillColor(colors.HexColor("#64748B"))
+        c.setFont("Helvetica", 11.5 * sc)
+        c.drawCentredString(cx, height - 175 * sy, "Proudly presented to")
+
+        c.setFont("Helvetica", 10.5 * sc)
+        c.drawCentredString(cx, height - 320 * sy, "in recognition of active participation in")
+
+        # Clean hairline signature baselines
+        c.setStrokeColor(colors.HexColor("#CBD5E1"))
+        c.setLineWidth(0.9 * sc)
+        c.line(64 * sx, sig_y, 210 * sx, sig_y)
+        c.line(424 * sx, sig_y, 576 * sx, sig_y)
+
+        # Minimal bottom-right gallery mark
+        c.setFillColor(colors.HexColor("#94A3B8"))
+        c.rect(width - 50 * sx, 40.5 * sy, 12 * sx, 1.5 * sy, stroke=0, fill=1)
+        return
+
+    if preset == "classic":
+        # Archival ivory stock + inner parchment mat
+        c.setFillColor(colors.HexColor("#FAF6EC"))
+        c.rect(0, 0, width, height, stroke=0, fill=1)
+        c.setFillColor(colors.HexColor("#FFFDF8"))
+        c.rect(28 * sx, 28 * sy, width - 56 * sx, height - 56 * sy, stroke=0, fill=1)
+
+        # Triple archival border
+        c.setStrokeColor(colors.HexColor("#334155"))
+        c.setLineWidth(3.0 * sc)
+        c.rect(14 * sx, 14 * sy, width - 28 * sx, height - 28 * sy, stroke=1, fill=0)
+        c.setStrokeColor(colors.HexColor("#B89352"))
+        c.setLineWidth(1.35 * sc)
+        c.rect(21 * sx, 21 * sy, width - 42 * sx, height - 42 * sy, stroke=1, fill=0)
+        c.setStrokeColor(colors.HexColor("#D8C39A"))
+        c.setLineWidth(0.75 * sc)
+        c.rect(28 * sx, 28 * sy, width - 56 * sx, height - 56 * sy, stroke=1, fill=0)
+
+        # Ornate corner brackets
+        _draw_corner_flourish(c, 24 * sx, height - 24 * sy, 1, 1, sc)
+        _draw_corner_flourish(c, width - 24 * sx, height - 24 * sy, -1, 1, sc)
+        _draw_corner_flourish(c, 24 * sx, 24 * sy, 1, -1, sc)
+        _draw_corner_flourish(c, width - 24 * sx, 24 * sy, -1, -1, sc)
+
+        # Top classical lozenge motif & wing rules
+        motif_y = height - 62 * sy
+        c.setStrokeColor(colors.HexColor("#B89352"))
+        c.setLineWidth(0.9 * sc)
+        c.line(cx - 150 * sx, motif_y, cx - 26 * sx, motif_y)
+        c.line(cx + 26 * sx, motif_y, cx + 150 * sx, motif_y)
+        loz = c.beginPath()
+        loz.moveTo(cx, motif_y + 13 * sy)
+        loz.lineTo(cx + 13 * sx, motif_y)
+        loz.lineTo(cx, motif_y - 13 * sy)
+        loz.lineTo(cx - 13 * sx, motif_y)
+        loz.close()
+        c.setFillColor(colors.HexColor("#FAF6EC"))
+        c.setStrokeColor(colors.HexColor("#8B6F47"))
+        c.setLineWidth(1.2 * sc)
+        c.drawPath(loz, stroke=1, fill=1)
+        c.setFillColor(colors.HexColor("#8B6F47"))
+        c.circle(cx, motif_y, 2.2 * sc, stroke=0, fill=1)
+
+        # Classical serif heading stack
+        c.setFillColor(colors.HexColor("#8B6F47"))
+        c.setFont("Times-Bold", 9.5 * sc)
+        c.drawCentredString(cx, height - 95 * sy, COLLEGE_TITLE.upper())
+
+        c.setFillColor(colors.HexColor("#1E293B"))
+        c.setFont("Times-Bold", 26 * sc)
+        c.drawCentredString(cx, height - 130 * sy, "Certificate of Participation")
+
+        c.setStrokeColor(colors.HexColor("#B89352"))
+        c.setLineWidth(1.1 * sc)
+        c.line(cx - 120 * sx, height - 148 * sy, cx + 120 * sx, height - 148 * sy)
+        c.setStrokeColor(colors.HexColor("#D8C39A"))
+        c.setLineWidth(0.65 * sc)
+        c.line(cx - 84 * sx, height - 152 * sy, cx + 84 * sx, height - 152 * sy)
+
+        c.setFillColor(colors.HexColor("#57534E"))
+        c.setFont("Times-Italic", 12 * sc)
+        c.drawCentredString(cx, height - 175 * sy, "This certificate is proudly presented to")
+
+        c.setFont("Times-Italic", 11 * sc)
+        c.drawCentredString(cx, height - 320 * sy, "in recognition of active participation in")
+
+        # Balanced bronze signature baseline rules
+        c.setStrokeColor(colors.HexColor("#8B6F47"))
+        c.setLineWidth(0.95 * sc)
+        c.line(64 * sx, sig_y, 214 * sx, sig_y)
+        c.line(424 * sx, sig_y, 576 * sx, sig_y)
+
+        # Archival scalloped gold seal medallion with twin ribbon tails
+        seal_cy = sig_y - 2 * sy
+        left_rib = c.beginPath()
+        left_rib.moveTo(cx - 11 * sx, seal_cy - 14 * sy)
+        left_rib.lineTo(cx - 17 * sx, seal_cy - 38 * sy)
+        left_rib.lineTo(cx - 9 * sx, seal_cy - 33 * sy)
+        left_rib.lineTo(cx - 2 * sx, seal_cy - 39 * sy)
+        left_rib.lineTo(cx - 2 * sx, seal_cy - 14 * sy)
+        left_rib.close()
+        c.setFillColor(colors.HexColor("#8B6F47"))
+        c.drawPath(left_rib, stroke=0, fill=1)
+
+        right_rib = c.beginPath()
+        right_rib.moveTo(cx + 11 * sx, seal_cy - 14 * sy)
+        right_rib.lineTo(cx + 17 * sx, seal_cy - 38 * sy)
+        right_rib.lineTo(cx + 9 * sx, seal_cy - 33 * sy)
+        right_rib.lineTo(cx + 2 * sx, seal_cy - 39 * sy)
+        right_rib.lineTo(cx + 2 * sx, seal_cy - 14 * sy)
+        right_rib.close()
+        c.setFillColor(colors.HexColor("#7A5F3B"))
+        c.drawPath(right_rib, stroke=0, fill=1)
+
+        seal = c.beginPath()
+        spikes = 16
+        outer_r = 23 * sc
+        inner_r = 19.5 * sc
+        for i in range(spikes * 2):
+            r = outer_r if i % 2 == 0 else inner_r
+            ang = (math.pi * i) / spikes - math.pi / 2
+            px = cx + r * math.cos(ang)
+            py = seal_cy + r * math.sin(ang)
+            if i == 0:
+                seal.moveTo(px, py)
+            else:
+                seal.lineTo(px, py)
+        seal.close()
+        c.setFillColor(colors.HexColor("#B89352"))
+        c.setStrokeColor(colors.HexColor("#8B6F47"))
+        c.setLineWidth(0.9 * sc)
+        c.drawPath(seal, stroke=1, fill=1)
+
+        c.setStrokeColor(colors.HexColor("#8B6F47"))
+        c.setLineWidth(0.85 * sc)
+        c.circle(cx, seal_cy, 16 * sc, stroke=1, fill=0)
+        c.setStrokeColor(colors.HexColor("#FFFDF8"))
+        c.setLineWidth(0.75 * sc)
+        c.circle(cx, seal_cy, 12 * sc, stroke=1, fill=0)
+        return
+
+    # Collegiate default
+    c.setFillColor(colors.HexColor("#F8FBFF"))
+    c.rect(0, 0, width, height, stroke=0, fill=1)
+    c.setFillColor(colors.HexColor("#FFFFFF"))
+    c.rect(28 * sx, 28 * sy, width - 56 * sx, height - 56 * sy, stroke=0, fill=1)
+
+    # Deep navy outer border + royal-blue inner border + pinstripe
+    c.setStrokeColor(colors.HexColor("#1E3A8A"))
+    c.setLineWidth(3.5 * sc)
+    c.rect(14 * sx, 14 * sy, width - 28 * sx, height - 28 * sy, stroke=1, fill=0)
+    c.setStrokeColor(colors.HexColor("#1D4ED8"))
+    c.setLineWidth(1.0 * sc)
+    c.rect(22 * sx, 22 * sy, width - 44 * sx, height - 44 * sy, stroke=1, fill=0)
+    c.setStrokeColor(colors.HexColor("#BFDBFE"))
+    c.setLineWidth(0.75 * sc)
+    c.rect(27 * sx, 27 * sy, width - 54 * sx, height - 54 * sy, stroke=1, fill=0)
+
+    # Top accent bar + corner accent blocks
+    c.setFillColor(colors.HexColor("#1E3A8A"))
+    c.rect(14 * sx, height - 26 * sy, width - 28 * sx, 12 * sy, stroke=0, fill=1)
+    sq = 14 * sc
+    c.rect(14 * sx, height - 14 * sy - sq, sq, sq, stroke=0, fill=1)
+    c.rect(width - 14 * sx - sq, height - 14 * sy - sq, sq, sq, stroke=0, fill=1)
+    c.rect(14 * sx, 14 * sy, sq, sq, stroke=0, fill=1)
+    c.rect(width - 14 * sx - sq, 14 * sy, sq, sq, stroke=0, fill=1)
+
+    # Centered heraldic shield / crest motif
+    crest_y = height - 62 * sy
+    c.setStrokeColor(colors.HexColor("#93C5FD"))
+    c.setLineWidth(1.0 * sc)
+    c.line(cx - 165 * sx, crest_y, cx - 32 * sx, crest_y)
+    c.line(cx + 32 * sx, crest_y, cx + 165 * sx, crest_y)
+    c.setFillColor(colors.HexColor("#1D4ED8"))
+    c.circle(cx - 32 * sx, crest_y, 2 * sc, stroke=0, fill=1)
+    c.circle(cx + 32 * sx, crest_y, 2 * sc, stroke=0, fill=1)
+
+    shield = c.beginPath()
+    shield.moveTo(cx, height - 40 * sy)
+    shield.lineTo(cx + 18 * sx, height - 46 * sy)
+    shield.lineTo(cx + 18 * sx, height - 63 * sy)
+    shield.curveTo(
+        cx + 18 * sx, height - 75 * sy,
+        cx + 8 * sx, height - 81 * sy,
+        cx, height - 85 * sy,
+    )
+    shield.curveTo(
+        cx - 8 * sx, height - 81 * sy,
+        cx - 18 * sx, height - 75 * sy,
+        cx - 18 * sx, height - 63 * sy,
+    )
+    shield.lineTo(cx - 18 * sx, height - 46 * sy)
+    shield.close()
+    c.setFillColor(colors.HexColor("#1E3A8A"))
+    c.setStrokeColor(colors.HexColor("#93C5FD"))
+    c.setLineWidth(1.2 * sc)
+    c.drawPath(shield, stroke=1, fill=1)
+
+    gem = c.beginPath()
+    gem.moveTo(cx, crest_y + 9 * sy)
+    gem.lineTo(cx + 5 * sx, crest_y)
+    gem.lineTo(cx, crest_y - 9 * sy)
+    gem.lineTo(cx - 5 * sx, crest_y)
+    gem.close()
+    c.setFillColor(colors.HexColor("#93C5FD"))
+    c.drawPath(gem, stroke=0, fill=1)
+    c.setFillColor(colors.white)
+    c.circle(cx, crest_y, 2.2 * sc, stroke=0, fill=1)
+
+    # Academic eyebrow & certificate title
+    c.setFillColor(colors.HexColor("#1D4ED8"))
+    c.setFont("Helvetica-Bold", 10 * sc)
+    c.drawCentredString(cx, height - 101 * sy, COLLEGE_TITLE.upper())
 
     c.setFillColor(colors.HexColor("#0F172A"))
-    c.setFont("Times-Bold", 30)
-    c.drawCentredString(width / 2, height - 140, "CERTIFICATE OF PARTICIPATION")
+    c.setFont("Times-Bold", 24 * sc)
+    c.drawCentredString(cx, height - 134 * sy, "CERTIFICATE OF PARTICIPATION")
 
-    c.setStrokeColor(accent)
-    c.setLineWidth(1.5)
-    c.line(width / 2 - 120, height - 154, width / 2 + 120, height - 154)
-
-    c.setFillColor(colors.HexColor("#475569"))
-    c.setFont("Helvetica", 12)
-    c.drawCentredString(width / 2, height - 180, "This certificate is proudly presented to")
+    c.setStrokeColor(colors.HexColor("#1D4ED8"))
+    c.setLineWidth(1.5 * sc)
+    c.line(cx - 110 * sx, height - 148 * sy, cx + 110 * sx, height - 148 * sy)
 
     c.setFillColor(colors.HexColor("#475569"))
-    c.setFont("Helvetica", 11)
-    c.drawCentredString(width / 2, height - 375, "for actively participating in")
+    c.setFont("Helvetica", 11.5 * sc)
+    c.drawCentredString(cx, height - 175 * sy, "This certificate is proudly presented to")
 
-    # Signature divider line
-    c.setStrokeColor(colors.HexColor("#94A3B8"))
-    c.setLineWidth(0.8)
-    c.line(width - 270, 108, width - 85, 108)
-    c.line(68, 108, 220, 108)
+    c.setFont("Helvetica", 11 * sc)
+    c.drawCentredString(cx, height - 320 * sy, "for actively participating in")
+
+    # Balanced signature baseline rules & small center emblem
+    c.setStrokeColor(colors.HexColor("#64748B"))
+    c.setLineWidth(1.0 * sc)
+    c.line(64 * sx, sig_y, 214 * sx, sig_y)
+    c.line(424 * sx, sig_y, 576 * sx, sig_y)
+
+    c.setFillColor(colors.HexColor("#EFF6FF"))
+    c.setStrokeColor(colors.HexColor("#1E3A8A"))
+    c.setLineWidth(1.2 * sc)
+    c.circle(cx, sig_y - 8 * sy, 14 * sc, stroke=1, fill=1)
+    c.setFillColor(colors.HexColor("#1E3A8A"))
+    c.circle(cx, sig_y - 8 * sy, 3.5 * sc, stroke=0, fill=1)
 
 
 def _resolve_qr_size(field: dict, default: float = 88.0) -> float:
@@ -379,6 +686,8 @@ def generate_certificate_pdf(reg: Registration) -> bytes:
 
     if not drawn_bg:
         _draw_default_certificate_chrome(c, page_w, page_h, config)
+    elif bool(config.get("showPresetOverlay")):
+        _draw_custom_bg_certificate_overlay(c, page_w, page_h, config)
 
     _stamp_fields(c, page_w, page_h, config, values)
     c.showPage()

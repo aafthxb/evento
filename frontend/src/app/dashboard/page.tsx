@@ -325,12 +325,6 @@ export default function DashboardPage() {
               >
                 Sign In
               </Link>
-              <Link
-                href="/register?mode=signup"
-                className="btn-glass-secondary inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
-              >
-                Create Account
-              </Link>
             </div>
           </section>
         ) : loading ? (

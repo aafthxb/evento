@@ -21,6 +21,7 @@ import {
   ScrollText,
   Settings2,
   Shield,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -32,6 +33,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { CAMPUS_VENUES, formatEventStatusLabel } from "@/config/brand";
 import {
+  canCreateAccounts,
   canManageCommunities,
   canManageRoles,
   canViewAuditLogs,
@@ -205,6 +207,7 @@ function ManageEventsContent() {
   const [endAt, setEndAt] = useState(() => getDefaultDates().end);
   const [creating, setCreating] = useState(false);
 
+  const showCreateAccountQuickLink = canCreateAccounts(currentUser);
   const showCommunitiesQuickLink = canManageCommunities(currentUser);
   const showRolesQuickLink = canManageRoles(currentUser);
   const showLogsQuickLink = canViewAuditLogs(currentUser);
@@ -427,7 +430,7 @@ function ManageEventsContent() {
         rightAction={
           !signedOut ? (
             <div ref={adminMenuRef} className="relative flex items-center gap-1.5">
-              {showCommunitiesQuickLink && showRolesQuickLink ? (
+              {[showCreateAccountQuickLink, showCommunitiesQuickLink, showRolesQuickLink, showLogsQuickLink].filter(Boolean).length >= 2 ? (
                 <>
                   <button
                     type="button"
@@ -445,24 +448,39 @@ function ManageEventsContent() {
                       aria-label="Administration shortcuts"
                       className="absolute right-0 top-10 z-50 min-w-[188px] rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-200/80 shadow-lg p-1.5 flex flex-col gap-0.5"
                     >
-                      <Link
-                        href="/admin/communities"
-                        role="menuitem"
-                        onClick={() => setAdminMenuOpen(false)}
-                        className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
-                      >
-                        <Users className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                        <span>Communities</span>
-                      </Link>
-                      <Link
-                        href="/admin/roles"
-                        role="menuitem"
-                        onClick={() => setAdminMenuOpen(false)}
-                        className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
-                      >
-                        <Shield className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                        <span>Roles &amp; Access</span>
-                      </Link>
+                      {showCreateAccountQuickLink && (
+                        <Link
+                          href="/admin/accounts"
+                          role="menuitem"
+                          onClick={() => setAdminMenuOpen(false)}
+                          className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
+                        >
+                          <UserPlus className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          <span>Create Account</span>
+                        </Link>
+                      )}
+                      {showCommunitiesQuickLink && (
+                        <Link
+                          href="/admin/communities"
+                          role="menuitem"
+                          onClick={() => setAdminMenuOpen(false)}
+                          className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
+                        >
+                          <Users className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          <span>Communities</span>
+                        </Link>
+                      )}
+                      {showRolesQuickLink && (
+                        <Link
+                          href="/admin/roles"
+                          role="menuitem"
+                          onClick={() => setAdminMenuOpen(false)}
+                          className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
+                        >
+                          <Shield className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          <span>Roles &amp; Access</span>
+                        </Link>
+                      )}
                       {showLogsQuickLink && (
                         <Link
                           href="/admin/logs"
@@ -477,6 +495,14 @@ function ManageEventsContent() {
                     </div>
                   )}
                 </>
+              ) : showCreateAccountQuickLink ? (
+                <Link
+                  href="/admin/accounts"
+                  aria-label="Create account"
+                  className="w-8 h-8 rounded-full glass-mobile-pill-btn flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
+                >
+                  <UserPlus className="w-4 h-4" aria-hidden="true" />
+                </Link>
               ) : showCommunitiesQuickLink ? (
                 <Link
                   href="/admin/communities"

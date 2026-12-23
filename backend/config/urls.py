@@ -5,6 +5,7 @@ from django.contrib import admin
 from django.urls import path
 from ninja import NinjaAPI
 
+from core.routers.accounts import router as accounts_router
 from core.routers.admin_logs import router as admin_logs_router
 from core.routers.attendance import router as attendance_router
 from core.routers.auth import router as auth_router
@@ -26,6 +27,7 @@ def health(request):
     return {"status": "ok", "app": settings.APP_NAME}
 
 
+api.add_router("/accounts", accounts_router)
 api.add_router("/admin", admin_logs_router)
 api.add_router("/auth", auth_router)
 api.add_router("/communities", communities_router)

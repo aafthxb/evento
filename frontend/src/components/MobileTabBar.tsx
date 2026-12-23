@@ -91,6 +91,9 @@ function getMobileRouteTitle(pathname: string): string {
   if (pathname === "/certificates" || pathname.startsWith("/certificates/")) {
     return "Certificates";
   }
+  if (pathname === "/admin/accounts" || pathname.startsWith("/admin/accounts/")) {
+    return "Create Account";
+  }
   if (pathname === "/admin/communities" || pathname.startsWith("/admin/communities/")) {
     return "Communities";
   }
@@ -184,6 +187,7 @@ function MobileTabBarInner() {
             icon: CalendarCheck,
             active:
               matchesPath("/manage") ||
+              matchesPath("/admin/accounts") ||
               matchesPath("/admin/communities") ||
               matchesPath("/admin/roles") ||
               matchesPath("/admin/logs"),

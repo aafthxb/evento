@@ -31,6 +31,12 @@ import {
   MIN_QR_SIZE,
   resolveQrSize,
 } from "@/lib/ticketPassRenderer";
+import {
+  PRESET_PALETTES,
+  buildPresetArtworkSvg,
+  buildSamplePrintDocumentHtml,
+  getPresetChromeLabels,
+} from "@/lib/templateArtwork";
 import { prepareImageForUpload } from "@/lib/imageCompression";
 import {
   ALLOWED_IMAGE_FORMAT_LABEL,
@@ -84,10 +90,10 @@ const FONT_FAMILIES = ["Plus Jakarta Sans", "JetBrains Mono", "Georgia", "Arial"
 const SAMPLE_PROFILES = [
   {
     id: "sample-1",
-    label: "Aafthab Rahman (No Roll Number)",
+    label: "Aafthab Rahman · Staff / Faculty",
     values: {
       attendee_name: "Aafthab Rahman",
-      program_dept_year: "UG · BCA · 3rd Year",
+      program_dept_year: "Teacher / Faculty · BCA",
       register_no: "",
       competition_tier: "Coding Contest (Solo)",
     },
@@ -139,7 +145,8 @@ export function TemplateBuilderPanel({
   const [selectedKey, setSelectedKey] = useState<string | null>("attendee_name");
   const [sampleId, setSampleId] = useState(SAMPLE_PROFILES[0].id);
   const [zoomMode, setZoomMode] = useState<"fit" | 0.5 | 0.75 | 1>(1);
-  const [viewportWidth, setViewportWidth] = useState<number>(0);
+  const [availableViewportWidth, setAvailableViewportWidth] = useState<number>(0);
+  const [activeDragKey, setActiveDragKey] = useState<string | null>(null);
   const [snapToGrid, setSnapToGrid] = useState(true);
 
   const [loading, setLoading] = useState(true);
@@ -147,6 +154,10 @@ export function TemplateBuilderPanel({
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [savedSnapshot, setSavedSnapshot] = useState<{
+    ticket: string;
+    cert: string;
+  } | null>(null);
 
   const dragState = useRef<{
     key: string;
@@ -180,6 +191,10 @@ export function TemplateBuilderPanel({
       .get(eventId)
       .then((res) => {
         setData(res);
+        setSavedSnapshot({
+          ticket: JSON.stringify(res.ticket_config_json),
+          cert: JSON.stringify(res.cert_config_json),
+        });
       })
       .catch((err) => {
         setError(err instanceof ApiError ? err.message : "Could not load templates.");
@@ -207,7 +222,12 @@ export function TemplateBuilderPanel({
   useEffect(() => {
     const el = canvasViewportRef.current;
     if (!el) return;
-    const measure = () => setViewportWidth(el.clientWidth);
+    const measure = () => {
+      const cs = window.getComputedStyle(el);
+      const padX =
+        (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      setAvailableViewportWidth(Math.max(0, el.clientWidth - padX));
+    };
     measure();
     if (typeof ResizeObserver === "undefined") {
       window.addEventListener("resize", measure);
@@ -216,22 +236,26 @@ export function TemplateBuilderPanel({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeConfig?.width]);
+  }, [loading, activeConfig?.width]);
 
-  const zoom =
-    zoomMode === "fit"
-      ? (() => {
-          if (!activeConfig) return 0.5;
-          if (!viewportWidth) return 0.5;
-          const pad = viewportWidth < 640 ? 32 : 48;
-          const available = Math.max(200, viewportWidth - pad);
-          return Math.min(1, Math.max(0.35, Math.floor((available / activeConfig.width) * 100) / 100));
-        })()
-      : zoomMode;
+  const fitScale =
+    activeConfig && availableViewportWidth > 0
+      ? Math.min(1, availableViewportWidth / activeConfig.width)
+      : 1;
+  const zoom = zoomMode === "fit" ? fitScale : zoomMode;
 
   const isPdfBg = Boolean(activeBgUrl && /\.pdf(\?|$)/i.test(activeBgUrl));
 
+  const isTicketDirty = Boolean(
+    data && savedSnapshot && JSON.stringify(data.ticket_config_json) !== savedSnapshot.ticket
+  );
+  const isCertDirty = Boolean(
+    data && savedSnapshot && JSON.stringify(data.cert_config_json) !== savedSnapshot.cert
+  );
+  const isDirty = isTicketDirty || isCertDirty;
+
   const updateActiveConfig = (updater: (cfg: TemplateConfig) => TemplateConfig) => {
+    setNotice(null);
     setData((prev) => {
       if (!prev) return prev;
       if (kind === "ticket") {
@@ -317,6 +341,7 @@ export function TemplateBuilderPanel({
       origX: field.x,
       origY: field.y,
     };
+    setActiveDragKey(field.key);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -329,6 +354,7 @@ export function TemplateBuilderPanel({
     e.preventDefault();
     dragState.current = null;
     setSelectedKey(field.key);
+    setActiveDragKey(field.key);
     if (!activeConfig || !canvasRef.current) return;
 
     const canvasRect = canvasRef.current.getBoundingClientRect();
@@ -463,14 +489,17 @@ export function TemplateBuilderPanel({
       nextX = Math.round(nextX / 10) * 10;
       nextY = Math.round(nextY / 10) * 10;
     }
+    const minFieldY =
+      kind === "ticket" && !activeBgUrl && !isPdfBg ? 36 : 0;
     nextX = Math.max(0, Math.min(activeConfig.width, nextX));
-    nextY = Math.max(0, Math.min(activeConfig.height, nextY));
+    nextY = Math.max(minFieldY, Math.min(activeConfig.height, nextY));
     updateField(state.key, { x: nextX, y: nextY });
   };
 
   const handlePointerUp = () => {
     dragState.current = null;
     resizeState.current = null;
+    setActiveDragKey(null);
   };
 
   const handleSave = async () => {
@@ -486,6 +515,10 @@ export function TemplateBuilderPanel({
         cert_config_json: data.cert_config_json,
       });
       setData(updated);
+      setSavedSnapshot({
+        ticket: JSON.stringify(updated.ticket_config_json),
+        cert: JSON.stringify(updated.cert_config_json),
+      });
       setNotice("Template layout saved.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save template.");
@@ -560,36 +593,29 @@ export function TemplateBuilderPanel({
 
   const handlePrintSample = () => {
     if (!activeConfig) return;
-    const win = window.open("", "_blank", "width=900,height=650");
+    const win = window.open("", "_blank", "width=960,height=680");
     if (!win) return;
-    const fieldsHtml = activeConfig.fields
-      .filter((f) => f.enabled)
-      .map((f) => {
-        const val = resolvedValues[f.key] ?? f.placeholder ?? f.label;
-        if (!val && f.key === "register_no") return "";
-        const transform =
-          f.align === "center"
-            ? "translateX(-50%)"
-            : f.align === "right"
-              ? "translateX(-100%)"
-              : "none";
-        const qrBoxSize = resolveQrSize(f);
-        return `<div style="position:absolute;left:${f.x}px;top:${f.y}px;transform:${transform};font-family:'${f.fontFamily}',sans-serif;font-size:${f.fontSize}px;font-weight:${f.fontWeight};color:${f.color};text-align:${f.align};white-space:nowrap;">${
-          f.key === "qr_code"
-            ? `<div style="width:${qrBoxSize}px;height:${qrBoxSize}px;display:flex;align-items:center;justify-content:center;border:1px solid #93C5FD;background:#FFFFFF;font-size:11px;font-family:monospace;">[QR PASS]</div>`
-            : val
-        }</div>`;
-      })
-      .join("");
-    win.document.write(`
-      <!doctype html><html><head><title>${BRAND.name} ${kind} Preview</title></head>
-      <body style="margin:24px;display:flex;justify-content:center;background:#EAF2FF;">
-        <div style="position:relative;width:${activeConfig.width}px;height:${activeConfig.height}px;background:#F8FBFF;border:2px solid #93C5FD;overflow:hidden;${
-          activeBgUrl && !isPdfBg ? `background-image:url('${activeBgUrl}');background-size:cover;background-position:center;` : ""
-        }">${fieldsHtml}</div>
-        <script>window.onload=()=>window.print();</script>
-      </body></html>
-    `);
+    const qrSvgEl = canvasRef.current?.querySelector('[data-qr-svg="true"] svg');
+    let qrSvgMarkup: string | null = null;
+    if (qrSvgEl) {
+      const cloned = qrSvgEl.cloneNode(true) as SVGElement;
+      if (!cloned.getAttribute("xmlns")) {
+        cloned.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      }
+      cloned.setAttribute("width", "100%");
+      cloned.setAttribute("height", "100%");
+      qrSvgMarkup = new XMLSerializer().serializeToString(cloned);
+    }
+    const html = buildSamplePrintDocumentHtml({
+      kind,
+      config: activeConfig,
+      bgUrl: activeBgUrl,
+      isPdfBg,
+      resolvedValues,
+      qrSvgMarkup,
+      brandName: BRAND.name,
+    });
+    win.document.write(html);
     win.document.close();
   };
 
@@ -601,12 +627,29 @@ export function TemplateBuilderPanel({
     );
   }
 
-  const presetClasses =
-    activeConfig.preset === "collegiate"
-      ? "border-2 border-border-strong bg-surface"
-      : activeConfig.preset === "classic"
-        ? "border-2 border-primary/40 bg-surface-canvas"
-        : "border border-border-subtle bg-white";
+  const activePalette = PRESET_PALETTES[kind][activeConfig.preset];
+  const hasImageBg = Boolean(activeBgUrl && !isPdfBg);
+  const presetArtworkSvg =
+    !hasImageBg || activeConfig.showPresetOverlay
+      ? buildPresetArtworkSvg({
+          kind,
+          preset: activeConfig.preset,
+          width: activeConfig.width,
+          height: activeConfig.height,
+          overlayOnly: hasImageBg,
+          idPrefix: `${hasImageBg ? "live-overlay" : "live"}-${kind}`,
+        })
+      : null;
+  const chromeLabels = hasImageBg
+    ? []
+    : getPresetChromeLabels(
+        kind,
+        activeConfig.preset,
+        activeConfig.width,
+        activeConfig.height,
+        BRAND.name
+      );
+  const ticketHeaderSafeTop = kind === "ticket" && !hasImageBg && !isPdfBg ? 36 : 0;
 
   return (
     <div className="flex flex-col gap-4">
@@ -659,14 +702,22 @@ export function TemplateBuilderPanel({
                 <Mail className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Test Email</span>
               </button>
+              {!readOnly && isDirty && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-status-warning-bg text-status-warning font-label text-[11px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-status-warning" aria-hidden="true" />
+                  <span className="hidden sm:inline">Unsaved changes</span>
+                </span>
+              )}
               <button
                 type="button"
                 disabled={saving}
                 onClick={handleSave}
-                className="h-8 px-3.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-60 transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+                className={`h-8 px-3.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-60 transition-all duration-150 active:scale-[0.98] hover:-translate-y-px ${
+                  isDirty ? "ring-2 ring-primary/35 ring-offset-1 ring-offset-surface" : ""
+                }`}
               >
                 <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{saving ? "Saving..." : "Save"}</span>
+                <span>{saving ? "Saving..." : isDirty ? "Save*" : "Save"}</span>
               </button>
             </>
           )}
@@ -696,141 +747,206 @@ export function TemplateBuilderPanel({
         className="grid grid-cols-1 lg:grid-cols-[65fr_35fr] gap-5 items-start"
       >
         {/* Left: Live Dotted-Grid Canvas */}
-        <div className="glass-panel rounded-md overflow-hidden flex flex-col">
+        <div className="glass-panel rounded-md overflow-hidden flex flex-col min-w-0">
           <div
             ref={canvasViewportRef}
             onPointerDown={handleCanvasBackgroundPointerDown}
-            className="p-4 sm:p-6 bg-surface-subtle/60 flex items-center overflow-x-auto min-h-[260px] sm:min-h-[440px]"
+            className={`p-3 sm:p-6 bg-surface-subtle/60 flex items-center min-w-0 min-h-0 sm:min-h-[440px] ${
+              zoomMode === "fit" ? "overflow-hidden" : "overflow-x-auto overflow-y-hidden"
+            }`}
             style={{
               backgroundImage: "radial-gradient(#93C5FD 1px, transparent 1px)",
               backgroundSize: "16px 16px",
             }}
           >
+            {/* Explicit scaled layout wrapper prevents clipping and dead scroll space */}
             <div
-              ref={canvasRef}
-              onPointerDown={handleCanvasBackgroundPointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
               style={{
                 width: activeConfig.width * zoom,
                 height: activeConfig.height * zoom,
-                position: "relative",
-                flexShrink: 0,
-                backgroundImage:
-                  activeBgUrl && !isPdfBg ? `url(${activeBgUrl})` : undefined,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
               }}
-              className={`mx-auto rounded-sm overflow-hidden select-none shadow-[0_12px_32px_rgba(29,78,216,0.12)] ${presetClasses}`}
+              className="mx-auto relative shrink-0"
             >
-              {/* Decorative Preset Frame */}
-              {activeConfig.preset === "collegiate" && !activeBgUrl && (
-                <div className="absolute inset-3 border border-primary/25 pointer-events-none" />
-              )}
-              {activeConfig.preset === "classic" && !activeBgUrl && (
-                <div className="absolute inset-2 border-4 border-double border-primary/25 pointer-events-none" />
-              )}
-              {isPdfBg && (
-                <div className="absolute inset-0 flex items-center justify-center bg-surface/60 text-on-surface-muted font-body text-body-sm gap-2 pointer-events-none">
-                  <FileText className="w-5 h-5 text-primary" />
-                  <span>PDF background uploaded (renders on export)</span>
-                </div>
-              )}
+              <div
+                ref={canvasRef}
+                onPointerDown={handleCanvasBackgroundPointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                style={{
+                  width: activeConfig.width,
+                  height: activeConfig.height,
+                  transform: `scale(${zoom})`,
+                  transformOrigin: "top left",
+                  position: "relative",
+                  backgroundColor: activePalette.backgroundColor,
+                }}
+                className="rounded-sm overflow-hidden select-none shadow-[0_12px_32px_rgba(15,23,42,0.12)]"
+              >
+                {/* Custom uploaded background image base layer */}
+                {hasImageBg && activeBgUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={activeBgUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                  />
+                )}
 
-              {/* Subtle Brand Header on Empty Preset */}
-              {!activeBgUrl && (
-                <div className="absolute top-4 left-6 pointer-events-none">
-                  <span className="font-label text-[10px] tracking-wider uppercase text-primary">
-                    {BRAND.name} · {kind === "ticket" ? "Entry Pass" : "Certificate"}
-                  </span>
-                </div>
-              )}
+                {/* Preset artwork SVG (full layer when no custom image, or subtle frame overlay when toggled on) */}
+                {presetArtworkSvg && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full pointer-events-none select-none"
+                    dangerouslySetInnerHTML={{ __html: presetArtworkSvg }}
+                  />
+                )}
 
-              {/* Draggable Dynamic Fields */}
-              {activeConfig.fields
-                .filter((field) => field.enabled)
-                .map((field) => {
-                  const rawVal = resolvedValues[field.key] ?? field.placeholder ?? field.label;
-                  const hiddenEmptyReg = field.key === "register_no" && !rawVal;
-                  const isSelected = selectedKey === field.key;
-                  const transform =
-                    field.align === "center"
-                      ? "translateX(-50%)"
-                      : field.align === "right"
-                        ? "translateX(-100%)"
-                        : "none";
+                {isPdfBg && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-surface/60 text-on-surface-muted font-body text-body-sm gap-2 pointer-events-none">
+                    <FileText className="w-5 h-5 text-primary" />
+                    <span>PDF background uploaded (renders on export)</span>
+                  </div>
+                )}
 
-                  return (
-                    <div
-                      key={field.key}
-                      onPointerDown={(e) => handlePointerDown(e, field)}
-                      style={{
-                        position: "absolute",
-                        left: field.x * zoom,
-                        top: field.y * zoom,
-                        transform,
-                        fontFamily: `"${field.fontFamily}", sans-serif`,
-                        fontSize: field.fontSize * zoom,
-                        fontWeight: field.fontWeight,
-                        color: field.color,
-                        textAlign: field.align,
-                        touchAction: "none",
-                      }}
-                      className={`${readOnly ? "cursor-default" : "cursor-move"} px-2 py-0.5 rounded-sm transition-shadow ${
-                        isSelected
-                          ? "border-[1.5px] border-primary bg-primary-container/25 z-20"
-                          : "border border-dashed border-transparent hover:border-border-strong z-10"
-                      } ${hiddenEmptyReg ? "opacity-45" : ""}`}
-                    >
-                      {isSelected && (
-                        <>
-                          <span className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-sm bg-on-surface text-surface font-mono text-[9px] whitespace-nowrap pointer-events-none">
-                            {field.label} · X:{field.x} Y:{field.y} ·{" "}
-                            {field.key === "qr_code"
-                              ? `${resolveQrSize(field)}px`
-                              : `${field.fontSize}px`}
-                          </span>
-                          {!readOnly &&
-                            RESIZE_HANDLES.map((handle) => (
-                              <span
-                                key={handle.corner}
-                                role="slider"
-                                aria-label={handle.label}
-                                aria-valuenow={
-                                  field.key === "qr_code"
-                                    ? resolveQrSize(field)
-                                    : field.fontSize
-                                }
-                                aria-valuemin={
-                                  field.key === "qr_code" ? MIN_QR_SIZE : MIN_FONT_SIZE
-                                }
-                                aria-valuemax={
-                                  field.key === "qr_code" ? MAX_QR_SIZE : MAX_FONT_SIZE
-                                }
-                                onPointerDown={(e) =>
-                                  handleResizePointerDown(e, field, handle.corner)
-                                }
-                                className={`absolute ${handle.className} w-2.5 h-2.5 bg-surface border-[1.5px] border-primary z-30 touch-none before:content-[''] before:absolute before:-inset-1.5`}
-                              />
-                            ))}
-                        </>
-                      )}
-                      {field.key === "qr_code" ? (
-                        <div className="p-1.5 bg-white border border-border-subtle rounded">
-                          <QRCodeSVG
-                            value={`SAMPLE-${eventId}`}
-                            size={Math.round(resolveQrSize(field) * zoom)}
-                          />
+                {/* Dedicated non-interactive header/chrome slot separated from draggable fields */}
+                {chromeLabels.length > 0 && (
+                  <div
+                    data-layer="template-header-slot"
+                    aria-hidden="true"
+                    className="absolute inset-0 pointer-events-none select-none z-10 overflow-hidden"
+                  >
+                    {chromeLabels.map((label) => {
+                      const labelTransform =
+                        label.align === "center"
+                          ? "translateX(-50%)"
+                          : label.align === "right"
+                            ? "translateX(-100%)"
+                            : "none";
+                      return (
+                        <div
+                          key={label.id}
+                          className="absolute whitespace-nowrap leading-tight"
+                          style={{
+                            left: label.x,
+                            top: label.y,
+                            transform: labelTransform,
+                            fontFamily: `"${label.fontFamily}", sans-serif`,
+                            fontSize: label.fontSize,
+                            fontWeight: label.fontWeight,
+                            fontStyle: label.fontStyle || "normal",
+                            color: label.color,
+                            textAlign: label.align,
+                            letterSpacing: label.letterSpacing,
+                          }}
+                        >
+                          {label.text}
                         </div>
-                      ) : hiddenEmptyReg ? (
-                        <span className="text-[11px] font-mono">(auto-hidden if empty)</span>
-                      ) : (
-                        <span className="whitespace-nowrap">{rawVal}</span>
-                      )}
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Separate Draggable Dynamic Fields Layer */}
+                <div
+                  data-layer="template-fields-layer"
+                  className="absolute inset-0 z-20 pointer-events-none"
+                >
+                  {activeConfig.fields
+                    .filter((field) => field.enabled)
+                    .map((field) => {
+                      const rawVal = resolvedValues[field.key] ?? field.placeholder ?? field.label;
+                      const hiddenEmptyReg = field.key === "register_no" && !String(rawVal || "").trim();
+                      const isSelected = selectedKey === field.key;
+                      if (hiddenEmptyReg && !isSelected) return null;
+                      const isDraggingThis = activeDragKey === field.key;
+                      const transform =
+                        field.align === "center"
+                          ? "translateX(-50%)"
+                          : field.align === "right"
+                            ? "translateX(-100%)"
+                            : "none";
+                      const safeTop = Math.max(field.y, ticketHeaderSafeTop);
+
+                      return (
+                        <div
+                          key={field.key}
+                          onPointerDown={(e) => handlePointerDown(e, field)}
+                          style={{
+                            position: "absolute",
+                            left: field.x,
+                            top: safeTop,
+                            transform,
+                            fontFamily: `"${field.fontFamily}", sans-serif`,
+                            fontSize: field.fontSize,
+                            fontWeight: field.fontWeight,
+                            color: field.color,
+                            textAlign: field.align,
+                            touchAction: isDraggingThis ? "none" : "auto",
+                          }}
+                          className={`pointer-events-auto ${readOnly ? "cursor-default" : "cursor-move"} px-2 py-0.5 rounded-sm transition-shadow ${
+                            isSelected
+                              ? "border-[1.5px] border-primary bg-primary-container/25 z-20"
+                              : "border border-dashed border-transparent hover:border-border-strong z-10"
+                          } ${hiddenEmptyReg ? "opacity-45" : ""}`}
+                        >
+                          {isSelected && (
+                            <>
+                              <span className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-sm bg-on-surface text-surface font-mono text-[9px] whitespace-nowrap pointer-events-none">
+                                {field.label} · X:{field.x} Y:{field.y} ·{" "}
+                                {field.key === "qr_code"
+                                  ? `${resolveQrSize(field)}px`
+                                  : `${field.fontSize}px`}
+                              </span>
+                              {!readOnly &&
+                                RESIZE_HANDLES.map((handle) => (
+                                  <span
+                                    key={handle.corner}
+                                    role="slider"
+                                    aria-label={handle.label}
+                                    aria-valuenow={
+                                      field.key === "qr_code"
+                                        ? resolveQrSize(field)
+                                        : field.fontSize
+                                    }
+                                    aria-valuemin={
+                                      field.key === "qr_code" ? MIN_QR_SIZE : MIN_FONT_SIZE
+                                    }
+                                    aria-valuemax={
+                                      field.key === "qr_code" ? MAX_QR_SIZE : MAX_FONT_SIZE
+                                    }
+                                    onPointerDown={(e) =>
+                                      handleResizePointerDown(e, field, handle.corner)
+                                    }
+                                    className={`absolute ${handle.className} w-2.5 h-2.5 bg-surface border-[1.5px] border-primary z-30 before:content-[''] before:absolute before:-inset-1.5`}
+                                    style={{
+                                      touchAction: isDraggingThis ? "none" : "auto",
+                                    }}
+                                  />
+                                ))}
+                            </>
+                          )}
+                          {field.key === "qr_code" ? (
+                            <div
+                              data-qr-svg="true"
+                              className="p-1.5 bg-white border border-border-subtle rounded"
+                            >
+                              <QRCodeSVG
+                                value={`SAMPLE-${eventId}`}
+                                size={resolveQrSize(field)}
+                              />
+                            </div>
+                          ) : hiddenEmptyReg ? (
+                            <span className="text-[11px] font-mono">(auto-hidden if empty)</span>
+                          ) : (
+                            <span className="whitespace-nowrap">{rawVal}</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -876,21 +992,50 @@ export function TemplateBuilderPanel({
           <div className="flex flex-col gap-2.5">
             <h3 className="font-headline text-label-lg text-on-surface">Background Artwork</h3>
             <div className="grid grid-cols-3 gap-2">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  disabled={readOnly}
-                  onClick={() => updateActiveConfig((cfg) => ({ ...cfg, preset: p.id }))}
-                  className={`h-10 rounded font-label text-[11px] transition-colors disabled:opacity-70 disabled:cursor-not-allowed ${
-                    activeConfig.preset === p.id
-                      ? "border-2 border-primary bg-primary-container/50 text-primary font-semibold"
-                      : "border border-border-subtle bg-surface/70 text-on-surface-secondary hover:border-border-strong"
-                  }`}
-                >
-                  {p.label}
-                </button>
-              ))}
+              {PRESETS.map((p) => {
+                const sw = PRESET_PALETTES[kind][p.id];
+                const isActive = activeConfig.preset === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={readOnly}
+                    aria-pressed={isActive}
+                    onClick={() =>
+                      updateActiveConfig((cfg) => ({
+                        ...cfg,
+                        preset: p.id,
+                        background_color: sw.backgroundColor,
+                        accent_color: sw.accentColor,
+                      }))
+                    }
+                    className={`h-11 px-1.5 rounded font-label text-[11px] flex flex-col items-center justify-center gap-1 transition-colors disabled:opacity-70 disabled:cursor-not-allowed ${
+                      isActive
+                        ? "border-2 border-primary bg-primary-container/50 text-primary font-semibold"
+                        : "border border-border-subtle bg-surface/70 text-on-surface-secondary hover:border-border-strong"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-8 h-1.5 rounded-full overflow-hidden flex border border-black/10"
+                    >
+                      <span
+                        className="flex-1"
+                        style={{ backgroundColor: sw.accentColor }}
+                      />
+                      <span
+                        className="flex-1"
+                        style={{ backgroundColor: sw.secondaryColor }}
+                      />
+                      <span
+                        className="flex-1"
+                        style={{ backgroundColor: sw.backgroundColor }}
+                      />
+                    </span>
+                    <span>{p.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {!readOnly && (
@@ -924,40 +1069,61 @@ export function TemplateBuilderPanel({
             )}
 
             {activeBgUrl && (
-              <div className="border border-border-subtle rounded bg-surface/70 p-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  {isPdfBg ? (
-                    <FileText className="w-6 h-6 text-primary shrink-0" />
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={activeBgUrl}
-                      alt="Uploaded background"
-                      className="w-9 h-6 rounded-sm object-cover border border-border-subtle shrink-0"
-                    />
-                  )}
-                  <span className="font-mono text-[11px] text-on-surface truncate">
-                    Custom artwork
-                  </span>
-                </div>
-                {!readOnly && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="font-label text-[11px] text-primary hover:underline"
-                    >
-                      Replace
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRemoveBg}
-                      className="font-label text-[11px] text-status-danger hover:underline"
-                    >
-                      Remove
-                    </button>
+              <div className="flex flex-col gap-2">
+                <div className="border border-border-subtle rounded bg-surface/70 p-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {isPdfBg ? (
+                      <FileText className="w-6 h-6 text-primary shrink-0" />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={activeBgUrl}
+                        alt="Uploaded background"
+                        className="w-9 h-6 rounded-sm object-cover border border-border-subtle shrink-0"
+                      />
+                    )}
+                    <span className="font-mono text-[11px] text-on-surface truncate">
+                      Custom artwork
+                    </span>
                   </div>
-                )}
+                  {!readOnly && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="font-label text-[11px] text-primary hover:underline"
+                      >
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRemoveBg}
+                        className="font-label text-[11px] text-status-danger hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <label
+                  className={`inline-flex items-center gap-2 px-1 font-label text-[11px] text-on-surface-secondary ${
+                    readOnly ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeConfig.showPresetOverlay)}
+                    disabled={readOnly}
+                    onChange={(e) =>
+                      updateActiveConfig((cfg) => ({
+                        ...cfg,
+                        showPresetOverlay: e.target.checked,
+                      }))
+                    }
+                    className="rounded border-border-strong text-primary focus:ring-primary"
+                  />
+                  <span>Subtle preset frame overlay</span>
+                </label>
               </div>
             )}
           </div>

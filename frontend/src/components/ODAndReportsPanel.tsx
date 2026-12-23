@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
+import { formatOptionalRollNumber } from "@/lib/accountSignup";
 import {
   ApiError,
   certificatesApi,
@@ -382,7 +383,7 @@ export function ODAndReportsPanel({
                                     {stu.full_name}
                                   </td>
                                   <td className="py-2 px-3 font-mono text-mono-sm text-on-surface-secondary">
-                                    {stu.register_no || "—"}
+                                    {formatOptionalRollNumber(stu.register_no)}
                                   </td>
                                   <td className="py-2 px-3 text-on-surface-muted text-right">
                                     {stu.ticket_name || "General"}

@@ -8,7 +8,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError
 from django.db.models import Q
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -19,6 +19,7 @@ from ninja_jwt.exceptions import TokenError
 from ninja_jwt.tokens import RefreshToken
 
 from config.permissions import (
+    get_account_provisioning_scope,
     get_actor_grantable_permissions,
     get_effective_permissions,
     get_role_management_scope,
@@ -28,14 +29,15 @@ from config.permissions import (
 )
 from config.upload_policy import AVATAR_IMAGE_MAX_BYTES
 from core.models import (
+    AccountType,
     BaseRole,
     Community,
     CommunityKind,
     EventCollaborator,
     Profile,
+    StaffDesignation,
     UserRole,
 )
-from core.services.bootstrap import assign_default_student_role
 from core.services.media_validation import (
     read_uploaded_file_bytes,
     validate_image_upload,
@@ -54,7 +56,6 @@ from core.schemas import (
     ProfileOut,
     ProfileUpdateIn,
     ResetPasswordIn,
-    SignupIn,
     TokenRefreshIn,
     TokenRefreshOut,
     UserRoleOut,
@@ -63,6 +64,15 @@ from core.schemas import (
 logger = logging.getLogger(__name__)
 
 router = Router(tags=["Auth"])
+
+FORBIDDEN_SELF_ASSIGN_VALUES: frozenset[str] = frozenset(
+    {"admin", "super_admin", "superadmin", "administrator"}
+)
+ALLOWED_STAFF_DESIGNATION_TO_ROLE: dict[str, tuple[str, str]] = {
+    StaffDesignation.TEACHER: (BaseRole.TEACHER, "teacher"),
+    StaffDesignation.HOD: (BaseRole.HOD, "hod"),
+    StaffDesignation.PRINCIPAL: (BaseRole.PRINCIPAL, "principal"),
+}
 
 
 def _resolve_department(department_id=None, department_name: str | None = None) -> tuple[Community | None, str]:
@@ -99,6 +109,7 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         for a in assignments
     ]
     role_scope = get_role_management_scope(user)
+    provisioning_scope = get_account_provisioning_scope(user)
     max_rank = get_user_max_role_rank(user)
     effective_perms = get_effective_permissions(user, community_id=user.department_id)
     if role_scope["can_manage_roles"]:
@@ -113,6 +124,9 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         email=user.email,
         phone=user.phone,
         avatar_url=user.avatar_url,
+        account_type=user.account_type,
+        designation=user.designation,
+        staff_id=user.staff_id,
         program_level=user.program_level,
         department_id=user.department_id,
         department_name=user.department_name or (user.department.name if user.department_id else ""),
@@ -123,6 +137,11 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         can_manage_roles=bool(role_scope["can_manage_roles"]),
         can_manage_roles_globally=bool(role_scope["is_global"]),
         manageable_role_community_ids=sorted(role_scope["community_ids"], key=str),
+        can_create_accounts=bool(provisioning_scope["can_create_accounts"]),
+        creatable_account_roles=list(provisioning_scope["allowed_roles"]),
+        account_creation_department_ids=sorted(
+            provisioning_scope["department_ids"], key=str
+        ),
         max_role_rank=max_rank,
         academic_label=user.academic_label,
         roles=roles_out,
@@ -141,92 +160,15 @@ def _issue_tokens(user: Profile, linked_count: int = 0) -> AuthTokenOut:
     )
 
 
-@router.post(
-    "/signup",
-    response={201: AuthTokenOut, 400: MessageOut, 403: MessageOut, 409: MessageOut, 413: MessageOut},
-)
-def signup(request, payload: SignupIn):
-    """Open student registration (PRD Section 29 default: no hard domain block)."""
-    allowed_domains = getattr(settings, "ALLOWED_SIGNUP_DOMAINS", [])
-    if not getattr(settings, "ALLOW_OPEN_SIGNUP", True) and allowed_domains:
-        domain = payload.email.split("@")[-1].lower()
-        if domain not in allowed_domains:
-            return 403, {"detail": f"Signup is restricted to: {', '.join(allowed_domains)}."}
-
-    if Profile.objects.filter(email__iexact=payload.email).exists():
-        return 409, {"detail": "An account with this email already exists."}
-
-    if not payload.register_no:
-        return 400, {"detail": "Roll number is required."}
-
-    if Profile.objects.filter(register_no__iexact=payload.register_no).exists():
-        return 409, {"detail": "This roll number is already linked to another account."}
-
-    dept_obj, dept_name = _resolve_department(payload.department_id, payload.department)
-    avatar_url, validated_avatar = validate_image_url(
-        payload.avatar_url,
-        field_label="Profile photo",
-        allow_data_uri=True,
-        max_bytes=AVATAR_IMAGE_MAX_BYTES,
-    )
-
-    try:
-        with transaction.atomic():
-            user = Profile(
-                full_name=payload.full_name,
-                email=payload.email,
-                phone=payload.phone,
-                avatar_url=None,
-                program_level=payload.program_level,
-                department=dept_obj,
-                department_name=dept_name,
-                year_of_study=payload.year_of_study,
-                register_no=payload.register_no,
-                base_role=BaseRole.STUDENT,
-            )
-            if validated_avatar is not None:
-                try:
-                    persisted_url, storage_backend = persist_profile_avatar(
-                        user_id=user.id,
-                        validated=validated_avatar,
-                    )
-                except SupabaseStorageError as exc:
-                    logger.error(
-                        "Avatar upload failed during signup: user_id=%s status=%s bucket=%s object_key=%s detail=%s",
-                        user.id,
-                        exc.http_status,
-                        exc.bucket,
-                        exc.object_path,
-                        exc.error_detail,
-                    )
-                    raise
-                if storage_backend == "database" and is_supabase_storage_configured():
-                    logger.warning(
-                        "Signup avatar persisted via database fallback (user_id=%s content_type=%s)",
-                        user.id,
-                        validated_avatar.content_type,
-                    )
-                user.avatar_url = persisted_url
-            else:
-                user.avatar_url = avatar_url
-            user.set_password(payload.password)
-            user.full_clean(exclude=["password"])
-            user.save()
-
-            # Auto-assign built-in student role (scoped to matched department, else global)
-            assign_default_student_role(user, department=dept_obj)
-
-            # Auto-link any pending pre-signup event collaborator invites matching email
-            linked_count = EventCollaborator.objects.filter(
-                email__iexact=user.email,
-                user__isnull=True,
-            ).update(user=user)
-    except DjangoValidationError as exc:
-        raise HttpError(400, "; ".join(exc.messages))
-    except IntegrityError:
-        return 409, {"detail": "Account with this email or roll number already exists."}
-
-    return 201, _issue_tokens(user, linked_count=linked_count)
+@router.post("/signup", response={403: MessageOut})
+def signup(request):
+    """Public self-registration is disabled; accounts must be provisioned by HOD, Principal, or Admin."""
+    return 403, {
+        "detail": (
+            "Public self-registration is disabled. Contact your Department HOD, "
+            "Principal, or Admin to create an account."
+        )
+    }
 
 
 @router.post("/login", response={200: AuthTokenOut, 401: MessageOut})
@@ -349,12 +291,23 @@ def get_me(request):
 
 @router.patch(
     "/me",
-    response={200: ProfileOut, 400: MessageOut, 409: MessageOut, 413: MessageOut},
+    response={200: ProfileOut, 400: MessageOut, 403: MessageOut, 409: MessageOut, 413: MessageOut},
     auth=JWTAuth(),
 )
 def update_me(request, payload: ProfileUpdateIn):
     user: Profile = request.auth
     data = payload.model_dump(exclude_unset=True)
+
+    for candidate in (data.get("account_type"), data.get("designation")):
+        if candidate and candidate in FORBIDDEN_SELF_ASSIGN_VALUES:
+            return 403, {"detail": "Admin or Super Admin cannot be self-assigned."}
+
+    if "account_type" in data and data["account_type"] is not None:
+        if data["account_type"] not in (AccountType.STUDENT, AccountType.STAFF):
+            return 400, {"detail": "Account type must be either 'student' or 'staff'."}
+        user.account_type = data["account_type"]
+
+    effective_account_type = user.account_type
 
     if "full_name" in data and data["full_name"] is not None:
         user.full_name = data["full_name"].strip()
@@ -392,10 +345,7 @@ def update_me(request, payload: ProfileUpdateIn):
             user.avatar_url = persisted_url
         else:
             user.avatar_url = avatar_url
-    if "program_level" in data:
-        user.program_level = data["program_level"]
-    if "year_of_study" in data:
-        user.year_of_study = data["year_of_study"]
+
     if "department_id" in data or "department" in data:
         dept_obj, dept_name = _resolve_department(
             data.get("department_id"),
@@ -403,13 +353,60 @@ def update_me(request, payload: ProfileUpdateIn):
         )
         user.department = dept_obj
         user.department_name = dept_name
-    if "register_no" in data:
-        reg = data["register_no"]
-        if not reg:
-            return 400, {"detail": "Roll number is required."}
-        if Profile.objects.filter(register_no__iexact=reg).exclude(id=user.id).exists():
-            return 409, {"detail": "This roll number is already linked to another account."}
-        user.register_no = reg
+
+    if effective_account_type == AccountType.STAFF:
+        if "designation" in data:
+            desig = data["designation"]
+            if desig is not None and desig not in ALLOWED_STAFF_DESIGNATION_TO_ROLE:
+                return 400, {
+                    "detail": "Designation must be Teacher / Faculty (teacher), HOD (hod), or Principal (principal)."
+                }
+            user.designation = desig
+        if "staff_id" in data:
+            sid = data["staff_id"]
+            if sid and Profile.objects.filter(staff_id__iexact=sid).exclude(id=user.id).exists():
+                return 409, {"detail": "This Staff ID is already linked to another account."}
+            user.staff_id = sid
+        # Student-only fields are optional/nullable for staff
+        if "program_level" in data:
+            user.program_level = data["program_level"]
+        if "year_of_study" in data:
+            user.year_of_study = data["year_of_study"]
+        if "register_no" in data:
+            reg = data["register_no"]
+            if reg and Profile.objects.filter(register_no__iexact=reg).exclude(id=user.id).exists():
+                return 409, {"detail": "This roll number is already linked to another account."}
+            user.register_no = reg
+        if "account_type" in data and data["account_type"] == AccountType.STAFF:
+            # Clear stale student-only fields when switching from student to staff
+            if "program_level" not in data:
+                user.program_level = None
+            if "year_of_study" not in data:
+                user.year_of_study = None
+            if "register_no" not in data:
+                user.register_no = None
+    else:
+        user.designation = None
+        if "staff_id" in data:
+            user.staff_id = None
+        if "program_level" in data:
+            user.program_level = data["program_level"]
+        if "year_of_study" in data:
+            user.year_of_study = data["year_of_study"]
+        if "register_no" in data:
+            reg = data["register_no"]
+            if not reg:
+                return 400, {"detail": "Roll number is required for student accounts."}
+            if Profile.objects.filter(register_no__iexact=reg).exclude(id=user.id).exists():
+                return 409, {"detail": "This roll number is already linked to another account."}
+            user.register_no = reg
+        if "account_type" in data and data["account_type"] == AccountType.STUDENT:
+            if not user.register_no:
+                return 400, {"detail": "Roll number is required for student accounts."}
+            if not user.program_level:
+                return 400, {"detail": "Program (UG or PG) is required for student accounts."}
+            if user.year_of_study is None:
+                return 400, {"detail": "Year of study is required for student accounts."}
 
     try:
         user.full_clean(exclude=["password"])

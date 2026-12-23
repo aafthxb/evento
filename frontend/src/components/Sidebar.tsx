@@ -13,6 +13,7 @@ import {
   Shield,
   Ticket,
   UserCircle2,
+  UserPlus,
   Users,
 } from "lucide-react";
 
@@ -20,6 +21,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { BRAND } from "@/config/brand";
 import type { Profile } from "@/lib/api";
 import {
+  canCreateAccounts,
   canManageCommunities,
   canManageRoles,
   canViewAuditLogs,
@@ -42,6 +44,12 @@ const PRIMARY_NAV: NavItem[] = [
 const ORGANIZER_NAV: NavItem[] = [
   { href: "/manage", label: "Managed Events", icon: CalendarCheck },
 ];
+
+const CREATE_ACCOUNT_ADMIN_NAV_ITEM: NavItem = {
+  href: "/admin/accounts",
+  label: "Create Account",
+  icon: UserPlus,
+};
 
 const COMMUNITIES_ADMIN_NAV_ITEM: NavItem = {
   href: "/admin/communities",
@@ -101,6 +109,7 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
 
   const organizerItems: NavItem[] = [
     ...(user || !authLoading || canViewManagedEvents(user) ? ORGANIZER_NAV : []),
+    ...(canCreateAccounts(user) ? [CREATE_ACCOUNT_ADMIN_NAV_ITEM] : []),
     ...(canManageCommunities(user) ? [COMMUNITIES_ADMIN_NAV_ITEM] : []),
     ...(canManageRoles(user) ? [ROLES_ADMIN_NAV_ITEM] : []),
     ...(canViewAuditLogs(user) ? [AUDIT_LOGS_ADMIN_NAV_ITEM] : []),

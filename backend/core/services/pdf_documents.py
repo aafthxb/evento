@@ -330,7 +330,7 @@ def generate_od_letters_pdf(
                         Paragraph(str(sl), st["cell"]),
                         Paragraph(student["full_name"], st["cell"]),
                         Paragraph(cohort["cohort_label"], st["cell"]),
-                        Paragraph(student["register_no"] or "—", st["cell"]),
+                        Paragraph(student["register_no"] or "", st["cell"]),
                         Paragraph(session_note, st["cell"]),
                     ]
                 )

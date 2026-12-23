@@ -1,7 +1,11 @@
 /**
  * Typed Django Ninja API client with automatic single-flight JWT refresh.
  */
-import type { ProgramLevel } from "@/config/brand";
+import type {
+  AccountType,
+  ProgramLevel,
+  StaffDesignation,
+} from "@/config/brand";
 import { clearAuthSnapshot } from "@/lib/authSnapshot";
 import {
   ACCESS_TOKEN_KEY,
@@ -57,6 +61,9 @@ export interface Profile {
   email: string;
   phone: string;
   avatar_url: string | null;
+  account_type: AccountType;
+  designation: StaffDesignation | null;
+  staff_id: string | null;
   program_level: ProgramLevel | null;
   department_id: string | null;
   department_name: string;
@@ -67,6 +74,9 @@ export interface Profile {
   can_manage_roles?: boolean;
   can_manage_roles_globally?: boolean;
   manageable_role_community_ids?: string[];
+  can_create_accounts?: boolean;
+  creatable_account_roles?: string[];
+  account_creation_department_ids?: string[];
   max_role_rank?: number;
   academic_label: string;
   roles: UserRoleInfo[];
@@ -81,17 +91,43 @@ export interface AuthTokenResponse {
   user: Profile;
 }
 
-export interface SignupPayload {
+export interface AccountCreatePayload {
   full_name: string;
   email: string;
   phone: string;
-  password: string;
+  password?: string | null;
   avatar_url?: string | null;
-  program_level: ProgramLevel;
+  account_type: AccountType;
+  designation?: StaffDesignation | null;
+  staff_id?: string | null;
+  program_level?: ProgramLevel | null;
   department_id?: string | null;
   department?: string | null;
-  year_of_study: number;
+  year_of_study?: number | null;
   register_no?: string | null;
+}
+
+export interface AccountCreateResponse {
+  user: Profile;
+  generated_password: string | null;
+}
+
+export interface BulkImportRowResult {
+  row_number: number;
+  email: string;
+  full_name: string;
+  role: string;
+  department: string;
+  status: "created" | "failed";
+  reason: string;
+  generated_password: string | null;
+}
+
+export interface BulkImportResponse {
+  total_rows: number;
+  created_count: number;
+  failed_count: number;
+  results: BulkImportRowResult[];
 }
 
 export interface LoginPayload {
@@ -103,10 +139,13 @@ export interface ProfileUpdatePayload {
   full_name?: string;
   phone?: string;
   avatar_url?: string | null;
-  program_level?: ProgramLevel;
+  account_type?: AccountType;
+  designation?: StaffDesignation | null;
+  staff_id?: string | null;
+  program_level?: ProgramLevel | null;
   department_id?: string | null;
   department?: string | null;
-  year_of_study?: number;
+  year_of_study?: number | null;
   register_no?: string | null;
 }
 
@@ -274,16 +313,6 @@ export async function apiRequest<T>(
 }
 
 export const authApi = {
-  async signup(payload: SignupPayload): Promise<AuthTokenResponse> {
-    const res = await apiRequest<AuthTokenResponse>("/auth/signup", {
-      method: "POST",
-      body: payload,
-    });
-    clearMemoryCache();
-    setTokens(res.access, res.refresh);
-    return res;
-  },
-
   async login(payload: LoginPayload): Promise<AuthTokenResponse> {
     const res = await apiRequest<AuthTokenResponse>("/auth/login", {
       method: "POST",
@@ -1055,6 +1084,7 @@ export interface TemplateConfig {
   height: number;
   background_color?: string;
   accent_color?: string;
+  showPresetOverlay?: boolean;
   fields: TemplateFieldConfig[];
 }
 
@@ -1075,16 +1105,29 @@ export interface TemplatePreviewResponse {
   email_detail: string;
 }
 
-async function uploadMultipart<T>(path: string, formData: FormData): Promise<T> {
+async function uploadMultipart<T>(
+  path: string,
+  formData: FormData,
+  retryOnUnauthorized = true
+): Promise<T> {
   const token = getAccessToken();
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
+    cache: "no-store",
     headers,
     body: formData,
   });
+
+  if (response.status === 401 && retryOnUnauthorized) {
+    const newAccess = await refreshAccessToken();
+    if (newAccess) {
+      return uploadMultipart<T>(path, formData, false);
+    }
+  }
+
   const text = await response.text();
   let parsed: unknown = null;
   if (text) {
@@ -1813,5 +1856,21 @@ export const adminLogsApi = {
       auth: true,
       cache: "no-store",
     });
+  },
+};
+
+export const accountsApi = {
+  async create(payload: AccountCreatePayload): Promise<AccountCreateResponse> {
+    return apiRequest<AccountCreateResponse>("/accounts/", {
+      method: "POST",
+      body: payload,
+      auth: true,
+    });
+  },
+
+  async bulkImport(file: File): Promise<BulkImportResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+    return uploadMultipart<BulkImportResponse>("/accounts/bulk-import", formData);
   },
 };

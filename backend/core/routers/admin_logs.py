@@ -13,6 +13,8 @@ from core.schemas import AuditLogListOut, AuditLogOut
 router = Router(tags=["Admin"])
 
 STANDARD_AUDIT_ACTIONS: tuple[str, ...] = (
+    "account.create",
+    "account.bulk_import",
     "role.assign",
     "role.remove",
     "role.create",

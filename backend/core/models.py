@@ -19,6 +19,17 @@ class ProgramLevel(models.TextChoices):
     PG = "PG", "Postgraduate (PG)"
 
 
+class AccountType(models.TextChoices):
+    STUDENT = "student", "Student"
+    STAFF = "staff", "Staff"
+
+
+class StaffDesignation(models.TextChoices):
+    TEACHER = "teacher", "Teacher / Faculty"
+    HOD = "hod", "HOD"
+    PRINCIPAL = "principal", "Principal"
+
+
 class BaseRole(models.TextChoices):
     STUDENT = "student", "Student"
     TEACHER = "teacher", "Teacher"
@@ -79,6 +90,23 @@ class ProfileManager(BaseUserManager):
             raise ValueError("An email address is required.")
         normalized_email = self.normalize_email(email).strip().lower()
         extra_fields.setdefault("base_role", BaseRole.STUDENT)
+        base_role = extra_fields["base_role"]
+        if "account_type" not in extra_fields:
+            if base_role in {
+                BaseRole.TEACHER,
+                BaseRole.HOD,
+                BaseRole.PRINCIPAL,
+                BaseRole.ADMIN,
+            }:
+                extra_fields["account_type"] = AccountType.STAFF
+            else:
+                extra_fields["account_type"] = AccountType.STUDENT
+        if (
+            extra_fields["account_type"] == AccountType.STAFF
+            and "designation" not in extra_fields
+            and base_role in {BaseRole.TEACHER, BaseRole.HOD, BaseRole.PRINCIPAL}
+        ):
+            extra_fields["designation"] = base_role
         extra_fields.setdefault("is_active", True)
         user = self.model(email=normalized_email, **extra_fields)
         if password:
@@ -178,6 +206,26 @@ class Profile(AbstractBaseUser, PermissionsMixin):
         blank=True,
         db_index=True,
     )
+    account_type = models.CharField(
+        max_length=20,
+        choices=AccountType.choices,
+        default=AccountType.STUDENT,
+        db_index=True,
+    )
+    designation = models.CharField(
+        max_length=20,
+        choices=StaffDesignation.choices,
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    staff_id = models.CharField(
+        max_length=40,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+    )
     base_role = models.CharField(
         max_length=20,
         choices=BaseRole.choices,
@@ -211,6 +259,9 @@ class Profile(AbstractBaseUser, PermissionsMixin):
         if self.register_no is not None:
             cleaned_reg = self.register_no.strip().upper()
             self.register_no = cleaned_reg or None
+        if self.staff_id is not None:
+            cleaned_staff_id = self.staff_id.strip().upper()
+            self.staff_id = cleaned_staff_id or None
         if self.avatar_url is not None:
             try:
                 normalized_avatar, _ = validate_image_url(
@@ -241,19 +292,32 @@ class Profile(AbstractBaseUser, PermissionsMixin):
             self.email = self.email.strip().lower()
         if self.register_no is not None:
             self.register_no = self.register_no.strip().upper() or None
+        if self.staff_id is not None:
+            self.staff_id = self.staff_id.strip().upper() or None
         if self.department_id:
             self.department_name = self.department.name
         super().save(*args, **kwargs)
 
     @property
     def academic_label(self) -> str:
+        dept = self.department_name or (self.department.name if self.department_id else "")
+        if self.account_type == AccountType.STAFF or self.base_role in {
+            BaseRole.TEACHER,
+            BaseRole.HOD,
+            BaseRole.PRINCIPAL,
+            BaseRole.ADMIN,
+        }:
+            role_label = (
+                self.get_designation_display()
+                if self.designation
+                else self.get_base_role_display()
+            )
+            return " · ".join(p for p in (role_label, dept) if p)
         parts = []
         if self.program_level:
             parts.append(self.program_level)
-        if self.department_name:
-            parts.append(self.department_name)
-        elif self.department_id:
-            parts.append(self.department.name)
+        if dept:
+            parts.append(dept)
         if self.year_of_study:
             suffix = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th"}.get(
                 self.year_of_study, str(self.year_of_study)

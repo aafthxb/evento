@@ -333,6 +333,9 @@ def _is_principal(user) -> bool:
     ).exists()
 
 
+is_principal = _is_principal
+
+
 def is_teacher(user) -> bool:
     """Return True when `user` has base_role Teacher or any Teacher UserRole assignment."""
     if not user or not getattr(user, "is_authenticated", False):
@@ -1154,6 +1157,62 @@ def require_admin(func: Callable) -> Callable:
             raise HttpError(401, "Authentication required.")
         if not is_admin(user):
             raise HttpError(403, "Admin privileges are required.")
+        return func(request, *args, **kwargs)
+
+    return wrapper
+
+
+def get_account_provisioning_scope(user) -> dict:
+    """Return hierarchical account provisioning permissions and department scope."""
+    empty = {
+        "can_create_accounts": False,
+        "tier": None,
+        "allowed_roles": [],
+        "is_department_scoped": False,
+        "department_ids": set(),
+    }
+    if not user or not getattr(user, "is_authenticated", False):
+        return empty
+    if is_admin(user):
+        return {
+            "can_create_accounts": True,
+            "tier": "admin",
+            "allowed_roles": ["student", "teacher", "hod", "principal"],
+            "is_department_scoped": False,
+            "department_ids": set(),
+        }
+    if _is_principal(user):
+        return {
+            "can_create_accounts": True,
+            "tier": "principal",
+            "allowed_roles": ["student", "teacher", "hod"],
+            "is_department_scoped": False,
+            "department_ids": set(),
+        }
+    hod_dept_ids = get_hod_department_ids(user)
+    if hod_dept_ids:
+        return {
+            "can_create_accounts": True,
+            "tier": "hod",
+            "allowed_roles": ["student", "teacher"],
+            "is_department_scoped": True,
+            "department_ids": hod_dept_ids,
+        }
+    return empty
+
+
+def require_account_provisioning(func: Callable) -> Callable:
+    """Django Ninja endpoint decorator requiring HOD, Principal, or Admin provisioning access."""
+
+    @wraps(func)
+    def wrapper(request, *args, **kwargs):
+        user = _get_request_user(request)
+        if not user:
+            raise HttpError(401, "Authentication required.")
+        if not get_account_provisioning_scope(user)["can_create_accounts"]:
+            raise HttpError(
+                403, "Only HOD, Principal, or Admin accounts can create new users."
+            )
         return func(request, *args, **kwargs)
 
     return wrapper
