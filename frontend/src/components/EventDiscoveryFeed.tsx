@@ -377,8 +377,8 @@ export function EventDiscoveryFeed({
           ariaLabel="Event timeline"
           value={activeTab}
           onChange={handleTimelineChange}
-          className="self-start sm:self-auto h-10 items-center p-1"
-          buttonClassName="h-full px-3.5 font-label text-label-md"
+          className="self-start sm:self-auto"
+          buttonClassName="px-3.5 py-1.5 min-h-[36px] font-label text-label-md shrink-0 whitespace-nowrap"
           options={timelineOptions}
         />
 
