@@ -154,6 +154,9 @@ STORAGES = {
 }
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+# Allow slightly oversized JSON/base64 avatar requests to reach router validators
+# so clients receive a clean JSON 413 instead of Django's raw RequestDataTooBig HTML 400.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

@@ -380,7 +380,7 @@ export function QRScannerPanel({
           <button
             type="button"
             onClick={loadRoster}
-            className="h-9 px-3 rounded glass-input inline-flex items-center gap-1.5 font-label text-label-sm text-on-surface-secondary hover:text-primary"
+            className="btn-glass-secondary h-10 md:h-9 px-3 rounded-xl md:rounded inline-flex items-center gap-1.5 font-label text-label-sm font-semibold"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Refresh</span>
@@ -403,7 +403,7 @@ export function QRScannerPanel({
                 <button
                   type="button"
                   onClick={stopCamera}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded bg-status-danger-bg text-status-danger font-label text-label-sm inline-flex items-center gap-1.5"
+                  className="btn-glass-danger min-h-[40px] md:min-h-[38px] px-3.5 py-1.5 rounded-xl md:rounded font-label text-label-sm font-semibold inline-flex items-center gap-1.5"
                 >
                   <CameraOff className="w-4 h-4" aria-hidden="true" />
                   <span>Stop Camera</span>
@@ -413,7 +413,7 @@ export function QRScannerPanel({
                   type="button"
                   disabled={cameraBusy}
                   onClick={startCamera}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-sm inline-flex items-center gap-1.5"
+                  className="btn-glass-primary min-h-[40px] md:min-h-[38px] px-3.5 py-1.5 rounded-xl md:rounded font-label text-label-sm font-semibold inline-flex items-center gap-1.5"
                 >
                   <Camera className="w-4 h-4" aria-hidden="true" />
                   <span>{cameraBusy ? "Starting..." : "Start Rear Camera"}</span>
@@ -460,7 +460,7 @@ export function QRScannerPanel({
             <button
               type="submit"
               disabled={!manualToken.trim()}
-              className="h-10 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-50 font-label text-label-sm shrink-0"
+              className="btn-glass-primary h-10 px-4 rounded-xl md:rounded font-label text-label-sm font-semibold shrink-0"
             >
               Check In
             </button>
@@ -675,7 +675,7 @@ export function QRScannerPanel({
                                 "manual"
                               )
                             }
-                            className="px-2.5 py-1 rounded glass-input font-label text-[12px] text-primary hover:border-primary disabled:opacity-40"
+                            className="btn-glass-tint min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-xl md:rounded font-label text-[12px] font-semibold"
                           >
                             {entry.morning_scanned_at ? "AM ✓" : "Mark AM"}
                           </button>
@@ -688,7 +688,7 @@ export function QRScannerPanel({
                                 "manual"
                               )
                             }
-                            className="px-2.5 py-1 rounded glass-input font-label text-[12px] text-primary hover:border-primary disabled:opacity-40"
+                            className="btn-glass-tint min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-xl md:rounded font-label text-[12px] font-semibold"
                           >
                             {entry.afternoon_scanned_at ? "PM ✓" : "Mark PM"}
                           </button>
@@ -703,7 +703,11 @@ export function QRScannerPanel({
                               "manual"
                             )
                           }
-                          className="px-3 py-1 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:bg-surface-subtle disabled:text-on-surface-muted font-label text-[12px]"
+                          className={`min-h-[36px] md:min-h-[30px] px-3 py-1 rounded-xl md:rounded font-label text-[12px] font-semibold ${
+                            entry.status === "attended"
+                              ? "btn-glass-secondary"
+                              : "btn-glass-primary"
+                          }`}
                         >
                           {entry.status === "attended" ? "Attended ✓" : "Check In"}
                         </button>

@@ -31,6 +31,7 @@ from core.services.cache import (
     invalidate_public_communities_cache,
     make_catalog_key,
 )
+from core.services.media_validation import validate_image_url
 
 router = Router(tags=["Communities"])
 
@@ -219,6 +220,12 @@ def create_community(request, payload: CommunityCreateIn):
             raise HttpError(400, f"Lead user(s) not found: {', '.join(missing)}")
         lead_ids = list(dict.fromkeys(payload.lead_user_ids))
 
+    logo_url, _ = validate_image_url(
+        payload.logo_url,
+        field_label="Community logo URL",
+        allow_data_uri=False,
+    )
+
     try:
         with transaction.atomic():
             comm = Community.objects.create(
@@ -226,7 +233,7 @@ def create_community(request, payload: CommunityCreateIn):
                 slug=slug,
                 kind=payload.kind,
                 description=payload.description.strip(),
-                logo_url=payload.logo_url or None,
+                logo_url=logo_url,
                 is_active=payload.is_active,
                 coordinator=coordinator,
                 lead_user_ids=[str(uid) for uid in lead_ids],
@@ -294,7 +301,12 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
     if "description" in data and data["description"] is not None:
         comm.description = data["description"].strip()
     if "logo_url" in data:
-        comm.logo_url = data["logo_url"] or None
+        logo_url, _ = validate_image_url(
+            data["logo_url"],
+            field_label="Community logo URL",
+            allow_data_uri=False,
+        )
+        comm.logo_url = logo_url
     if "is_active" in data and data["is_active"] is not None:
         comm.is_active = data["is_active"]
 

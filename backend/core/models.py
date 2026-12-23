@@ -8,6 +8,10 @@ from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils.text import slugify
+from ninja.errors import HttpError
+
+from config.upload_policy import AVATAR_IMAGE_MAX_BYTES
+from core.services.media_validation import validate_image_url
 
 
 class ProgramLevel(models.TextChoices):
@@ -146,7 +150,7 @@ class Profile(AbstractBaseUser, PermissionsMixin):
     full_name = models.CharField(max_length=150)
     email = models.EmailField(unique=True, db_index=True)
     phone = models.CharField(max_length=20, blank=True, default="")
-    avatar_url = models.URLField(max_length=500, null=True, blank=True)
+    avatar_url = models.TextField(null=True, blank=True)
     program_level = models.CharField(
         max_length=4,
         choices=ProgramLevel.choices,
@@ -207,6 +211,17 @@ class Profile(AbstractBaseUser, PermissionsMixin):
         if self.register_no is not None:
             cleaned_reg = self.register_no.strip().upper()
             self.register_no = cleaned_reg or None
+        if self.avatar_url is not None:
+            try:
+                normalized_avatar, _ = validate_image_url(
+                    self.avatar_url,
+                    field_label="Profile photo",
+                    allow_data_uri=True,
+                    max_bytes=AVATAR_IMAGE_MAX_BYTES,
+                )
+            except HttpError as exc:
+                raise ValidationError({"avatar_url": exc.message})
+            self.avatar_url = normalized_avatar
         if self.year_of_study is not None and self.program_level:
             if self.program_level == ProgramLevel.PG and self.year_of_study not in {1, 2}:
                 raise ValidationError(

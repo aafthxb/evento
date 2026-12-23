@@ -498,7 +498,7 @@ function ManageEventsContent() {
                 <button
                   type="button"
                   onClick={openModal}
-                  className="h-8 px-3 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform whitespace-nowrap shrink-0"
+                  className="btn-glass-primary h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>New Event</span>
@@ -538,7 +538,7 @@ function ManageEventsContent() {
             <button
               type="button"
               onClick={openModal}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+              className="btn-glass-primary inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded font-label text-label-md"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>New Event</span>
@@ -585,7 +585,7 @@ function ManageEventsContent() {
           </p>
           <Link
             href="/register?mode=login"
-            className="mt-1 inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+            className="btn-glass-primary mt-1 inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
           >
             Sign In
           </Link>
@@ -669,9 +669,9 @@ function ManageEventsContent() {
                     </span>
                     <span>registered</span>
                   </span>
-                  <span className="md:hidden inline-flex items-center gap-1 text-[12.5px] font-semibold text-primary">
+                  <span className="md:hidden btn-glass-tint inline-flex items-center gap-1 min-h-[32px] px-3 rounded-xl text-[12px] font-semibold">
                     Manage
-                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </span>
                   <span className="hidden md:inline-flex items-center gap-1 font-label text-label-md text-primary group-hover:underline">
                     <span>Open Hub</span>
@@ -828,14 +828,14 @@ function ManageEventsContent() {
                   <button
                     type="button"
                     onClick={closeModal}
-                    className="min-h-[44px] md:h-10 px-4 rounded-full md:rounded border border-border-subtle bg-white/80 md:bg-white/50 hover:bg-surface-subtle font-label text-label-md text-on-surface-secondary hover:text-on-surface transition-all duration-150"
+                    className="btn-glass-secondary min-h-[44px] md:h-10 px-4 rounded-xl md:rounded font-label text-label-md"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={creating || eligibleCommunities.length === 0 || !communityId}
-                    className="min-h-[46px] md:h-10 px-5 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-semibold md:font-label text-[14px] md:text-label-md shadow-sm transition-all duration-150 disabled:opacity-60"
+                    className="btn-glass-primary min-h-[46px] md:h-10 px-5 rounded-xl md:rounded font-semibold md:font-label text-[14px] md:text-label-md"
                   >
                     {creating ? "Creating..." : "Create Draft →"}
                   </button>

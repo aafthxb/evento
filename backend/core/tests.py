@@ -3471,3 +3471,402 @@ class EventoBackendTests(TestCase):
             HTTP_AUTHORIZATION=f"Bearer {principal_token}",
         )
         self.assertEqual(logs_res.status_code, 403)
+
+
+class ImageUploadPolicyTests(TestCase):
+    """Site-wide image upload validation policy & permanent avatar persistence tests."""
+
+    def setUp(self):
+        self.client = Client()
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.bca = Community.objects.get(slug="bca")
+
+        self.admin = Profile.objects.create_superuser(
+            email="upload.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Upload Admin",
+        )
+        self.student = Profile.objects.create_user(
+            email="upload.student@example.com",
+            password="StrongPassword123!",
+            full_name="Upload Student",
+            phone="+919847000111",
+            program_level=ProgramLevel.UG,
+            department=self.bca,
+            year_of_study=2,
+            register_no="WMO26UP001",
+        )
+        now = timezone.now()
+        self.event = Event.objects.create(
+            slug="upload-policy-fest",
+            title="Upload Policy Fest",
+            start_at=now + timedelta(days=3),
+            end_at=now + timedelta(days=3, hours=3),
+            community=self.bca,
+            status=EventStatus.PUBLISHED,
+            created_by=self.admin,
+            is_paid=True,
+            registration_fee=100,
+        )
+        self.admin_token = self._login("upload.admin@example.com")
+        self.student_token = self._login("upload.student@example.com")
+
+    def _login(self, email: str, password: str = "StrongPassword123!") -> str:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()["access"]
+
+    @staticmethod
+    def _make_image_bytes(fmt: str, size: tuple[int, int] = (24, 24), color=(29, 78, 216)) -> bytes:
+        from io import BytesIO
+        from PIL import Image
+
+        buf = BytesIO()
+        mode = "RGB" if fmt.upper() == "JPEG" else "RGBA"
+        img = Image.new(mode, size, color)
+        img.save(buf, format=fmt.upper())
+        return buf.getvalue()
+
+    @staticmethod
+    def _make_data_uri(raw: bytes, mime: str) -> str:
+        import base64
+
+        return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+
+    @staticmethod
+    def _make_uploaded_file(name: str, raw: bytes, content_type: str):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        return SimpleUploadedFile(name, raw, content_type=content_type)
+
+    def _make_oversized_png(self, min_bytes: int) -> bytes:
+        import os
+        from io import BytesIO
+        from PIL import Image
+
+        side = 512 if min_bytes < 700_000 else 800
+        img = Image.frombytes("RGB", (side, side), os.urandom(side * side * 3))
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        data = buf.getvalue()
+        self.assertGreater(len(data), min_bytes)
+        return data
+
+    def test_valid_avatar_uploads_multipart_and_data_uri_and_supabase(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+
+        stu_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.student_token}"}
+
+        # 1. Multipart JPEG, PNG, WebP uploads persist canonical data URI when Supabase is unconfigured
+        with override_settings(SUPABASE_URL="", SUPABASE_SERVICE_ROLE_KEY=""):
+            for fmt, mime, ext in (
+                ("JPEG", "image/jpeg", ".jpg"),
+                ("PNG", "image/png", ".png"),
+                ("WEBP", "image/webp", ".webp"),
+            ):
+                raw = self._make_image_bytes(fmt)
+                upload = self._make_uploaded_file(f"avatar{ext}", raw, mime)
+                res = self.client.post("/api/auth/me/avatar", {"file": upload}, **stu_hdr)
+                self.assertEqual(res.status_code, 200, f"{fmt}: {res.content}")
+                saved_url = res.json()["avatar_url"]
+                self.assertTrue(saved_url.startswith(f"data:{mime};base64,"), saved_url[:60])
+
+            # 2. PATCH /api/auth/me accepts valid data URIs > 500 chars AND https:// URLs
+            # (regression test for old URLField(max_length=500) error)
+            import os
+            from io import BytesIO
+            from PIL import Image
+
+            noisy_buf = BytesIO()
+            Image.frombytes("RGB", (64, 64), os.urandom(64 * 64 * 3)).save(noisy_buf, format="PNG")
+            png_uri = self._make_data_uri(noisy_buf.getvalue(), "image/png")
+            self.assertGreater(len(png_uri), 500)
+            patch_png = self.client.patch(
+                "/api/auth/me",
+                data=json.dumps({"avatar_url": png_uri}),
+                content_type="application/json",
+                **stu_hdr,
+            )
+            self.assertEqual(patch_png.status_code, 200, patch_png.content)
+            self.assertTrue(patch_png.json()["avatar_url"].startswith("data:image/png;base64,"))
+
+            webp_uri = self._make_data_uri(self._make_image_bytes("WEBP", (64, 64)), "image/webp")
+            patch_webp = self.client.patch(
+                "/api/auth/me",
+                data=json.dumps({"avatar_url": webp_uri}),
+                content_type="application/json",
+                **stu_hdr,
+            )
+            self.assertEqual(patch_webp.status_code, 200, patch_webp.content)
+            self.assertTrue(patch_webp.json()["avatar_url"].startswith("data:image/webp;base64,"))
+
+            patch_https = self.client.patch(
+                "/api/auth/me",
+                data=json.dumps({"avatar_url": "https://cdn.example.com/avatars/me.jpg"}),
+                content_type="application/json",
+                **stu_hdr,
+            )
+            self.assertEqual(patch_https.status_code, 200, patch_https.content)
+            self.assertEqual(patch_https.json()["avatar_url"], "https://cdn.example.com/avatars/me.jpg")
+
+            # 3. Signup accepts valid JPEG data URI
+            jpeg_uri = self._make_data_uri(self._make_image_bytes("JPEG", (48, 48)), "image/jpeg")
+            signup_res = self.client.post(
+                "/api/auth/signup",
+                data=json.dumps(
+                    {
+                        "full_name": "Avatar Signup Student",
+                        "email": "avatar.signup@example.com",
+                        "phone": "+919847000222",
+                        "password": "StrongPassword123!",
+                        "avatar_url": jpeg_uri,
+                        "program_level": "UG",
+                        "department": "BCA",
+                        "year_of_study": 1,
+                        "register_no": "WMO26UP002",
+                    }
+                ),
+                content_type="application/json",
+            )
+            self.assertEqual(signup_res.status_code, 201, signup_res.content)
+            self.assertTrue(signup_res.json()["user"]["avatar_url"].startswith("data:image/jpeg;base64,"))
+
+        # 4. When Supabase storage IS configured, both multipart and data-URI save the returned URL
+        fake_url = "https://proj.supabase.co/storage/v1/object/public/evento-public/avatars/test.png"
+        with (
+            override_settings(
+                SUPABASE_URL="https://proj.supabase.co",
+                SUPABASE_SERVICE_ROLE_KEY="test-service-key",
+            ),
+            patch("core.services.storage._upload_to_supabase", return_value=fake_url) as mock_up,
+        ):
+            raw_png = self._make_image_bytes("PNG")
+            res_mp = self.client.post(
+                "/api/auth/me/avatar",
+                {"file": self._make_uploaded_file("me.png", raw_png, "image/png")},
+                **stu_hdr,
+            )
+            self.assertEqual(res_mp.status_code, 200, res_mp.content)
+            self.assertEqual(res_mp.json()["avatar_url"], fake_url)
+            self.assertEqual(mock_up.call_count, 1)
+
+            res_patch = self.client.patch(
+                "/api/auth/me",
+                data=json.dumps({"avatar_url": self._make_data_uri(raw_png, "image/png")}),
+                content_type="application/json",
+                **stu_hdr,
+            )
+            self.assertEqual(res_patch.status_code, 200, res_patch.content)
+            self.assertEqual(res_patch.json()["avatar_url"], fake_url)
+            self.assertEqual(mock_up.call_count, 2)
+
+    def test_rejects_unsupported_spoofed_and_corrupt_files(self):
+        from io import BytesIO
+        from PIL import Image
+
+        stu_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.student_token}"}
+
+        gif_buf = BytesIO()
+        Image.new("RGB", (8, 8), (0, 255, 0)).save(gif_buf, format="GIF")
+        gif_bytes = gif_buf.getvalue()
+
+        svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        html_bytes = b"<!doctype html><html><body>fake</body></html>"
+        exe_bytes = b"MZ\x90\x00\x03\x00\x00\x00fake-executable-bytes"
+        corrupt_png = b"\x89PNG\r\n\x1a\n" + b"corrupt-truncated-body"
+
+        bad_uploads = [
+            ("evil.svg", svg_bytes, "image/svg+xml"),
+            ("disguised.png", svg_bytes, "image/png"),
+            ("anim.gif", gif_bytes, "image/gif"),
+            ("fake.jpg", html_bytes, "image/jpeg"),
+            ("payload.jpg", exe_bytes, "image/jpeg"),
+            ("broken.png", corrupt_png, "image/png"),
+            ("doc.pdf", b"%PDF-1.4\n%fake", "application/pdf"),
+        ]
+        for filename, raw, mime in bad_uploads:
+            res = self.client.post(
+                "/api/auth/me/avatar",
+                {"file": self._make_uploaded_file(filename, raw, mime)},
+                **stu_hdr,
+            )
+            self.assertEqual(res.status_code, 400, f"{filename} ({mime}) -> {res.status_code}: {res.content}")
+
+        # Bad data URIs / non-HTTP URLs rejected on PATCH /api/auth/me
+        for bad_avatar in (
+            self._make_data_uri(svg_bytes, "image/svg+xml"),
+            self._make_data_uri(svg_bytes, "image/png"),
+            self._make_data_uri(gif_bytes, "image/gif"),
+            "javascript:alert(1)",
+            "ftp://example.com/avatar.png",
+        ):
+            res = self.client.patch(
+                "/api/auth/me",
+                data=json.dumps({"avatar_url": bad_avatar}),
+                content_type="application/json",
+                **stu_hdr,
+            )
+            self.assertEqual(res.status_code, 400, f"{bad_avatar[:40]} -> {res.status_code}: {res.content}")
+
+    def test_rejects_oversized_payloads_with_413(self):
+        from config.upload_policy import AVATAR_IMAGE_MAX_BYTES, GENERAL_IMAGE_MAX_BYTES
+
+        stu_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.student_token}"}
+        adm_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.admin_token}"}
+
+        # Oversized avatar (> 512 KB) via multipart and via JSON base64 data URI
+        big_avatar_png = self._make_oversized_png(AVATAR_IMAGE_MAX_BYTES + 1024)
+        res_mp = self.client.post(
+            "/api/auth/me/avatar",
+            {"file": self._make_uploaded_file("big.png", big_avatar_png, "image/png")},
+            **stu_hdr,
+        )
+        self.assertEqual(res_mp.status_code, 413, res_mp.content)
+
+        res_b64 = self.client.patch(
+            "/api/auth/me",
+            data=json.dumps({"avatar_url": self._make_data_uri(big_avatar_png, "image/png")}),
+            content_type="application/json",
+            **stu_hdr,
+        )
+        self.assertEqual(res_b64.status_code, 413, res_b64.content)
+
+        # Oversized general image (> 1 MB) rejected across all upload endpoints
+        big_general_png = self._make_oversized_png(GENERAL_IMAGE_MAX_BYTES + 1024)
+        endpoints = [
+            (f"/api/events/{self.event.id}/media/upload", adm_hdr, {"kind": "banner"}),
+            (f"/api/events/{self.event.id}/payments/upload-screenshot", stu_hdr, {}),
+            (f"/api/events/{self.event.id}/templates/upload-background", adm_hdr, {"kind": "ticket"}),
+            (f"/api/events/{self.event.id}/report/upload-photo", adm_hdr, {}),
+        ]
+        for url, hdr, extra in endpoints:
+            res = self.client.post(
+                url,
+                {**extra, "file": self._make_uploaded_file("huge.png", big_general_png, "image/png")},
+                **hdr,
+            )
+            self.assertEqual(res.status_code, 413, f"{url} -> {res.status_code}: {res.content}")
+
+    def test_non_avatar_upload_and_url_endpoints_enforce_policy(self):
+        import tempfile
+        from django.test import override_settings
+
+        stu_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.student_token}"}
+        adm_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.admin_token}"}
+        valid_jpeg = self._make_image_bytes("JPEG")
+        valid_png = self._make_image_bytes("PNG")
+        valid_webp = self._make_image_bytes("WEBP")
+        svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media, SUPABASE_URL="", SUPABASE_SERVICE_ROLE_KEY=""):
+                # 1. Valid uploads succeed across all 4 non-avatar upload endpoints
+                upload_matrix = [
+                    (f"/api/events/{self.event.id}/media/upload", adm_hdr, {"kind": "banner"}, "b.jpg", valid_jpeg, "image/jpeg"),
+                    (f"/api/events/{self.event.id}/media/upload", adm_hdr, {"kind": "logo"}, "l.webp", valid_webp, "image/webp"),
+                    (f"/api/events/{self.event.id}/payments/upload-screenshot", stu_hdr, {}, "pay.png", valid_png, "image/png"),
+                    (f"/api/events/{self.event.id}/templates/upload-background", adm_hdr, {"kind": "certificate"}, "bg.png", valid_png, "image/png"),
+                    (f"/api/events/{self.event.id}/report/upload-photo", adm_hdr, {}, "photo.webp", valid_webp, "image/webp"),
+                ]
+                for url, hdr, extra, name, raw, mime in upload_matrix:
+                    ok = self.client.post(
+                        url,
+                        {**extra, "file": self._make_uploaded_file(name, raw, mime)},
+                        **hdr,
+                    )
+                    self.assertEqual(ok.status_code, 200, f"{url} -> {ok.status_code}: {ok.content}")
+                    self.assertIn("url", ok.json())
+
+                # 2. Disguised SVG & PDF are rejected on every non-avatar upload endpoint
+                for url, hdr, extra in (
+                    (f"/api/events/{self.event.id}/media/upload", adm_hdr, {"kind": "banner"}),
+                    (f"/api/events/{self.event.id}/payments/upload-screenshot", stu_hdr, {}),
+                    (f"/api/events/{self.event.id}/templates/upload-background", adm_hdr, {"kind": "ticket"}),
+                    (f"/api/events/{self.event.id}/report/upload-photo", adm_hdr, {}),
+                ):
+                    bad_svg = self.client.post(
+                        url,
+                        {**extra, "file": self._make_uploaded_file("x.png", svg_bytes, "image/png")},
+                        **hdr,
+                    )
+                    self.assertEqual(bad_svg.status_code, 400, f"svg {url} -> {bad_svg.status_code}")
+
+                bad_pdf = self.client.post(
+                    f"/api/events/{self.event.id}/templates/upload-background",
+                    {"kind": "ticket", "file": self._make_uploaded_file("bg.pdf", b"%PDF-1.4\n%", "application/pdf")},
+                    **adm_hdr,
+                )
+                self.assertEqual(bad_pdf.status_code, 400, bad_pdf.content)
+
+                # 3. RBAC check on new event media upload endpoint
+                forbidden = self.client.post(
+                    f"/api/events/{self.event.id}/media/upload",
+                    {"kind": "banner", "file": self._make_uploaded_file("b.jpg", valid_jpeg, "image/jpeg")},
+                    **stu_hdr,
+                )
+                self.assertEqual(forbidden.status_code, 403, forbidden.content)
+
+        # 4. Non-avatar URL fields reject data URIs and invalid schemes
+        bad_url = "data:image/png;base64," + "A" * 20
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{self.event.id}",
+                data=json.dumps({"banner_url": bad_url}),
+                content_type="application/json",
+                **adm_hdr,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/communities/{self.bca.id}",
+                data=json.dumps({"logo_url": "javascript:alert(1)"}),
+                content_type="application/json",
+                **adm_hdr,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{self.event.id}/templates",
+                data=json.dumps({"ticket_template_url": bad_url}),
+                content_type="application/json",
+                **adm_hdr,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/events/{self.event.id}/report",
+                data=json.dumps({"answers_json": {}, "photo_urls": [bad_url]}),
+                content_type="application/json",
+                **adm_hdr,
+            ).status_code,
+            400,
+        )
+        reg = Registration.objects.create(
+            event=self.event,
+            student=self.student,
+            status=RegistrationStatus.PAYMENT_PENDING,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{self.event.id}/payments/submit",
+                data=json.dumps(
+                    {
+                        "registration_ids": [str(reg.id)],
+                        "utr_number": "123456789012",
+                        "payment_screenshot_url": bad_url,
+                    }
+                ),
+                content_type="application/json",
+                **stu_hdr,
+            ).status_code,
+            400,
+        )

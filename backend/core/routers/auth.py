@@ -12,7 +12,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
-from ninja import Router
+from ninja import File, Router, UploadedFile
 from ninja.errors import HttpError
 from ninja_jwt.authentication import JWTAuth
 from ninja_jwt.exceptions import TokenError
@@ -26,6 +26,7 @@ from config.permissions import (
     get_viewable_manage_community_ids,
     has_global_event_view_manage_access,
 )
+from config.upload_policy import AVATAR_IMAGE_MAX_BYTES
 from core.models import (
     BaseRole,
     Community,
@@ -35,6 +36,12 @@ from core.models import (
     UserRole,
 )
 from core.services.bootstrap import assign_default_student_role
+from core.services.media_validation import (
+    read_uploaded_file_bytes,
+    validate_image_upload,
+    validate_image_url,
+)
+from core.services.storage import persist_profile_avatar
 from core.schemas import (
     AuthTokenOut,
     ForgotPasswordIn,
@@ -130,7 +137,10 @@ def _issue_tokens(user: Profile, linked_count: int = 0) -> AuthTokenOut:
     )
 
 
-@router.post("/signup", response={201: AuthTokenOut, 400: MessageOut, 403: MessageOut, 409: MessageOut})
+@router.post(
+    "/signup",
+    response={201: AuthTokenOut, 400: MessageOut, 403: MessageOut, 409: MessageOut, 413: MessageOut},
+)
 def signup(request, payload: SignupIn):
     """Open student registration (PRD Section 29 default: no hard domain block)."""
     allowed_domains = getattr(settings, "ALLOWED_SIGNUP_DOMAINS", [])
@@ -149,6 +159,12 @@ def signup(request, payload: SignupIn):
         return 409, {"detail": "This roll number is already linked to another account."}
 
     dept_obj, dept_name = _resolve_department(payload.department_id, payload.department)
+    avatar_url, validated_avatar = validate_image_url(
+        payload.avatar_url,
+        field_label="Profile photo",
+        allow_data_uri=True,
+        max_bytes=AVATAR_IMAGE_MAX_BYTES,
+    )
 
     try:
         with transaction.atomic():
@@ -156,7 +172,7 @@ def signup(request, payload: SignupIn):
                 full_name=payload.full_name,
                 email=payload.email,
                 phone=payload.phone,
-                avatar_url=payload.avatar_url or None,
+                avatar_url=None,
                 program_level=payload.program_level,
                 department=dept_obj,
                 department_name=dept_name,
@@ -164,6 +180,14 @@ def signup(request, payload: SignupIn):
                 register_no=payload.register_no,
                 base_role=BaseRole.STUDENT,
             )
+            if validated_avatar is not None:
+                persisted_url, _ = persist_profile_avatar(
+                    user_id=user.id,
+                    validated=validated_avatar,
+                )
+                user.avatar_url = persisted_url
+            else:
+                user.avatar_url = avatar_url
             user.set_password(payload.password)
             user.full_clean(exclude=["password"])
             user.save()
@@ -302,7 +326,11 @@ def get_me(request):
     return serialize_profile(user)
 
 
-@router.patch("/me", response={200: ProfileOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@router.patch(
+    "/me",
+    response={200: ProfileOut, 400: MessageOut, 409: MessageOut, 413: MessageOut},
+    auth=JWTAuth(),
+)
 def update_me(request, payload: ProfileUpdateIn):
     user: Profile = request.auth
     data = payload.model_dump(exclude_unset=True)
@@ -312,7 +340,20 @@ def update_me(request, payload: ProfileUpdateIn):
     if "phone" in data and data["phone"] is not None:
         user.phone = data["phone"].strip()
     if "avatar_url" in data:
-        user.avatar_url = data["avatar_url"] or None
+        avatar_url, validated_avatar = validate_image_url(
+            data["avatar_url"],
+            field_label="Profile photo",
+            allow_data_uri=True,
+            max_bytes=AVATAR_IMAGE_MAX_BYTES,
+        )
+        if validated_avatar is not None:
+            persisted_url, _ = persist_profile_avatar(
+                user_id=user.id,
+                validated=validated_avatar,
+            )
+            user.avatar_url = persisted_url
+        else:
+            user.avatar_url = avatar_url
     if "program_level" in data:
         user.program_level = data["program_level"]
     if "year_of_study" in data:
@@ -340,4 +381,34 @@ def update_me(request, payload: ProfileUpdateIn):
     except IntegrityError:
         return 409, {"detail": "Profile update conflicted with an existing record."}
 
+    return 200, serialize_profile(user)
+
+
+@router.post(
+    "/me/avatar",
+    response={200: ProfileOut, 400: MessageOut, 413: MessageOut},
+    auth=JWTAuth(),
+)
+def upload_my_avatar(request, file: UploadedFile = File(...)):
+    """Validate and permanently persist the authenticated user's profile avatar."""
+    user: Profile = request.auth
+    raw_bytes = read_uploaded_file_bytes(
+        file,
+        max_bytes=AVATAR_IMAGE_MAX_BYTES,
+        label="Profile photo",
+    )
+    validated = validate_image_upload(
+        raw_bytes,
+        content_type=file.content_type or "",
+        filename=file.name,
+        max_bytes=AVATAR_IMAGE_MAX_BYTES,
+        label="Profile photo",
+    )
+    avatar_url, _ = persist_profile_avatar(
+        user_id=user.id,
+        validated=validated,
+        filename=file.name or "avatar",
+    )
+    user.avatar_url = avatar_url
+    user.save(update_fields=["avatar_url", "updated_at"])
     return 200, serialize_profile(user)

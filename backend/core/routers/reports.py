@@ -14,6 +14,7 @@ from config.permissions import (
     has_permission,
     require_event_permission,
 )
+from config.upload_policy import GENERAL_IMAGE_MAX_BYTES
 from core.models import Event, EventReport, Profile
 from core.schemas import (
     AttendanceBreakdownOut,
@@ -26,6 +27,7 @@ from core.schemas import (
     UploadResultOut,
 )
 from core.services.events import compute_timeline_bucket
+from core.services.media_validation import read_uploaded_file_bytes, validate_image_url
 from core.services.pdf_documents import (
     compute_attendance_breakdown,
     generate_event_report_pdf,
@@ -150,7 +152,15 @@ def upsert_event_report(request, event_id: UUID, payload: EventReportUpsertIn):
     user: Profile = request.auth
     event = get_object_or_404(Event, id=event_id)
 
-    cleaned_photos = [str(u).strip() for u in (payload.photo_urls or []) if str(u).strip()][:6]
+    cleaned_photos: list[str] = []
+    for raw_url in (payload.photo_urls or [])[:6]:
+        validated_url, _ = validate_image_url(
+            str(raw_url),
+            field_label="Report photo URL",
+            allow_data_uri=False,
+        )
+        if validated_url:
+            cleaned_photos.append(validated_url)
     report, _ = EventReport.objects.update_or_create(
         event=event,
         defaults={
@@ -176,13 +186,19 @@ def upsert_event_report(request, event_id: UUID, payload: EventReportUpsertIn):
 @require_event_permission("report.create", event_kwarg="event_id")
 def upload_report_photo(request, event_id: UUID, file: UploadedFile = File(...)):
     event = get_object_or_404(Event, id=event_id)
+    raw_bytes = read_uploaded_file_bytes(
+        file,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Report photo",
+    )
     url, backend = upload_media_file(
-        file_bytes=file.read(),
+        file_bytes=raw_bytes,
         filename=file.name,
-        content_type=file.content_type or "image/jpeg",
+        content_type=file.content_type or "",
         folder=f"reports/{event.id}",
         private=False,
-        allow_pdf=False,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Report photo",
         request=request,
     )
     return UploadResultOut(url=url, storage_backend=backend)

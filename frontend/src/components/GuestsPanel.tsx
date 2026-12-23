@@ -1179,7 +1179,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
             <button
               type="button"
               onClick={() => setAddOpen(true)}
-              className="min-h-[38px] px-3.5 rounded-full bg-primary text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap active:scale-95 transition-transform"
+              className="btn-glass-primary min-h-[40px] px-3.5 rounded-xl text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Add Guest</span>
@@ -1188,7 +1188,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="min-h-[38px] px-3.5 rounded-full glass-mobile-pill-btn text-[12px] font-semibold text-on-surface inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-transform"
+            className="btn-glass-secondary min-h-[40px] px-3.5 rounded-xl text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Export CSV</span>
@@ -1432,7 +1432,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                   setProgramFilter("all");
                   setYearFilter("all");
                 }}
-                className="px-4 py-2 rounded-md glass-input font-label text-label-md text-on-surface hover:text-primary"
+                className="btn-glass-secondary min-h-[40px] px-4 py-2 rounded-xl md:rounded-md font-label text-label-md"
               >
                 Reset Filters
               </button>
@@ -1441,7 +1441,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
               <button
                 type="button"
                 onClick={() => setAddOpen(true)}
-                className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-all duration-300 ease-out"
+                className="btn-glass-primary min-h-[40px] px-4 py-2 rounded-xl md:rounded-md font-label text-label-md"
               >
                 Add Guest
               </button>
@@ -1727,10 +1727,10 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                             type="button"
                             disabled={readOnly}
                             onClick={() => handleToggleCheckIn(guest, "morning")}
-                            className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors disabled:cursor-default ${
+                            className={`min-h-[36px] px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
                               guest.morning_scanned_at
-                                ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
-                                : "bg-white/90 text-on-surface-muted border-slate-200"
+                                ? "btn-glass-primary"
+                                : "btn-glass-secondary"
                             }`}
                           >
                             {guest.morning_scanned_at ? "AM ✓" : "AM"}
@@ -1739,10 +1739,10 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                             type="button"
                             disabled={readOnly}
                             onClick={() => handleToggleCheckIn(guest, "afternoon")}
-                            className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors disabled:cursor-default ${
+                            className={`min-h-[36px] px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
                               guest.afternoon_scanned_at
-                                ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
-                                : "bg-white/90 text-on-surface-muted border-slate-200"
+                                ? "btn-glass-primary"
+                                : "btn-glass-secondary"
                             }`}
                           >
                             {guest.afternoon_scanned_at ? "PM ✓" : "PM"}
@@ -1753,10 +1753,10 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                           type="button"
                           disabled={readOnly}
                           onClick={() => handleToggleCheckIn(guest, "auto")}
-                          className={`min-h-[32px] px-3 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors disabled:cursor-default ${
+                          className={`min-h-[36px] px-3.5 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
                             guest.status === "attended"
-                              ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
-                              : "bg-white/90 text-primary border-slate-200"
+                              ? "btn-glass-primary"
+                              : "btn-glass-tint"
                           }`}
                         >
                           {guest.status === "attended"
@@ -1896,25 +1896,25 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                     <button
                       type="button"
                       onClick={() => setPreviewScreenshotUrl(activeGuest.payment_screenshot_url)}
-                      className="w-full py-2 rounded-md glass-input font-label text-label-sm text-primary inline-flex items-center justify-center gap-1.5 hover:border-primary"
+                      className="btn-glass-tint w-full min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       Open Payment Screenshot
                     </button>
                   )}
                   {!readOnly && activeGuest.status === "payment_pending" && (
-                    <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2.5 pt-1">
                       <button
                         type="button"
                         onClick={() => handleApprove(activeGuest)}
-                        className="py-2 rounded-md bg-status-live text-white font-label text-label-sm hover:opacity-95"
+                        className="btn-glass-success min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold"
                       >
                         Approve Payment
                       </button>
                       <button
                         type="button"
                         onClick={() => handleRejectPayment(activeGuest)}
-                        className="py-2 rounded-md bg-status-danger text-white font-label text-label-sm hover:opacity-95"
+                        className="btn-glass-danger-solid min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold"
                       >
                         Reject
                       </button>
@@ -1948,19 +1948,19 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
 
               {/* Drawer Actions */}
               {!readOnly && (
-              <div className="mt-auto pt-3 border-t border-white/40 flex flex-col gap-2">
+              <div className="mt-auto pt-3 border-t border-white/40 flex flex-col gap-2.5">
                 <button
                   type="button"
                   onClick={() => handleToggleCheckIn(activeGuest, "auto")}
-                  className="w-full py-2.5 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-all duration-300 ease-out"
+                  className="btn-glass-primary w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold"
                 >
                   {activeGuest.status === "attended" ? "Revert Check-In" : "Check In Now"}
                 </button>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => handleSendTicket(activeGuest)}
-                    className="py-2 rounded-md glass-input font-label text-label-sm text-on-surface hover:text-primary inline-flex items-center justify-center gap-1.5"
+                    className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
                   >
                     <Send className="w-3.5 h-3.5" />
                     Resend Ticket
@@ -1968,7 +1968,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                   <button
                     type="button"
                     onClick={() => handleSendTicket(activeGuest)}
-                    className="py-2 rounded-md glass-input font-label text-label-sm text-on-surface hover:text-primary inline-flex items-center justify-center gap-1.5"
+                    className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
                   >
                     <Award className="w-3.5 h-3.5" />
                     Send Cert
@@ -2257,19 +2257,19 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                   )}
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2">
+                <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5 pt-2">
                   <button
                     type="button"
                     disabled={addingGuest}
                     onClick={closeAddGuestModal}
-                    className="px-4 py-2 rounded-md glass-input font-label text-label-md text-on-surface-secondary disabled:opacity-60"
+                    className="btn-glass-secondary min-h-[42px] md:min-h-[38px] px-4 py-2 rounded-xl md:rounded-md font-label text-label-md font-semibold"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={addingGuest || lookupAlreadyRegistered}
-                    className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 disabled:opacity-75 disabled:cursor-not-allowed"
+                    className="btn-glass-primary min-h-[42px] md:min-h-[38px] px-4 py-2 rounded-xl md:rounded-md font-label text-label-md font-semibold inline-flex items-center justify-center gap-1.5"
                   >
                     {addingGuest ? (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

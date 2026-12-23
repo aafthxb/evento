@@ -17,6 +17,7 @@ from ninja.errors import HttpError
 from ninja_jwt.authentication import JWTAuth
 
 from config.permissions import has_event_permission, require_event_permission
+from config.upload_policy import GENERAL_IMAGE_MAX_BYTES
 from core.models import (
     AttendanceMode,
     BaseRole,
@@ -55,6 +56,7 @@ from core.schemas import (
 from core.services.audit import log_activity
 from core.services.cache import invalidate_public_events_cache
 from core.services.events import compute_timeline_bucket, serialize_event_tickets
+from core.services.media_validation import read_uploaded_file_bytes, validate_image_url
 from core.services.storage import upload_media_file
 from core.services.ticketing import (
     CONFIRMED_STATUSES,
@@ -290,11 +292,16 @@ def create_upi_account(request, event_id: UUID, payload: EventUpiAccountIn):
     event = get_object_or_404(Event, id=event_id)
     if "@" not in payload.upi_id:
         raise HttpError(400, "Enter a valid UPI ID (e.g., name@okaxis).")
+    qr_image_url, _ = validate_image_url(
+        payload.qr_image_url,
+        field_label="UPI QR image URL",
+        allow_data_uri=False,
+    )
     acc = EventUpiAccount.objects.create(
         event=event,
         label=payload.label.strip(),
         upi_id=payload.upi_id.strip().lower(),
-        qr_image_url=payload.qr_image_url or None,
+        qr_image_url=qr_image_url,
         daily_limit=payload.daily_limit,
         is_active=payload.is_active,
     )
@@ -315,6 +322,12 @@ def update_upi_account(request, event_id: UUID, upi_id: UUID, payload: EventUpiA
                 val = val.strip().lower()
             elif field == "label" and isinstance(val, str):
                 val = val.strip()
+            elif field == "qr_image_url":
+                val, _ = validate_image_url(
+                    val,
+                    field_label="UPI QR image URL",
+                    allow_data_uri=False,
+                )
             setattr(acc, field, val)
     acc.save()
     return _serialize_upi(acc)
@@ -468,13 +481,19 @@ def register_for_event(request, event_id: UUID, payload: RegisterEventIn):
 def upload_payment_screenshot(request, event_id: UUID, file: UploadedFile = File(...)):
     """Upload compressed payment screenshot to Supabase private bucket (or local MEDIA_ROOT fallback)."""
     event = get_object_or_404(Event, id=event_id)
+    raw_bytes = read_uploaded_file_bytes(
+        file,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Payment screenshot",
+    )
     url, backend = upload_media_file(
-        file_bytes=file.read(),
+        file_bytes=raw_bytes,
         filename=file.name,
-        content_type=file.content_type or "image/jpeg",
+        content_type=file.content_type or "",
         folder=f"payments/{event.id}",
         private=True,
-        allow_pdf=False,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Payment screenshot",
         request=request,
     )
     return UploadResultOut(url=url, storage_backend=backend)
@@ -485,6 +504,11 @@ def submit_payment_proof(request, event_id: UUID, payload: PaymentSubmitIn):
     """Attach a unique 12-digit UTR and screenshot URL to pending registration(s)."""
     user: Profile = request.auth
     utr = validate_utr(payload.utr_number)
+    screenshot_url, _ = validate_image_url(
+        payload.payment_screenshot_url,
+        field_label="Payment screenshot URL",
+        allow_data_uri=False,
+    )
 
     regs = list(
         Registration.objects.filter(
@@ -511,8 +535,8 @@ def submit_payment_proof(request, event_id: UUID, payload: PaymentSubmitIn):
     try:
         with transaction.atomic():
             primary.utr_number = utr
-            if payload.payment_screenshot_url:
-                primary.payment_screenshot_url = payload.payment_screenshot_url
+            if screenshot_url:
+                primary.payment_screenshot_url = screenshot_url
             if payload.payment_note:
                 primary.payment_note = payload.payment_note.strip()
             primary.save()
@@ -520,8 +544,8 @@ def submit_payment_proof(request, event_id: UUID, payload: PaymentSubmitIn):
             # Link sibling multi-competition tiers to primary so uniq_registration_event_utr holds cleanly
             marker = f"[BATCH_PARENT:{primary.id}]"
             for sibling in regs[1:]:
-                if payload.payment_screenshot_url:
-                    sibling.payment_screenshot_url = payload.payment_screenshot_url
+                if screenshot_url:
+                    sibling.payment_screenshot_url = screenshot_url
                 note = (payload.payment_note or sibling.payment_note or "").strip()
                 if marker not in note:
                     note = f"{note} {marker}".strip()
@@ -972,11 +996,21 @@ def update_event_templates(request, event_id: UUID, payload: TemplateConfigUpdat
 
     data = payload.model_dump(exclude_unset=True)
     if "ticket_template_url" in data:
-        event.ticket_template_url = data["ticket_template_url"] or None
+        ticket_url, _ = validate_image_url(
+            data["ticket_template_url"],
+            field_label="Ticket template URL",
+            allow_data_uri=False,
+        )
+        event.ticket_template_url = ticket_url
     if "ticket_config_json" in data and data["ticket_config_json"] is not None:
         event.ticket_config_json = data["ticket_config_json"]
     if "cert_template_url" in data:
-        event.cert_template_url = data["cert_template_url"] or None
+        cert_url, _ = validate_image_url(
+            data["cert_template_url"],
+            field_label="Certificate template URL",
+            allow_data_uri=False,
+        )
+        event.cert_template_url = cert_url
     if "cert_config_json" in data and data["cert_config_json"] is not None:
         event.cert_config_json = data["cert_config_json"]
     event.save()
@@ -1015,13 +1049,19 @@ def upload_template_background(
     ):
         raise HttpError(403, "Missing permission to upload template artwork.")
 
+    raw_bytes = read_uploaded_file_bytes(
+        file,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Template background",
+    )
     url, backend = upload_media_file(
-        file_bytes=file.read(),
+        file_bytes=raw_bytes,
         filename=file.name,
-        content_type=file.content_type or "image/png",
+        content_type=file.content_type or "",
         folder=f"templates/{event.id}/{kind}",
         private=False,
-        allow_pdf=True,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Template background",
         request=request,
     )
     if kind == "ticket":

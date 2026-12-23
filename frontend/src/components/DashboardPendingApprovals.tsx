@@ -103,7 +103,7 @@ export function DashboardPendingApprovals({
 
         <Link
           href="/manage?status=pending_approval"
-          className="inline-flex items-center gap-1 font-label text-[12px] md:text-label-md text-primary hover:underline whitespace-nowrap shrink-0"
+          className="btn-glass-tint inline-flex items-center gap-1 min-h-[34px] md:min-h-[30px] px-3 rounded-xl md:rounded-full font-label text-[12px] font-semibold whitespace-nowrap shrink-0"
         >
           <span>Open in Manage Events</span>
           <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -166,7 +166,7 @@ export function DashboardPendingApprovals({
                 </div>
 
                 <div
-                  className="relative z-10 flex flex-wrap items-center gap-2 shrink-0"
+                  className="relative z-10 grid grid-cols-3 sm:flex sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto shrink-0 pt-0.5 sm:pt-0"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
@@ -176,12 +176,12 @@ export function DashboardPendingApprovals({
                       e.stopPropagation();
                       void runDecision(ev, "approve");
                     }}
-                    className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-[12px] md:text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
+                    className="btn-glass-primary inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     {isApproving ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
                     ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     )}
                     <span>{isApproving ? "Approving..." : "Approve"}</span>
                   </button>
@@ -196,19 +196,19 @@ export function DashboardPendingApprovals({
                         openRejectPrompt(ev.id);
                       }
                     }}
-                    className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full md:rounded bg-status-danger-bg text-status-danger hover:bg-rose-100 border border-status-danger/20 font-label text-[12px] md:text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
+                    className="btn-glass-danger inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     {isRejectingBusy ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
                     ) : (
-                      <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     )}
                     <span>{isRejectingBusy ? "Rejecting..." : "Reject"}</span>
                   </button>
                   <Link
                     href={`/manage/${ev.slug}`}
                     onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-center min-h-[34px] px-3 rounded-full md:rounded border border-border-subtle bg-white/75 hover:border-primary/40 hover:text-primary font-label text-[12px] md:text-label-sm text-on-surface-secondary transition-colors whitespace-nowrap"
+                    className="btn-glass-secondary inline-flex items-center justify-center min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     Review
                   </Link>
@@ -230,7 +230,7 @@ export function DashboardPendingApprovals({
                     className="flex-1 min-w-0 min-h-[34px] px-3 rounded bg-white border border-border-subtle font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                   />
                   <div
-                    className="flex items-center gap-2 shrink-0"
+                    className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
@@ -240,7 +240,7 @@ export function DashboardPendingApprovals({
                         e.stopPropagation();
                         void confirmReject(ev);
                       }}
-                      className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded bg-status-danger text-white hover:bg-rose-700 font-label text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
+                      className="btn-glass-danger-solid inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                     >
                       {isRejectingBusy && (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -254,7 +254,7 @@ export function DashboardPendingApprovals({
                         e.stopPropagation();
                         cancelReject();
                       }}
-                      className="min-h-[34px] px-3 rounded border border-border-subtle bg-white/75 text-on-surface-secondary hover:text-on-surface font-label text-label-sm disabled:opacity-60 whitespace-nowrap"
+                      className="btn-glass-secondary inline-flex items-center justify-center min-h-[40px] md:min-h-[36px] px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                     >
                       Cancel
                     </button>

@@ -24,6 +24,12 @@ import {
   type EventUpiAccount,
   type MediaLinkItem,
 } from "@/lib/api";
+import { prepareImageForUpload } from "@/lib/imageCompression";
+import {
+  ALLOWED_IMAGE_FORMAT_LABEL,
+  GENERAL_IMAGE_MAX_LABEL,
+  IMAGE_UPLOAD_ACCEPT,
+} from "@/lib/uploadPolicy";
 
 function toLocalInput(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -134,6 +140,7 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
   );
 
   const [saving, setSaving] = useState<"draft" | "publish" | null>(null);
+  const [uploadingMedia, setUploadingMedia] = useState<"banner" | "logo" | null>(null);
   const [saveStatus, setSaveStatus] = useState<string>("All changes saved");
   const [error, setError] = useState<string | null>(null);
 
@@ -229,16 +236,39 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
     return hrs > 0 ? `${hrs}h ${rem > 0 ? `${rem}m` : ""}`.trim() : `${rem}m`;
   }, [startAt, endAt]);
 
-  const handleLocalPreview = (
+  const handleMediaUpload = async (
     file: File | undefined,
-    setPreview: (val: string) => void
+    kind: "banner" | "logo"
   ) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") setPreview(reader.result);
-    };
-    reader.readAsDataURL(file);
+    setError(null);
+    const prepared = await prepareImageForUpload(file, {
+      kind: "general",
+      maxDimension: kind === "banner" ? 1600 : 512,
+      alwaysCompress: false,
+    });
+    if ("error" in prepared) {
+      setError(prepared.error);
+      return;
+    }
+    setUploadingMedia(kind);
+    try {
+      const res = await eventsApi.uploadMedia(event.id, kind, prepared.file);
+      if (kind === "banner") {
+        setBannerUrl(res.url);
+        setBannerPreview(res.url);
+      } else {
+        setLogoUrl(res.url);
+        setLogoPreview(res.url);
+      }
+      setSaveStatus(
+        `${kind === "banner" ? "Banner" : "Logo"} uploaded — click Save to apply`
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : `Failed to upload ${kind}.`);
+    } finally {
+      setUploadingMedia(null);
+    }
   };
 
   const buildPayload = () => {
@@ -346,16 +376,21 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
                     <input
                       ref={bannerInputRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/webp"
+                      accept={IMAGE_UPLOAD_ACCEPT}
                       className="hidden"
-                      onChange={(e) => handleLocalPreview(e.target.files?.[0], setBannerPreview)}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        handleMediaUpload(file, "banner");
+                      }}
                     />
                     <button
                       type="button"
+                      disabled={uploadingMedia !== null}
                       onClick={() => bannerInputRef.current?.click()}
-                      className="font-label text-label-sm text-primary hover:underline"
+                      className="font-label text-label-sm text-primary hover:underline disabled:opacity-60"
                     >
-                      Preview file
+                      {uploadingMedia === "banner" ? "Uploading..." : "Upload image"}
                     </button>
                   </>
                 )}
@@ -371,7 +406,9 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
                 ) : (
                   <div className="flex flex-col items-center gap-1 text-on-surface-muted">
                     <ImagePlus className="w-6 h-6" aria-hidden="true" />
-                    <span className="font-body text-label-sm">2000×1000px recommended</span>
+                    <span className="font-body text-label-sm">
+                      {ALLOWED_IMAGE_FORMAT_LABEL} · max {GENERAL_IMAGE_MAX_LABEL}
+                    </span>
                   </div>
                 )}
               </div>
@@ -390,9 +427,10 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
             <div className="flex items-center gap-3 pt-2 border-t border-border-footer">
               <button
                 type="button"
+                disabled={readOnly || uploadingMedia !== null}
                 onClick={() => logoInputRef.current?.click()}
-                className="w-12 h-12 rounded border border-dashed border-border-strong bg-surface-subtle/60 flex items-center justify-center shrink-0 overflow-hidden"
-                aria-label="Preview logo file"
+                className="w-12 h-12 rounded border border-dashed border-border-strong bg-surface-subtle/60 flex items-center justify-center shrink-0 overflow-hidden disabled:opacity-60"
+                aria-label="Upload logo image"
               >
                 {logoPreview ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -404,12 +442,21 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
               <input
                 ref={logoInputRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept={IMAGE_UPLOAD_ACCEPT}
                 className="hidden"
-                onChange={(e) => handleLocalPreview(e.target.files?.[0], setLogoPreview)}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  handleMediaUpload(file, "logo");
+                }}
               />
               <div className="flex-1 flex flex-col gap-1">
-                <span className="font-label text-label-sm text-on-surface">Event / Club Logo</span>
+                <span className="font-label text-label-sm text-on-surface">
+                  Event / Club Logo{" "}
+                  <span className="text-on-surface-muted font-normal">
+                    ({ALLOWED_IMAGE_FORMAT_LABEL} · max {GENERAL_IMAGE_MAX_LABEL})
+                  </span>
+                </span>
                 <input
                   type="url"
                   value={logoUrl}

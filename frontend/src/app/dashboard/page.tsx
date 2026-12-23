@@ -321,13 +321,13 @@ export default function DashboardPage() {
             <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
               <Link
                 href="/register?mode=login"
-                className="inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+                className="btn-glass-primary inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
               >
                 Sign In
               </Link>
               <Link
                 href="/register?mode=signup"
-                className="inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-full md:rounded glass-input text-on-surface hover:border-primary/40 hover:text-primary font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+                className="btn-glass-secondary inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
               >
                 Create Account
               </Link>
@@ -595,7 +595,7 @@ export default function DashboardPage() {
                         <button
                           type="button"
                           onClick={() => setQrPass(featuredPass)}
-                          className="min-h-[44px] px-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-medium text-[13px] inline-flex items-center gap-2 shadow-sm active:scale-95 transition-transform whitespace-nowrap shrink-0"
+                          className="btn-glass-primary min-h-[44px] px-4 rounded-xl font-semibold text-[13px] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
                         >
                           <QrCode className="w-4 h-4" aria-hidden="true" />
                           <span>View QR</span>
@@ -603,7 +603,7 @@ export default function DashboardPage() {
                       ) : (
                         <Link
                           href="/tickets"
-                          className="min-h-[44px] px-4 rounded-full bg-[#1D4ED8]/10 text-primary font-semibold text-[13px] inline-flex items-center whitespace-nowrap shrink-0"
+                          className="btn-glass-tint min-h-[44px] px-4 rounded-xl font-semibold text-[13px] inline-flex items-center whitespace-nowrap shrink-0"
                         >
                           Open Wallet
                         </Link>
@@ -637,7 +637,7 @@ export default function DashboardPage() {
                     </p>
                     <Link
                       href="/"
-                      className="inline-flex items-center min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+                      className="btn-glass-primary inline-flex items-center min-h-[40px] px-4 py-2 rounded-xl md:rounded font-label text-label-md"
                     >
                       Explore Events
                     </Link>

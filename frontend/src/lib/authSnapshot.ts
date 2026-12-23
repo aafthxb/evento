@@ -95,7 +95,15 @@ export function writeAuthSnapshot(profile: Profile): AuthSessionSnapshot {
     try {
       window.localStorage.setItem(AUTH_SNAPSHOT_KEY, JSON.stringify(snapshot));
     } catch {
-      // ignore quota / private-mode storage errors
+      // Retry without avatarUrl if a data-URI avatar exceeds localStorage quota.
+      try {
+        window.localStorage.setItem(
+          AUTH_SNAPSHOT_KEY,
+          JSON.stringify({ ...snapshot, avatarUrl: null })
+        );
+      } catch {
+        // ignore quota / private-mode storage errors
+      }
     }
   }
   return snapshot;

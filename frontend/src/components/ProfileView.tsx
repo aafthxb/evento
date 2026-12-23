@@ -43,6 +43,12 @@ import {
   isAdmin,
 } from "@/lib/permissions";
 import { deferDuringTabGlide } from "@/lib/navTransition";
+import { fileToDataUrl, prepareImageForUpload } from "@/lib/imageCompression";
+import {
+  ALLOWED_IMAGE_FORMAT_LABEL,
+  AVATAR_IMAGE_MAX_LABEL,
+  IMAGE_UPLOAD_ACCEPT,
+} from "@/lib/uploadPolicy";
 import {
   BRAND,
   FALLBACK_DEPARTMENTS,
@@ -281,42 +287,53 @@ export function ProfileView() {
     }
   };
 
-  const handlePhotoSelect = (event: ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoSelect = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setError("Profile photo must be 2 MB or smaller.");
-      return;
-    }
+
     setError(null);
     setSuccessMessage(null);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      if (typeof reader.result !== "string") return;
-      const dataUrl = reader.result;
-      setPhotoPreview(dataUrl);
 
-      if (!isEditing && user) {
-        setUploadingPhoto(true);
-        try {
-          const updated = await authApi.updateMe({ avatar_url: dataUrl });
-          setUser(updated);
-          hydrateFromProfile(updated);
-          setSuccessMessage("Profile photo updated.");
-        } catch (err) {
-          setPhotoPreview(user.avatar_url || null);
-          setError(
-            err instanceof ApiError
-              ? err.message
-              : "Could not update profile photo."
-          );
-        } finally {
-          setUploadingPhoto(false);
-        }
+    const prepared = await prepareImageForUpload(file, {
+      kind: "avatar",
+      maxDimension: 512,
+      alwaysCompress: true,
+      preferredMimeTypes: ["image/webp", "image/jpeg"],
+    });
+    if ("error" in prepared) {
+      setError(prepared.error);
+      return;
+    }
+
+    let dataUrl: string;
+    try {
+      dataUrl = await fileToDataUrl(prepared.file);
+    } catch {
+      setError("Could not read selected image.");
+      return;
+    }
+
+    setPhotoPreview(dataUrl);
+
+    if (!isEditing && user) {
+      setUploadingPhoto(true);
+      try {
+        const updated = await authApi.uploadAvatar(prepared.file);
+        setUser(updated);
+        hydrateFromProfile(updated);
+        setSuccessMessage("Profile photo updated.");
+      } catch (err) {
+        setPhotoPreview(user.avatar_url || null);
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not update profile photo."
+        );
+      } finally {
+        setUploadingPhoto(false);
       }
-    };
-    reader.readAsDataURL(file);
-    event.target.value = "";
+    }
   };
 
   const selectedDeptObj = departments.find((d) => d.name === department);
@@ -401,13 +418,13 @@ export function ProfileView() {
             <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
               <Link
                 href="/register?mode=login&next=/profile"
-                className="inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+                className="btn-glass-primary inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
               >
                 Sign In
               </Link>
               <Link
                 href="/register?mode=signup"
-                className="inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-full md:rounded glass-input text-on-surface hover:border-primary/40 hover:text-primary font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+                className="btn-glass-secondary inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
               >
                 Create Account
               </Link>
@@ -442,7 +459,7 @@ export function ProfileView() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              accept={IMAGE_UPLOAD_ACCEPT}
               className="hidden"
               onChange={handlePhotoSelect}
             />
@@ -451,7 +468,7 @@ export function ProfileView() {
               disabled={uploadingPhoto}
               onClick={() => fileInputRef.current?.click()}
               aria-label="Upload profile photo"
-              title="Upload photo (JPG or PNG, max 2MB)"
+              title={`Upload photo (${ALLOWED_IMAGE_FORMAT_LABEL} · max ${AVATAR_IMAGE_MAX_LABEL})`}
               className="relative block rounded-full group focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 disabled:opacity-60"
             >
               <div className="w-[68px] h-[68px] md:w-20 md:h-20 rounded-full bg-surface-subtle border-[2.5px] border-white md:border md:border-border-strong group-hover:border-primary shadow-md md:shadow-none flex items-center justify-center overflow-hidden transition-colors">
@@ -634,7 +651,7 @@ export function ProfileView() {
                   setSuccessMessage(null);
                   setIsEditing(true);
                 }}
-                className="shrink-0 h-8 md:h-9 px-3 md:px-3.5 rounded-full bg-[#1D4ED8]/10 hover:bg-[#1D4ED8]/15 border border-[#1D4ED8]/15 text-primary text-[12px] md:text-label-sm font-semibold inline-flex items-center gap-1.5 active:scale-95 transition-all"
+                className="btn-glass-tint shrink-0 min-h-[38px] md:h-9 px-3.5 rounded-xl md:rounded-full text-[12.5px] md:text-label-sm font-semibold inline-flex items-center gap-1.5"
               >
                 <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Edit</span>
@@ -865,14 +882,14 @@ export function ProfileView() {
                   type="button"
                   onClick={handleCancelEdit}
                   disabled={submitting}
-                  className="h-11 px-5 rounded-xl md:rounded border border-slate-200/90 bg-white/80 text-on-surface-secondary hover:text-on-surface font-semibold md:font-label text-[13.5px] md:text-label-lg transition-all active:scale-[0.99] disabled:opacity-60"
+                  className="btn-glass-secondary h-11 px-5 rounded-xl md:rounded font-semibold md:font-label text-[13.5px] md:text-label-lg"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="h-11 px-6 rounded-xl md:rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-semibold md:font-label text-[13.5px] md:text-label-lg shadow-[0_6px_18px_rgba(29,78,216,0.24)] md:shadow-none transition-all active:scale-[0.99]"
+                  className="btn-glass-primary h-11 px-6 rounded-xl md:rounded font-semibold md:font-label text-[13.5px] md:text-label-lg"
                 >
                   {submitting ? "Saving..." : "Save Changes"}
                 </button>
@@ -897,7 +914,7 @@ export function ProfileView() {
           <button
             type="button"
             onClick={handleLogout}
-            className="shrink-0 h-9 md:h-10 px-3 md:px-3.5 rounded-xl md:rounded border border-rose-200/90 md:border-border-subtle bg-white/75 md:bg-transparent font-semibold md:font-label text-[12.5px] md:text-label-sm text-rose-600 md:text-on-surface-secondary hover:bg-rose-50/80 md:hover:bg-status-danger-bg hover:text-rose-700 md:hover:text-status-danger hover:border-rose-300 md:hover:border-status-danger/30 inline-flex items-center gap-1.5 active:scale-95 transition-all"
+            className="btn-glass-danger shrink-0 min-h-[40px] md:h-10 px-3.5 rounded-xl md:rounded font-semibold md:font-label text-[12.5px] md:text-label-sm inline-flex items-center gap-1.5"
           >
             <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Sign out</span>
@@ -1018,7 +1035,7 @@ export function ProfileView() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="mt-1 min-h-[48px] px-3.5 rounded-2xl border border-rose-200 bg-rose-50/80 text-rose-600 flex items-center justify-center gap-2 text-[14px] font-semibold"
+                className="btn-glass-danger mt-1 min-h-[48px] px-3.5 rounded-2xl flex items-center justify-center gap-2 text-[14px] font-semibold"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
                 <span>Sign out</span>

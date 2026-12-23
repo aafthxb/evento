@@ -29,6 +29,12 @@ import {
   communitiesApi,
   type Community,
 } from "@/lib/api";
+import { fileToDataUrl, prepareImageForUpload } from "@/lib/imageCompression";
+import {
+  ALLOWED_IMAGE_FORMAT_LABEL,
+  AVATAR_IMAGE_MAX_LABEL,
+  IMAGE_UPLOAD_ACCEPT,
+} from "@/lib/uploadPolicy";
 
 type AuthMode = "signup" | "login";
 
@@ -151,21 +157,27 @@ export function StudentRegistrationForm() {
     }
   };
 
-  const handlePhotoSelect = (event: ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoSelect = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setError("Profile photo must be 2 MB or smaller.");
+    setError(null);
+    const prepared = await prepareImageForUpload(file, {
+      kind: "avatar",
+      maxDimension: 512,
+      alwaysCompress: true,
+      preferredMimeTypes: ["image/webp", "image/jpeg"],
+    });
+    if ("error" in prepared) {
+      setError(prepared.error);
       return;
     }
-    setError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setPhotoPreview(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const dataUrl = await fileToDataUrl(prepared.file);
+      setPhotoPreview(dataUrl);
+    } catch {
+      setError("Could not read selected image.");
+    }
   };
 
   const selectedDeptObj = departments.find((d) => d.name === department);
@@ -289,7 +301,7 @@ export function StudentRegistrationForm() {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept={IMAGE_UPLOAD_ACCEPT}
                   className="hidden"
                   onChange={handlePhotoSelect}
                 />
@@ -301,7 +313,7 @@ export function StudentRegistrationForm() {
                   Upload Photo (Optional)
                 </button>
                 <span className="font-body text-label-sm text-on-surface-muted">
-                  JPG or PNG · max 2MB
+                  {ALLOWED_IMAGE_FORMAT_LABEL} · max {AVATAR_IMAGE_MAX_LABEL}
                 </span>
               </div>
             </div>

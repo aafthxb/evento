@@ -359,7 +359,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
           </Link>
           <Link
             href={`/event/${event.slug}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary"
+            className="btn-glass-secondary inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-label text-label-sm"
           >
             <span>View public page</span>
             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -500,7 +500,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
               {statusNotice && (
                 <span
                   role="status"
@@ -515,7 +515,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   type="button"
                   disabled={actionBusy}
                   onClick={() => handleStatusAction("submit")}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded glass-input font-label text-label-sm text-primary hover:border-primary active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed"
+                  className="btn-glass-tint flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
                 >
                   {pendingAction === "submit" && (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -531,7 +531,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                     type="button"
                     disabled={actionBusy}
                     onClick={() => handleStatusAction("reject")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-status-danger-bg text-status-danger hover:bg-rose-100 font-label text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed"
+                    className="btn-glass-danger flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
                   >
                     {pendingAction === "reject" ? (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -544,7 +544,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                     type="button"
                     disabled={actionBusy}
                     onClick={() => handleStatusAction("approve")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed"
+                    className="btn-glass-primary flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
                   >
                     {pendingAction === "approve" ? (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -562,7 +562,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   type="button"
                   disabled={actionBusy}
                   onClick={() => handleStatusAction("complete")}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded glass-input font-label text-label-sm text-on-surface hover:border-primary/40 active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed"
+                  className="btn-glass-secondary flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
                 >
                   {pendingAction === "complete" && (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

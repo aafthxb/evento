@@ -8,7 +8,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.text import slugify
-from ninja import Router
+from ninja import File, Form, Router, UploadedFile
 from ninja.errors import HttpError
 from ninja_jwt.authentication import JWTAuth
 
@@ -24,6 +24,7 @@ from config.permissions import (
     has_permission,
     require_event_permission,
 )
+from config.upload_policy import GENERAL_IMAGE_MAX_BYTES
 from core.models import (
     Community,
     Event,
@@ -46,6 +47,7 @@ from core.schemas import (
     EventUpdateIn,
     MessageOut,
     PastParticipantOut,
+    UploadResultOut,
 )
 from core.services.audit import log_activity
 from core.services.cache import (
@@ -63,6 +65,8 @@ from core.services.events import (
     serialize_event_detail,
     serialize_event_summary,
 )
+from core.services.media_validation import read_uploaded_file_bytes, validate_image_url
+from core.services.storage import upload_media_file
 
 router = Router(tags=["Events"])
 
@@ -336,12 +340,23 @@ def create_event(request, payload: EventCreateIn):
     if initial_status == EventStatus.PUBLISHED:
         approver = user
 
+    logo_url, _ = validate_image_url(
+        payload.logo_url,
+        field_label="Event logo URL",
+        allow_data_uri=False,
+    )
+    banner_url, _ = validate_image_url(
+        payload.banner_url,
+        field_label="Event banner URL",
+        allow_data_uri=False,
+    )
+
     event = Event.objects.create(
         slug=slug,
         title=payload.title.strip(),
         description_rich_html=payload.description_rich_html,
-        logo_url=payload.logo_url or None,
-        banner_url=payload.banner_url or None,
+        logo_url=logo_url,
+        banner_url=banner_url,
         event_mode=payload.event_mode,
         venue=payload.venue.strip(),
         venue_details=payload.venue_details.strip(),
@@ -435,7 +450,19 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
     for field in simple_fields:
         if field in data:
             val = data[field]
-            if field in ("logo_url", "banner_url", "meeting_url") and val == "":
+            if field == "logo_url":
+                val, _ = validate_image_url(
+                    val,
+                    field_label="Event logo URL",
+                    allow_data_uri=False,
+                )
+            elif field == "banner_url":
+                val, _ = validate_image_url(
+                    val,
+                    field_label="Event banner URL",
+                    allow_data_uri=False,
+                )
+            elif field == "meeting_url" and val == "":
                 val = None
             setattr(event, field, val)
 
@@ -458,6 +485,34 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
     )
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
+
+
+@router.post("/{event_id}/media/upload", response=UploadResultOut, auth=JWTAuth())
+@require_event_permission("event.edit", event_kwarg="event_id")
+def upload_event_media(
+    request,
+    event_id: UUID,
+    kind: Literal["banner", "logo"] = Form("banner"),
+    file: UploadedFile = File(...),
+):
+    """Validate and upload an event banner or logo image."""
+    event = get_object_or_404(Event, id=event_id)
+    raw_bytes = read_uploaded_file_bytes(
+        file,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Event image",
+    )
+    url, backend = upload_media_file(
+        file_bytes=raw_bytes,
+        filename=file.name,
+        content_type=file.content_type or "",
+        folder=f"events/{event.id}/{kind}",
+        private=False,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Event image",
+        request=request,
+    )
+    return UploadResultOut(url=url, storage_backend=backend)
 
 
 @router.post("/{event_id}/status", response={200: EventDetailOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
@@ -537,6 +592,34 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
     )
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
+
+
+@router.post("/{event_id}/media/upload", response=UploadResultOut, auth=JWTAuth())
+@require_event_permission("event.edit", event_kwarg="event_id")
+def upload_event_media(
+    request,
+    event_id: UUID,
+    kind: Literal["banner", "logo"] = Form("banner"),
+    file: UploadedFile = File(...),
+):
+    """Validate and upload an event banner or logo image."""
+    event = get_object_or_404(Event, id=event_id)
+    raw_bytes = read_uploaded_file_bytes(
+        file,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Event image",
+    )
+    url, backend = upload_media_file(
+        file_bytes=raw_bytes,
+        filename=file.name,
+        content_type=file.content_type or "",
+        folder=f"events/{event.id}/{kind}",
+        private=False,
+        max_bytes=GENERAL_IMAGE_MAX_BYTES,
+        label="Event image",
+        request=request,
+    )
+    return UploadResultOut(url=url, storage_backend=backend)
 
 
 @router.delete("/{event_id}", response={200: MessageOut}, auth=JWTAuth())

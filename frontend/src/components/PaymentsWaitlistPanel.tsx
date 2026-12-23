@@ -349,7 +349,7 @@ export function PaymentsWaitlistPanel({
                     type="button"
                     disabled={acting}
                     onClick={() => handleReview(selectedReg, "reject_waitlist")}
-                    className="inline-flex items-center justify-center gap-1 py-2 px-3 rounded bg-status-danger-bg text-status-danger font-label text-label-sm"
+                    className="btn-glass-danger min-h-[40px] md:min-h-[36px] inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold"
                   >
                     <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Reject</span>
@@ -358,7 +358,7 @@ export function PaymentsWaitlistPanel({
                     type="button"
                     disabled={acting}
                     onClick={() => handleReview(selectedReg, "approve_waitlist")}
-                    className="inline-flex items-center justify-center gap-1 py-2 px-3 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm"
+                    className="btn-glass-primary min-h-[40px] md:min-h-[36px] inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Approve</span>
@@ -372,7 +372,7 @@ export function PaymentsWaitlistPanel({
                     type="button"
                     disabled={acting}
                     onClick={() => handleReview(selectedReg, "reject_payment")}
-                    className="inline-flex items-center justify-center gap-1 py-2 px-3 rounded bg-status-danger-bg text-status-danger font-label text-label-sm"
+                    className="btn-glass-danger min-h-[40px] md:min-h-[36px] inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold"
                   >
                     <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Reject UTR</span>
@@ -381,7 +381,7 @@ export function PaymentsWaitlistPanel({
                     type="button"
                     disabled={acting}
                     onClick={() => handleReview(selectedReg, "verify_payment")}
-                    className="inline-flex items-center justify-center gap-1 py-2 px-3 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm"
+                    className="btn-glass-primary min-h-[40px] md:min-h-[36px] inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Verify &amp; Issue</span>

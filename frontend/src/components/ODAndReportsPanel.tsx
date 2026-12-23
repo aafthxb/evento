@@ -26,7 +26,12 @@ import {
   type EventReportResponse,
   type OdLettersPreviewResponse,
 } from "@/lib/api";
-import { compressImageFile } from "@/lib/imageCompression";
+import { prepareImageForUpload } from "@/lib/imageCompression";
+import {
+  ALLOWED_IMAGE_FORMAT_LABEL,
+  GENERAL_IMAGE_MAX_LABEL,
+  IMAGE_UPLOAD_ACCEPT,
+} from "@/lib/uploadPolicy";
 
 type SubTab = "od" | "report" | "certificates";
 
@@ -166,14 +171,29 @@ export function ODAndReportsPanel({
     setReportNotice(null);
     try {
       const uploadedUrls: string[] = [];
+      const errors: string[] = [];
       for (const rawFile of Array.from(files).slice(0, slotsLeft)) {
-        const compressed = await compressImageFile(rawFile, 1280, 0.78);
-        const res = await eventReportsApi.uploadPhoto(event.id, compressed);
+        const prepared = await prepareImageForUpload(rawFile, {
+          kind: "general",
+          maxDimension: 1280,
+          alwaysCompress: true,
+          preferredMimeTypes: ["image/jpeg"],
+        });
+        if ("error" in prepared) {
+          errors.push(`${rawFile.name}: ${prepared.error}`);
+          continue;
+        }
+        const res = await eventReportsApi.uploadPhoto(event.id, prepared.file);
         uploadedUrls.push(res.url);
       }
-      const next = [...photoUrls, ...uploadedUrls].slice(0, 6);
-      setPhotoUrls(next);
-      setReportNotice(`${uploadedUrls.length} compressed photo(s) uploaded. Remember to save.`);
+      if (uploadedUrls.length > 0) {
+        const next = [...photoUrls, ...uploadedUrls].slice(0, 6);
+        setPhotoUrls(next);
+        setReportNotice(`${uploadedUrls.length} compressed photo(s) uploaded. Remember to save.`);
+      }
+      if (errors.length > 0) {
+        setReportError(errors.join(" "));
+      }
     } catch (err) {
       setReportError(err instanceof ApiError ? err.message : "Photo upload failed.");
     } finally {
@@ -530,7 +550,7 @@ export function ODAndReportsPanel({
                       Event Photographs ({photoUrls.length} / 6)
                     </h3>
                     <p className="font-body text-label-sm text-on-surface-muted">
-                      Upload 2–6 photos. Images are automatically compressed in the browser before upload.
+                      Upload 2–6 photos ({ALLOWED_IMAGE_FORMAT_LABEL} · max {GENERAL_IMAGE_MAX_LABEL} each, auto-compressed).
                     </p>
                   </div>
                   {!readOnly && event.can_create_report && (
@@ -538,7 +558,7 @@ export function ODAndReportsPanel({
                       <input
                         ref={photoInputRef}
                         type="file"
-                        accept="image/png,image/jpeg,image/webp"
+                        accept={IMAGE_UPLOAD_ACCEPT}
                         multiple
                         className="hidden"
                         onChange={(e) => handleUploadPhotos(e.target.files)}

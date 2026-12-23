@@ -10,6 +10,7 @@ import {
   invalidateMemoryCache,
   swrFetch,
 } from "@/lib/memoryCache";
+import { validateImageFile } from "@/lib/uploadPolicy";
 
 export { ACCESS_TOKEN_KEY, AUTH_CLEARED_EVENT };
 
@@ -303,6 +304,16 @@ export const authApi = {
       body: payload,
       auth: true,
     });
+  },
+
+  async uploadAvatar(file: File): Promise<Profile> {
+    const check = validateImageFile(file, "avatar");
+    if (!check.valid) {
+      throw new ApiError(check.error, 400);
+    }
+    const formData = new FormData();
+    formData.append("file", file);
+    return uploadMultipart<Profile>("/auth/me/avatar", formData);
   },
 
   async forgotPassword(email: string): Promise<{ detail: string }> {
@@ -795,6 +806,26 @@ export const eventsApi = {
     return updated;
   },
 
+  async uploadMedia(
+    eventId: string,
+    kind: "banner" | "logo",
+    file: File
+  ): Promise<{ url: string; storage_backend: string }> {
+    const check = validateImageFile(file, "general");
+    if (!check.valid) {
+      throw new ApiError(check.error, 400);
+    }
+    const formData = new FormData();
+    formData.append("kind", kind);
+    formData.append("file", file);
+    const res = await uploadMultipart<{ url: string; storage_backend: string }>(
+      `/events/${encodeURIComponent(eventId)}/media/upload`,
+      formData
+    );
+    invalidateMemoryCache("/events");
+    return res;
+  },
+
   async transitionStatus(
     eventId: string,
     action: "submit" | "approve" | "reject" | "complete" | "publish",
@@ -1197,6 +1228,10 @@ export const registrationsApi = {
     eventId: string,
     file: File
   ): Promise<{ url: string; storage_backend: string }> {
+    const check = validateImageFile(file, "general");
+    if (!check.valid) {
+      throw new ApiError(check.error, 400);
+    }
     const formData = new FormData();
     formData.append("file", file);
     return uploadMultipart<{ url: string; storage_backend: string }>(
@@ -1322,6 +1357,10 @@ export const templatesApi = {
     kind: "ticket" | "certificate",
     file: File
   ): Promise<{ url: string; storage_backend: string }> {
+    const check = validateImageFile(file, "general");
+    if (!check.valid) {
+      throw new ApiError(check.error, 400);
+    }
     const formData = new FormData();
     formData.append("kind", kind);
     formData.append("file", file);
@@ -1712,6 +1751,10 @@ export const eventReportsApi = {
     eventId: string,
     file: File
   ): Promise<{ url: string; storage_backend: string }> {
+    const check = validateImageFile(file, "general");
+    if (!check.valid) {
+      throw new ApiError(check.error, 400);
+    }
     const formData = new FormData();
     formData.append("file", file);
     return uploadMultipart<{ url: string; storage_backend: string }>(

@@ -1,4 +1,4 @@
-"""Storage helper supporting Supabase Storage REST API with local/dev MEDIA_ROOT fallback."""
+"""Storage helper supporting Supabase Storage REST API with safe fallbacks."""
 from pathlib import Path
 import re
 import urllib.error
@@ -8,16 +8,24 @@ from uuid import uuid4
 from django.conf import settings
 from ninja.errors import HttpError
 
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+from config.upload_policy import GENERAL_IMAGE_MAX_BYTES
+from core.services.media_validation import (
+    ValidatedImage,
+    encode_validated_data_uri,
+    validate_image_upload,
+)
 
-IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
-TEMPLATE_CONTENT_TYPES = IMAGE_CONTENT_TYPES | {"application/pdf"}
+
+def is_supabase_storage_configured() -> bool:
+    supabase_url = (getattr(settings, "SUPABASE_URL", "") or "").strip()
+    service_key = (getattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "") or "").strip()
+    return bool(supabase_url and service_key)
 
 
-def _safe_filename(name: str) -> str:
-    stem = Path(name or "upload").name
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._")
-    return cleaned[:80] or "file"
+def _safe_filename(name: str, extension: str) -> str:
+    stem = Path(name or "upload").stem
+    cleaned_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._")[:64] or "image"
+    return f"{cleaned_stem}{extension}"
 
 
 def _upload_to_supabase(
@@ -68,35 +76,31 @@ def upload_media_file(
     content_type: str,
     folder: str,
     private: bool = True,
-    allow_pdf: bool = False,
+    max_bytes: int = GENERAL_IMAGE_MAX_BYTES,
+    label: str = "Image",
     request=None,
 ) -> tuple[str, str]:
-    """Validate and upload a file.
+    """Validate and upload an image file.
 
     Returns (url, storage_backend) where storage_backend is 'supabase' or 'local'.
     """
-    if not file_bytes:
-        raise HttpError(400, "Uploaded file is empty.")
-    if len(file_bytes) > MAX_UPLOAD_BYTES:
-        raise HttpError(400, "File exceeds the 5 MB upload limit.")
+    validated = validate_image_upload(
+        file_bytes,
+        content_type=content_type,
+        filename=filename,
+        max_bytes=max_bytes,
+        label=label,
+    )
 
-    allowed = TEMPLATE_CONTENT_TYPES if allow_pdf else IMAGE_CONTENT_TYPES
-    normalized_ct = (content_type or "").split(";")[0].strip().lower()
-    if normalized_ct not in allowed:
-        types_label = "PNG, JPG, WebP, or PDF" if allow_pdf else "PNG, JPG, or WebP"
-        raise HttpError(400, f"Unsupported file type. Allowed: {types_label}.")
-
-    safe_name = _safe_filename(filename)
+    safe_name = _safe_filename(filename, validated.extension)
     unique_name = f"{uuid4().hex[:12]}_{safe_name}"
     object_path = f"{folder.strip('/')}/{unique_name}"
 
-    supabase_url = (getattr(settings, "SUPABASE_URL", "") or "").strip()
-    service_key = (getattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "") or "").strip()
-    if supabase_url and service_key:
+    if is_supabase_storage_configured():
         url = _upload_to_supabase(
-            file_bytes=file_bytes,
+            file_bytes=validated.raw_bytes,
             object_path=object_path,
-            content_type=normalized_ct,
+            content_type=validated.content_type,
             private=private,
         )
         return url, "supabase"
@@ -105,9 +109,36 @@ def upload_media_file(
     media_root = Path(settings.MEDIA_ROOT)
     target_path = media_root / object_path
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_bytes(file_bytes)
+    target_path.write_bytes(validated.raw_bytes)
 
     relative_url = f"{settings.MEDIA_URL.rstrip('/')}/{object_path}"
     if request is not None:
         return request.build_absolute_uri(relative_url), "local"
     return relative_url, "local"
+
+
+def persist_profile_avatar(
+    *,
+    user_id,
+    validated: ValidatedImage,
+    filename: str = "avatar",
+) -> tuple[str, str]:
+    """Persist a validated profile avatar permanently.
+
+    Stores in Supabase public object storage when configured; otherwise stores
+    the canonical validated base64 data URI directly in the database so avatars
+    work reliably even when `DEBUG=False` and no object storage is configured.
+    """
+    if is_supabase_storage_configured():
+        safe_name = _safe_filename(filename, validated.extension)
+        unique_name = f"{uuid4().hex[:12]}_{safe_name}"
+        object_path = f"avatars/{user_id}/{unique_name}"
+        url = _upload_to_supabase(
+            file_bytes=validated.raw_bytes,
+            object_path=object_path,
+            content_type=validated.content_type,
+            private=False,
+        )
+        return url, "supabase"
+
+    return encode_validated_data_uri(validated), "database"

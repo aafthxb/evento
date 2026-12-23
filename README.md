@@ -12,7 +12,6 @@ A mobile-first, desktop-friendly Progressive Web App for campus event discovery,
   <img src="https://img.shields.io/badge/Django-6.1-1D4ED8?style=flat-square&logo=django&logoColor=white&labelColor=0F172A" alt="Django 6.1" />
   <img src="https://img.shields.io/badge/Django_Ninja-REST_API-1D4ED8?style=flat-square&logo=python&logoColor=white&labelColor=0F172A" alt="Django Ninja" />
   <img src="https://img.shields.io/badge/Supabase-Postgres_%26_Storage-1D4ED8?style=flat-square&logo=supabase&logoColor=white&labelColor=0F172A" alt="Supabase" />
-  <img src="https://img.shields.io/badge/Tests-15%2F15_Passing-15803D?style=flat-square&logo=pytest&logoColor=white&labelColor=0F172A" alt="15/15 Tests Passing" />
 </p>
 
 <p>
@@ -42,22 +41,23 @@ Evento unifies public event discovery, student registration, UPI payment verific
 
 | Area | Highlights |
 | :--- | :--- |
-| **Liquid Glass & Mobile UI** | Frosted translucent surfaces across `AppShell`, `Sidebar`, modals, and `SlidingTabs`, paired with a Stitch-aligned responsive mobile `MobileHeader` and floating `MobileTabBar` with a GPU-composited sliding pill indicator. |
-| **Dedicated Routes & Profile** | `/profile` (split from `/register`) provides a read-only-first profile view with an explicit `Edit` flow, avatar upload, and the `Super Admin` badge strictly scoped to `/profile`; `/register` handles Sign In, Create Account, and password reset only. |
-| **Split Admin Workspaces** | Separate, permission-gated `/admin/communities` (departments & clubs directory, creation, editing, handovers) and `/admin/roles` (custom RBAC roles, ranks, and scoped assignments) routes. |
+| **Liquid Glass & Mobile UI** | Frosted translucent surfaces across `AppShell`, `Sidebar`, modals, and unified `SlidingTabs` (consistent height and padding across Explore Events and My Tickets), paired with tactile mobile liquid-glass button utilities (`.btn-glass-primary`, `.btn-glass-danger`, `.btn-glass-secondary`, `.btn-glass-tint`, `.btn-glass-success`), a responsive `MobileHeader`, and a floating `MobileTabBar` with a GPU-composited sliding pill indicator. |
+| **Dedicated Routes & Profile** | `/profile` (split from `/register`) provides a read-only-first profile view with an explicit `Edit` flow, validated avatar upload (JPEG/PNG/WebP, max 512 KB), and the `Admin` badge; `/register` handles Sign In, Create Account, and password reset only. |
+| **Admin Workspaces** | Permission-gated `/admin/communities` (departments & clubs directory, creation, editing, handovers), `/admin/roles` (custom RBAC roles, ranks, and scoped assignments via a single header **Assign Role** button), and Admin-only `/admin/logs` (`GET /api/admin/logs` audit trail). |
 | **9-Tab Organizer Hub** | Unified `/manage/[slug]` workspace (`Overview`, `Edit Event`, `Guests`, `Insights`, `Payments & Waitlist`, `Team & Collaborators`, `Ticket & Cert Builder`, `QR Scanner`, `OD Letters & Report`) with horizontal arrow-button tab scrolling. |
 | **Guests & Insights Panels** | Event-scoped registration table, UPI proof lightbox, `AM`/`PM` check-in toggles, CSV export, KPI cards, registration vs. attendance trends, department breakdown, and `7d`/`30d`/`Semester`/`All Time` filtering. |
-| **Ranked, Scoped RBAC** | Numeric `rank`-based hierarchy (`10`–`100`) enforced on both UI controls and Django Ninja endpoints (`403 Forbidden` outside authorized scope), with student drafts entering `Pending Review`. |
+| **Ranked, Scoped RBAC** | Numeric `rank`-based hierarchy (`10`–`100`) enforced on both UI controls and Django Ninja endpoints (`403 Forbidden` outside authorized scope), with auto-assigned `student` roles on signup and student drafts entering `Pending Review`. |
+| **Image Upload Policy** | Site-wide JPEG/PNG/WebP validation (MIME, extension, magic bytes, Pillow decode) mirrored across frontend and backend: **512 KB** cap for avatars and **1 MB** cap for general/event/payment/template/report uploads, with client-side Canvas compression. |
 | **Student & Organizer Core** | SSR public event discovery, offline-ready QR passes (`@serwist/next` + IndexedDB), automated ReportLab certificates, chunked email delivery, and department-wise OD letters. |
 
 ### Management Hub & Workflows
 
 - **Public Discovery & Auth:** No-login SSR discovery feed (`/`) grouped into Ongoing/Today, Upcoming, and Past events; `/register` is dedicated strictly to Sign In, Create Account, and password reset (`/reset-password`).
-- **Dedicated Profile (`/profile`):** Read-only-first personal details, academic profile, avatar upload, assigned roles, passes/certificates shortcuts, an explicit `Edit` flow, and the `Super Admin` badge (shown strictly on `/profile`).
-- **Admin Routes (`/admin/communities` & `/admin/roles`):** Separate permission-gated workspaces for managing departments/clubs and leadership handovers (`/admin/communities`) and configuring custom RBAC roles, ranks, and scoped assignments (`/admin/roles`).
-- **Rich Event Editor:** Tiptap rich-text descriptions, banner/logo uploads, custom slugs, campus venue selector, registration windows, and `Pending Review` submission/publish controls.
-- **Payments & Waitlist:** Waitlist approval queue, multi-competition ticket tiers (`event_tickets`), round-robin Multi-UPI pool (`event_upi_accounts`) with daily caps, and UTR/screenshot verification.
-- **Ticket & Certificate Builder:** Split-screen visual editor with preset or custom PNG/JPG/PDF backgrounds, draggable dynamic fields, X/Y coordinate & typography inspector, sample PDF preview, and test email.
+- **Dedicated Profile (`/profile`):** Read-only-first personal details, academic profile, validated avatar upload (`POST /api/auth/me/avatar` or `PATCH /api/auth/me`, JPEG/PNG/WebP ≤ 512 KB), assigned roles, passes/certificates shortcuts, an explicit `Edit` flow, and the `Admin` badge.
+- **Admin Routes (`/admin/communities`, `/admin/roles`, `/admin/logs`):** Separate permission-gated workspaces for managing departments/clubs and leadership handovers (`/admin/communities`), configuring custom RBAC roles, ranks, and scoped assignments via a single header **Assign Role** button (`/admin/roles`), and inspecting the Admin-only audit log (`/admin/logs`, `GET /api/admin/logs`).
+- **Rich Event Editor:** Tiptap rich-text descriptions, banner/logo uploads (`POST /api/events/{event_id}/media/upload`, JPEG/PNG/WebP ≤ 1 MB), custom slugs, campus venue selector, registration windows, and `Pending Review` submission/publish controls.
+- **Payments & Waitlist:** Waitlist approval queue, multi-competition ticket tiers (`event_tickets`), round-robin Multi-UPI pool (`event_upi_accounts`) with daily caps, and UTR/screenshot verification (`<= 1 MB` compressed image upload).
+- **Ticket & Certificate Builder:** Split-screen visual editor with preset or custom JPEG/PNG/WebP backgrounds (max 1 MB), draggable dynamic fields, X/Y coordinate & typography inspector, sample PDF preview, and test email.
 - **QR Scanner & Dual-Session Attendance:** Rear-camera `html5-qrcode` scanner with ticket-tier filtering, manual lookup override, and `single` or `dual` (Morning + Afternoon) attendance eligibility before certificate issuance.
 - **OD Letters & Post-Event Reports:** Department → Program Level (`UG`/`PG`) → Year of Study OD letter PDFs addressed to each HoD, plus a guided post-event report wizard with photo attachments.
 
@@ -92,29 +92,40 @@ evento/
 │   │   ├── middleware.py               # ApiCacheControlMiddleware (fail-closed no-store on private APIs)
 │   │   ├── permissions.py              # RBAC & event_id-scoped permission decorators
 │   │   ├── settings.py                 # Django 6.1, Supabase/SQLite, DB_CONN_MAX_AGE, LocMemCache, JWT, CORS
+│   │   ├── upload_policy.py            # Canonical JPEG/PNG/WebP format & byte-cap constants
 │   │   └── urls.py                     # /admin/, /api/, DEBUG-only MEDIA_URL serving
 │   └── core/
-│       ├── models.py                   # Profile, Role (with rank), Community, Event, EventTicket, Registration, EventReport
+│       ├── models.py                   # Profile, Role (with rank), Community, Event, EventTicket, Registration, EventReport, AuditLog
 │       ├── schemas.py                  # Pydantic v2 / Django Ninja request & response schemas
-│       ├── tests.py                    # 15 unit & API integration tests
+│       ├── tests.py                    # Unit, RBAC, audit log, & image upload policy tests
 │       ├── management/commands/
-│       │   └── seed_initial_data.py    # Seeds 7 built-in ranked roles & starter communities
+│       │   ├── enable_supabase_rls.py  # Enables default-deny RLS on public Postgres tables
+│       │   ├── ensure_superuser.py     # Creates/updates superuser from env vars on deploy
+│       │   └── seed_initial_data.py    # Seeds 7 built-in ranked roles, communities, & backfills UserRoles
 │       ├── migrations/
 │       │   ├── 0001_initial.py
-│       │   └── 0002_role_rank.py       # Adds Role.rank for hierarchical RBAC
+│       │   ├── 0002_role_rank.py       # Adds Role.rank for hierarchical RBAC
+│       │   ├── 0003_profile_ci_email_unique.py
+│       │   ├── 0004_event_approved_by_auditlog.py
+│       │   └── 0005_alter_profile_avatar_url.py # Profile.avatar_url -> TextField for validated data URIs
 │       ├── routers/
+│       │   ├── admin_logs.py           # Admin-only paginated audit logs (/api/admin/logs)
 │       │   ├── attendance.py           # QR scan, roster, certificate status/download/batch email
-│       │   ├── auth.py                 # Signup, JWT login, profile
+│       │   ├── auth.py                 # Signup, JWT login, profile, avatar upload (/api/auth/me/avatar)
 │       │   ├── communities.py          # Community CRUD & leadership assignment
-│       │   ├── events.py               # Event CRUD, approval, collaborators, media uploads
+│       │   ├── events.py               # Event CRUD, approval, collaborators, media upload
 │       │   ├── registrations.py        # Registration, waitlist, ticket tiers, UPI pool, verification
 │       │   └── reports.py              # Department OD letter PDFs & EventReport Q&A/PDF
 │       └── services/
-│           ├── bootstrap.py            # Built-in role & starter community seeders
+│           ├── audit.py                # AuditLog recording helper
+│           ├── bootstrap.py            # Built-in role, community seeders & UserRole backfill
+│           ├── cache.py                # Public catalog cache helpers
 │           ├── events.py               # Timeline bucketing & event serialization
+│           ├── media_validation.py     # Magic-byte, Pillow decode, data-URI & URL validators
 │           ├── pdf_certs.py            # ReportLab certificate stamping & chunked email sender
 │           ├── pdf_documents.py        # ReportLab Platypus OD letter & EventReport PDF builders
-│           ├── storage.py              # Supabase Storage REST client + local MEDIA_ROOT fallback
+│           ├── rls.py                  # PostgreSQL RLS enforcement helper
+│           ├── storage.py              # Supabase Storage REST client, local fallback & DB avatar persistence
 │           └── ticketing.py            # QR tokens, round-robin UPI rotation, template defaults
 └── frontend/
     ├── next.config.ts                  # @serwist/next PWA configuration
@@ -134,14 +145,17 @@ evento/
         │   ├── manage/page.tsx         # Organizer dashboard & approval queue
         │   ├── manage/[slug]/page.tsx  # 9-tab Event Management Hub
         │   ├── admin/communities/page.tsx  # Permission-gated communities & clubs directory
+        │   ├── admin/logs/page.tsx         # Strictly Admin-only audit logs viewer
         │   └── admin/roles/page.tsx        # Permission-gated RBAC roles, ranks & assignments
         ├── components/
         │   ├── AdminCommunitiesPanel.tsx
         │   ├── AppShell.tsx
+        │   ├── AuditLogsPanel.tsx
         │   ├── AuthProvider.tsx        # Persistent in-memory auth state
         │   ├── BrandMark.tsx
         │   ├── CollaboratorsPanel.tsx
         │   ├── CommunitiesManager.tsx
+        │   ├── DashboardPendingApprovals.tsx
         │   ├── EventDiscoveryFeed.tsx
         │   ├── EventEditor.tsx
         │   ├── EventManagementHub.tsx
@@ -166,11 +180,13 @@ evento/
         ├── config/
         │   └── brand.ts                # Centralized brand identity, colors, copy & hub tabs
         └── lib/
-            ├── api.ts                  # Typed API client
-            ├── imageCompression.ts     # Client-side screenshot & photo compression
+            ├── api.ts                  # Typed API client with pre-upload policy checks
+            ├── authSnapshot.ts         # Non-sensitive display snapshot to avoid auth flash
+            ├── imageCompression.ts     # Client-side Canvas resize/compression for uploads
             ├── memoryCache.ts          # Session-scoped in-memory SWR cache (cleared on sign-out)
             ├── offline-qr.ts           # IndexedDB + localStorage offline QR pass cache
-            └── permissions.ts          # Frontend permission helpers (canManageCommunities, canManageRoles)
+            ├── permissions.ts          # Frontend permission helpers (canManageCommunities, canManageRoles)
+            └── uploadPolicy.ts         # Mirrored JPEG/PNG/WebP format & size-limit constants
 ```
 
 </details>
@@ -181,17 +197,21 @@ evento/
 
 - **Unified Communities (`department | club`):** Academic departments (BCA, Commerce, English, Computer Science, Physics) and student clubs (μLearn, IEDC, NSS) share one `Community` model for event creation, approval routing, leadership handovers, OD letters, and reporting.
 - **Ranked Role Hierarchy (`Role.rank`):** 7 built-in roles plus custom roles ordered by numeric rank:
-  - `10`: Student
-  - `20`: Student Community Lead
-  - `30`: Teacher
-  - `40`: Teacher-in-Charge
-  - `50`: HOD
-  - `80`: Principal
-  - `100`: Super Admin
+  - `10`: Student (`student`)
+  - `20`: Community Lead (`community_lead`) — club communities only
+  - `30`: Teacher (`teacher`)
+  - `40`: Teacher-in-Charge (`community_coordinator`)
+  - `50`: HOD (`hod`)
+  - `80`: Principal (`principal`) — retains `communities.manage`
+  - `100`: Admin (`admin`) — legacy `super_admin` is automatically migrated to `admin` by `seed_initial_data`
+- **Auto-Assigned & Backfilled `UserRole` Rows:**
+  - `POST /api/auth/signup` automatically assigns a department-scoped `student` `UserRole` (falling back to global scope when no department community matches) inside `transaction.atomic()`.
+  - `python manage.py seed_initial_data` idempotently seeds the 7 built-in roles, starter communities, and runs `backfill_user_roles()` to ensure existing `admin`/superuser and `student` accounts have explicit `UserRole` rows.
 - **Scoped Event Creation & Approval:** Students can draft events for their own department, which enter **`Pending Review`** for approval by authorized community/department reviewers. Community/department RBAC is enforced on both the **New Event Draft** modal and **`POST /api/events/`** (`403 Forbidden` outside authorized scope).
-- **Rank-Bounded Role Management (`/admin/roles` & `/admin/communities`):**
-  - Role management is gated by `is_superuser` or `roles.manage` (`canManageRoles`). HODs and Principals can manage roles and assignments **strictly below their own rank** within their authorized scope.
-  - Community management (`/admin/communities`) is separately gated by `is_superuser` or `communities.manage` (`canManageCommunities`).
+- **Rank-Bounded Role Management & Admin-Only Audit Logs:**
+  - Role management (`/admin/roles`) is gated by `is_admin` or `roles.manage` (`canManageRoles`), with a streamlined single header **Assign Role** button. HODs and Principals can manage roles and assignments **strictly below their own rank** within their authorized scope.
+  - Community management (`/admin/communities`) is gated by `is_admin` or `communities.manage` (`canManageCommunities`), which `principal` retains.
+  - **Audit Logs** (`/admin/logs`, `GET /api/admin/logs`) are strictly **Admin-only** (`403 Forbidden` for Principal, HOD, Teacher, and Student).
 - **Event-Scoped Collaborators (`event_collaborators`):** Organizers can invite students by email as `editor`, `scanner`, `verifier`, or `co_organizer` with strict `event_id` isolation.
 - **Pre-Deploy Security & Supabase RLS Reminders:**
   - Keep `design-ref/` excluded from `frontend/public/` and production bundles.
@@ -219,6 +239,20 @@ evento/
 
 ---
 
+## Image Upload Policy
+
+Canonical constants are defined in [`backend/config/upload_policy.py`](backend/config/upload_policy.py) and mirrored in [`frontend/src/lib/uploadPolicy.ts`](frontend/src/lib/uploadPolicy.ts):
+
+- **Allowed formats:** JPEG (`image/jpeg`), PNG (`image/png`), and WebP (`image/webp`) only (`accept="image/jpeg,image/png,image/webp"`).
+- **Max file sizes:**
+  - **Profile avatars:** **512 KB** (`512 * 1024` bytes)
+  - **General uploads** (event banners/logos, template backgrounds, payment screenshots, post-event report photos): **1 MB** (`1 * 1024 * 1024` bytes)
+- **Server-side verification:** `validate_image_upload` checks declared MIME type, file extension, magic bytes (rejecting SVG/HTML/XML/EXE disguises), and full Pillow decode (`verify()` + `load()`). Invalid/corrupt files return `400 Bad Request`; oversized raw or base64-decoded payloads return `413 Payload Too Large`.
+- **Avatar persistence:** `POST /api/auth/me/avatar` and `PATCH /api/auth/me` store avatars in Supabase public object storage when configured, or persist a validated `data:image/(jpeg|png|webp);base64,...` URI in `Profile.avatar_url` (`TextField`, migration `0005_alter_profile_avatar_url`) when object storage is not configured.
+- **Client-side compression:** `prepareImageForUpload` in `frontend/src/lib/imageCompression.ts` validates format upfront, compresses avatars and receipt/report photos via Canvas before sending, and blocks payloads that cannot fit within the cap.
+
+---
+
 ## Performance, Caching & Deployment
 
 - **Frontend State & Caching:**
@@ -228,6 +262,7 @@ evento/
 - **Service Worker (`@serwist/next` in `frontend/src/app/sw.ts`):**
   - Enforces `NetworkOnly` for requests carrying an `Authorization` header and private API prefixes (`/api/auth/`, `/api/roles/`, `/api/registrations/`, `/api/certificates/`, `/api/events/managed`, `/api/communities/directory/`), while keeping `/tickets` and `/certificates` usable offline via IndexedDB pass storage.
 - **Backend & Render Deployment (`render.yaml`):**
+  - `render.yaml` runs `pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py enable_supabase_rls && python manage.py ensure_superuser && python manage.py collectstatic --noinput` on build. Run `python manage.py seed_initial_data` idempotently alongside `migrate` (or post-deploy) whenever initializing a fresh database or backfilling built-in roles, starter communities, and `admin`/`student` `UserRole` rows.
   - Runs Gunicorn with threaded `gthread` workers (`gunicorn config.wsgi:application --workers 1 --threads 4 --worker-class gthread --timeout 120 --keep-alive 5`) to prevent concurrent API requests from blocking each other within Render free-tier memory limits.
   - Configures `DB_CONN_MAX_AGE=60` (with `CONN_HEALTH_CHECKS`) for Supabase Session pooler (`5432`) connection reuse, or `0` when using PgBouncer Transaction pooler (`6543`).
   - `ApiCacheControlMiddleware` applies fail-closed `Cache-Control: private, no-store` headers on authenticated and sensitive routes, while `LocMemCache` provides short-TTL caching on public read-only catalogs.
@@ -246,7 +281,7 @@ cp .env.example .env
 <summary><strong>Environment &amp; Production Notes</strong> (click to expand)</summary>
 
 - **Local development fallbacks:** Leaving `DATABASE_URL` blank defaults Django to `backend/db.sqlite3`. Leaving `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` unset falls back to local `backend/media` (`MEDIA_ROOT`), and `DJANGO_DEBUG=true` routes emails to Django's console backend.
-- **Database migrations:** Run `python manage.py migrate` after pulling updates to apply schema changes including `0002_role_rank` (`Role.rank` for hierarchical RBAC).
+- **Database migrations:** Run `python manage.py migrate` after pulling updates to apply schema changes including `0002_role_rank`, `0003_profile_ci_email_unique`, `0004_event_approved_by_auditlog`, and `0005_alter_profile_avatar_url`.
 - **Production:** Configure `DATABASE_URL` (Supabase Session pooler on port `5432` with `DB_CONN_MAX_AGE=60`, or PgBouncer Transaction pooler on port `6543` with `DB_CONN_MAX_AGE=0`), `DIRECT_DATABASE_URL` (port `5432` for migrations), `SUPABASE_*` storage keys/buckets, `JWT_SECRET_KEY`, and `RESEND_API_KEY` (or SMTP credentials).
 
 </details>
@@ -298,8 +333,9 @@ npm run dev
 
 | Suite | Command | Status |
 | :--- | :--- | :--- |
-| **Django `core` Tests** | `backend\.venv\Scripts\python.exe backend\manage.py test core` | `15/15` passing |
+| **Django `core` Tests** | `backend\.venv\Scripts\python.exe backend\manage.py test core` | Models, RBAC, audit logs, & upload policy (`ImageUploadPolicyTests`) |
 | **TypeScript Type Check** | `cd frontend && npx tsc --noEmit` | Passing (`0` errors) |
+| **Next.js Production Build** | `cd frontend && npm run build` | Passing (`17` routes) |
 
 ---
 

@@ -229,7 +229,7 @@ export default function TicketsPage() {
             </p>
             <Link
               href="/register?mode=login"
-              className="mt-1 inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+              className="btn-glass-primary mt-1 inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
             >
               Sign In
             </Link>
@@ -285,7 +285,7 @@ export default function TicketsPage() {
                 </h2>
                 <Link
                   href="/"
-                  className="inline-flex items-center min-h-[42px] px-4 py-2 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+                  className="btn-glass-primary inline-flex items-center min-h-[42px] px-4 py-2 rounded-xl md:rounded font-label text-label-md"
                 >
                   Explore Events
                 </Link>
@@ -397,7 +397,7 @@ export default function TicketsPage() {
                                   onClick={() =>
                                     void handleDownloadPass(reg, `qr-svg-mobile-${reg.id}`)
                                   }
-                                  className="min-h-[40px] px-4 rounded-full bg-[#1D4ED8]/10 text-primary text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 transition-transform disabled:opacity-60"
+                                  className="btn-glass-tint min-h-[40px] px-4 rounded-xl text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                                 >
                                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                                   <span>{downloadingId === reg.id ? "Saving..." : "Save Pass"}</span>
@@ -443,7 +443,7 @@ export default function TicketsPage() {
                               ) : (
                                 <Link
                                   href={`/event/${reg.event_slug}`}
-                                  className="text-[12px] font-semibold text-primary whitespace-nowrap shrink-0"
+                                  className="btn-glass-tint min-h-[36px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center whitespace-nowrap shrink-0"
                                 >
                                   {reg.status === "payment_pending" ? "Pay →" : "View →"}
                                 </Link>

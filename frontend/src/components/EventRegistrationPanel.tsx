@@ -24,8 +24,13 @@ import {
   type EventTicket,
   type StudentRegistration,
 } from "@/lib/api";
-import { compressImageFile } from "@/lib/imageCompression";
+import { fileToDataUrl, prepareImageForUpload } from "@/lib/imageCompression";
 import { saveOfflineTickets } from "@/lib/offline-qr";
+import {
+  ALLOWED_IMAGE_FORMAT_LABEL,
+  GENERAL_IMAGE_MAX_LABEL,
+  IMAGE_UPLOAD_ACCEPT,
+} from "@/lib/uploadPolicy";
 
 interface EventRegistrationPanelProps {
   event: EventDetail;
@@ -129,13 +134,25 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
   const handleScreenshotChange = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
-    const compressed = await compressImageFile(file);
-    setReceiptFile(compressed);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") setReceiptPreview(reader.result);
-    };
-    reader.readAsDataURL(compressed);
+    const prepared = await prepareImageForUpload(file, {
+      kind: "general",
+      maxDimension: 1280,
+      alwaysCompress: true,
+      preferredMimeTypes: ["image/jpeg"],
+    });
+    if ("error" in prepared) {
+      setReceiptFile(null);
+      setReceiptPreview(null);
+      setError(prepared.error);
+      return;
+    }
+    setReceiptFile(prepared.file);
+    try {
+      const preview = await fileToDataUrl(prepared.file);
+      setReceiptPreview(preview);
+    } catch {
+      setReceiptPreview(null);
+    }
   };
 
   const handleSubmitPayment = async () => {
@@ -508,9 +525,13 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept={IMAGE_UPLOAD_ACCEPT}
                   className="hidden"
-                  onChange={(e) => handleScreenshotChange(e.target.files?.[0])}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    handleScreenshotChange(file);
+                  }}
                 />
                 <button
                   type="button"
@@ -533,7 +554,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
                       : "Upload receipt screenshot"}
                   </span>
                   <span className="font-body text-[11px] text-on-surface-muted">
-                    PNG or JPG · auto-compressed before private upload
+                    {ALLOWED_IMAGE_FORMAT_LABEL} · max {GENERAL_IMAGE_MAX_LABEL} (auto-compressed)
                   </span>
                 </button>
               </div>

@@ -31,6 +31,12 @@ import {
   MIN_QR_SIZE,
   resolveQrSize,
 } from "@/lib/ticketPassRenderer";
+import { prepareImageForUpload } from "@/lib/imageCompression";
+import {
+  ALLOWED_IMAGE_FORMAT_LABEL,
+  GENERAL_IMAGE_MAX_LABEL,
+  IMAGE_UPLOAD_ACCEPT,
+} from "@/lib/uploadPolicy";
 
 type BuilderKind = "ticket" | "certificate";
 type ResizeCorner = "nw" | "ne" | "sw" | "se";
@@ -456,11 +462,20 @@ export function TemplateBuilderPanel({
 
   const handleUploadBg = async (file: File | undefined) => {
     if (!file) return;
-    setUploading(true);
     setError(null);
     setNotice(null);
+    const prepared = await prepareImageForUpload(file, {
+      kind: "general",
+      maxDimension: 2000,
+      alwaysCompress: false,
+    });
+    if ("error" in prepared) {
+      setError(prepared.error);
+      return;
+    }
+    setUploading(true);
     try {
-      const res = await templatesApi.uploadBackground(eventId, kind, file);
+      const res = await templatesApi.uploadBackground(eventId, kind, prepared.file);
       setData((prev) =>
         prev
           ? kind === "ticket"
@@ -844,9 +859,13 @@ export function TemplateBuilderPanel({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,application/pdf"
+                  accept={IMAGE_UPLOAD_ACCEPT}
                   className="hidden"
-                  onChange={(e) => handleUploadBg(e.target.files?.[0])}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    handleUploadBg(file);
+                  }}
                 />
                 <button
                   type="button"
@@ -859,7 +878,7 @@ export function TemplateBuilderPanel({
                     {uploading ? "Uploading..." : "Upload Custom Background"}
                   </span>
                   <span className="font-body text-[10px] text-on-surface-muted">
-                    PNG, JPG, WebP, or PDF (max 5 MB)
+                    {ALLOWED_IMAGE_FORMAT_LABEL} · max {GENERAL_IMAGE_MAX_LABEL}
                   </span>
                 </button>
               </>
