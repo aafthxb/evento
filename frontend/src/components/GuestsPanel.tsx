@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { QRCodeSVG } from "qrcode.react";
@@ -8,10 +8,13 @@ import {
   Award,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   ExternalLink,
   Eye,
+  Loader2,
   Mail,
   Phone,
   Plus,
@@ -267,6 +270,23 @@ const FALLBACK_GUESTS: GuestRecord[] = [
   },
 ];
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function formatAcademicLabel(
+  dept: string,
+  level: ProgramLevel | null,
+  year: number | null
+): string {
+  const parts: string[] = [];
+  if (level) parts.push(level);
+  if (dept) parts.push(dept);
+  if (year) {
+    const ord = year === 1 ? "1st" : year === 2 ? "2nd" : year === 3 ? "3rd" : "4th";
+    parts.push(`${ord} Year`);
+  }
+  return parts.join(" · ");
+}
+
 function parseAcademicLabel(label: string): {
   department: string;
   level: ProgramLevel | null;
@@ -379,7 +399,152 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
   const [newLevel, setNewLevel] = useState<ProgramLevel>("UG");
   const [newYear, setNewYear] = useState<number>(1);
   const [newEventId, setNewEventId] = useState<string>("");
-  const [newStatus, setNewStatus] = useState<RegistrationStatus>("registered");
+  const [newStatus, setNewStatus] = useState<"registered" | "waitlisted" | "attended">("registered");
+  const [showAdditionalDetails, setShowAdditionalDetails] = useState(false);
+  const [lookupStatus, setLookupStatus] = useState<
+    "idle" | "checking" | "found" | "not_found" | "error"
+  >("idle");
+  const [lookupAlreadyRegistered, setLookupAlreadyRegistered] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [addingGuest, setAddingGuest] = useState(false);
+  const lookupSeqRef = useRef(0);
+  const lastLookedUpKeyRef = useRef<string>("");
+
+  const resetAddGuestModal = useCallback(() => {
+    lookupSeqRef.current += 1;
+    lastLookedUpKeyRef.current = "";
+    setNewEmail("");
+    setNewName("");
+    setNewPhone("");
+    setNewDept(FALLBACK_DEPARTMENTS[0].name);
+    setNewLevel("UG");
+    setNewYear(1);
+    setNewStatus("registered");
+    setShowAdditionalDetails(false);
+    setLookupStatus("idle");
+    setLookupAlreadyRegistered(false);
+    setAddError(null);
+    setAddingGuest(false);
+  }, []);
+
+  const closeAddGuestModal = useCallback(() => {
+    setAddOpen(false);
+    resetAddGuestModal();
+  }, [resetAddGuestModal]);
+
+  const departmentOptions = useMemo(() => {
+    const names = FALLBACK_DEPARTMENTS.map((d) => d.name);
+    if (newDept && !names.some((n) => n.toLowerCase() === newDept.toLowerCase())) {
+      return [newDept, ...names];
+    }
+    return names;
+  }, [newDept]);
+
+  const runEmailLookup = useCallback(
+    async (rawEmail: string, targetEventId: string) => {
+      const normalized = rawEmail.trim().toLowerCase();
+      if (!normalized || !EMAIL_REGEX.test(normalized)) {
+        lookupSeqRef.current += 1;
+        lastLookedUpKeyRef.current = "";
+        setLookupStatus("idle");
+        setLookupAlreadyRegistered(false);
+        return;
+      }
+
+      const targetEv = events.find((ev) => ev.id === targetEventId) || events[0];
+      if (!targetEv) return;
+
+      const lookupKey = `${targetEv.id}::${normalized}`;
+      if (lastLookedUpKeyRef.current === lookupKey) {
+        return;
+      }
+
+      const seq = ++lookupSeqRef.current;
+      setLookupStatus("checking");
+      setAddError(null);
+
+      // Demo / unauthenticated preview fallback: check in-memory roster only
+      if (usingFallback || targetEv.id.startsWith("demo-") || !getAccessToken()) {
+        const localMatch = guests.find(
+          (g) => g.student_email.trim().toLowerCase() === normalized
+        );
+        if (lookupSeqRef.current !== seq) return;
+        lastLookedUpKeyRef.current = lookupKey;
+        if (localMatch) {
+          setLookupStatus("found");
+          setLookupAlreadyRegistered(
+            guests.some(
+              (g) =>
+                g.event_id === targetEv.id &&
+                g.student_email.trim().toLowerCase() === normalized &&
+                g.status !== "rejected"
+            )
+          );
+          setNewName(localMatch.student_name);
+          setNewPhone(localMatch.student_phone || "");
+          if (localMatch.department_name) setNewDept(localMatch.department_name);
+          if (localMatch.program_level) setNewLevel(localMatch.program_level);
+          if (localMatch.year_of_study) setNewYear(localMatch.year_of_study);
+          setShowAdditionalDetails(true);
+        } else {
+          setLookupStatus("not_found");
+          setLookupAlreadyRegistered(false);
+        }
+        return;
+      }
+
+      try {
+        const res = await registrationsApi.lookupGuestByEmail(targetEv.id, normalized);
+        if (lookupSeqRef.current !== seq) return;
+        lastLookedUpKeyRef.current = lookupKey;
+        if (res.found) {
+          setLookupStatus("found");
+          setLookupAlreadyRegistered(Boolean(res.already_registered));
+          setNewName(res.full_name || "");
+          setNewPhone(res.phone || "");
+          if (res.department_name) setNewDept(res.department_name);
+          if (res.program_level === "UG" || res.program_level === "PG") {
+            setNewLevel(res.program_level);
+          }
+          if (typeof res.year_of_study === "number" && res.year_of_study >= 1) {
+            setNewYear(res.year_of_study);
+          }
+          setShowAdditionalDetails(true);
+        } else {
+          setLookupStatus("not_found");
+          setLookupAlreadyRegistered(false);
+        }
+      } catch (err) {
+        if (lookupSeqRef.current !== seq) return;
+        setLookupStatus("error");
+        setLookupAlreadyRegistered(false);
+        setAddError(
+          err instanceof ApiError ? err.message : "Could not look up that email right now."
+        );
+      }
+    },
+    [events, guests, usingFallback]
+  );
+
+  useEffect(() => {
+    if (!addOpen) return;
+    const normalized = newEmail.trim().toLowerCase();
+    if (!normalized || !EMAIL_REGEX.test(normalized)) {
+      lookupSeqRef.current += 1;
+      lastLookedUpKeyRef.current = "";
+      setLookupStatus("idle");
+      setLookupAlreadyRegistered(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void runEmailLookup(normalized, newEventId);
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [addOpen, newEmail, newEventId, runEmailLookup]);
 
   useEffect(() => {
     setMounted(true);
@@ -828,12 +993,85 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
     showToast("success", `Exported ${filteredGuests.length} guest records to CSV.`);
   };
 
-  const handleAddGuestSubmit = (e: FormEvent) => {
+  const handleAddGuestSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const targetEv = events.find((ev) => ev.id === newEventId) || events[0];
     if (!targetEv) return;
 
-    // TODO(backend): Wire POST /events/{id}/registrations/manual when available on Django Ninja.
+    const normalizedEmail = newEmail.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      setAddError("Enter a valid email address.");
+      return;
+    }
+    if (lookupStatus !== "found" && newName.trim().length < 2) {
+      setAddError("Full name is required for walk-in guests without an account.");
+      return;
+    }
+
+    setAddError(null);
+    setAddingGuest(true);
+
+    if (!usingFallback && !targetEv.id.startsWith("demo-") && getAccessToken()) {
+      try {
+        const reg = await registrationsApi.addManualGuest(targetEv.id, {
+          email: normalizedEmail,
+          status: newStatus,
+          full_name: newName.trim() || undefined,
+          phone: newPhone.trim() || undefined,
+          department: showAdditionalDetails ? newDept : undefined,
+          program_level: showAdditionalDetails ? newLevel : undefined,
+          year_of_study: showAdditionalDetails ? newYear : undefined,
+        });
+        const parsed = parseAcademicLabel(reg.student_academic_label);
+        const added: GuestRecord = {
+          id: reg.id,
+          event_id: reg.event_id,
+          event_slug: reg.event_slug,
+          event_title: reg.event_title,
+          attendance_mode: (reg.attendance_mode as AttendanceMode) || targetEv.attendance_mode,
+          student_name: reg.student_name,
+          student_email: reg.student_email,
+          student_phone: reg.student_phone,
+          student_register_no: reg.student_register_no,
+          department_name: reg.student_department_name || parsed.department,
+          program_level: (reg.student_program_level as ProgramLevel | null) || parsed.level,
+          year_of_study: reg.student_year_of_study ?? parsed.year,
+          academic_label:
+            reg.student_academic_label ||
+            formatAcademicLabel(
+              reg.student_department_name || parsed.department,
+              (reg.student_program_level as ProgramLevel | null) || parsed.level,
+              reg.student_year_of_study ?? parsed.year
+            ),
+          ticket_name: reg.ticket_name || "Walk-in / Manual",
+          amount: Number(reg.amount || 0),
+          status: reg.status,
+          utr_number: reg.utr_number,
+          payment_screenshot_url: reg.payment_screenshot_url,
+          assigned_upi_label: reg.assigned_upi_label,
+          qr_token: reg.qr_token,
+          morning_scanned_at: reg.morning_scanned_at,
+          afternoon_scanned_at: reg.afternoon_scanned_at,
+          certificate_sent_at: reg.certificate_sent_at,
+          created_at: reg.created_at,
+        };
+        setGuests((prev) => [added, ...prev.filter((g) => g.id !== added.id)]);
+        closeAddGuestModal();
+        showToast("success", `Added ${added.student_name} to ${targetEv.title}.`);
+      } catch (err) {
+        setAddError(
+          err instanceof ApiError ? err.message : "Could not add guest. Please try again."
+        );
+      } finally {
+        setAddingGuest(false);
+      }
+      return;
+    }
+
+    // Preview / unauthenticated local fallback
+    const resolvedDept = showAdditionalDetails ? newDept : FALLBACK_DEPARTMENTS[0].name;
+    const resolvedLevel = showAdditionalDetails ? newLevel : null;
+    const resolvedYear = showAdditionalDetails ? newYear : null;
     const created: GuestRecord = {
       id: `local-${Date.now()}`,
       event_id: targetEv.id,
@@ -841,23 +1079,24 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
       event_title: targetEv.title,
       attendance_mode: targetEv.attendance_mode,
       student_name: newName.trim(),
-      student_email: newEmail.trim(),
+      student_email: normalizedEmail,
       student_phone: newPhone.trim(),
       student_register_no: null,
-      department_name: newDept,
-      program_level: newLevel,
-      year_of_study: newYear,
-      academic_label: `${newDept} · ${newLevel} ${newYear}${
-        newYear === 1 ? "st" : newYear === 2 ? "nd" : newYear === 3 ? "rd" : "th"
-      } Year`,
+      department_name: resolvedDept,
+      program_level: resolvedLevel,
+      year_of_study: resolvedYear,
+      academic_label: formatAcademicLabel(resolvedDept, resolvedLevel, resolvedYear),
       ticket_name: "Walk-in / Manual",
       amount: 0,
       status: newStatus,
       utr_number: null,
       payment_screenshot_url: null,
       assigned_upi_label: null,
-      qr_token: newStatus === "registered" ? `EV-WALKIN-${Date.now().toString().slice(-5)}` : null,
-      morning_scanned_at: null,
+      qr_token:
+        newStatus === "registered" || newStatus === "attended"
+          ? `EV-WALKIN-${Date.now().toString().slice(-5)}`
+          : null,
+      morning_scanned_at: newStatus === "attended" ? new Date().toISOString() : null,
       afternoon_scanned_at: null,
       certificate_sent_at: null,
       created_at: new Date().toISOString(),
@@ -865,10 +1104,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
     };
 
     setGuests((prev) => [created, ...prev]);
-    setAddOpen(false);
-    setNewName("");
-    setNewEmail("");
-    setNewPhone("");
+    closeAddGuestModal();
     showToast("success", `Added ${created.student_name} to ${targetEv.title}.`);
   };
 
@@ -1748,21 +1984,30 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
         createPortal(
           <div
             onClick={(e) => {
-              if (e.target === e.currentTarget) setAddOpen(false);
+              if (e.target === e.currentTarget) closeAddGuestModal();
             }}
             className="fixed inset-0 z-[105] flex items-end md:items-center justify-center p-0 md:p-4 bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
           >
             <div
               role="dialog"
               aria-modal="true"
+              aria-label="Add Walk-In Guest"
               className="bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-xl border-t border-white md:border p-5 pb-8 md:p-6 max-h-[90dvh] overflow-y-auto md:max-w-lg w-full flex flex-col gap-4 shadow-2xl animate-fade-in-up md:animate-modal-pop"
             >
               <div className="md:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-0.5" aria-hidden="true" />
               <div className="flex items-center justify-between border-b border-white/40 pb-3">
-                <h2 className="font-headline text-headline-md text-on-surface">Add Walk-In Guest</h2>
+                <div>
+                  <h2 className="font-headline text-headline-md text-on-surface">
+                    Add Walk-In Guest
+                  </h2>
+                  <p className="font-body text-[12px] text-on-surface-muted mt-0.5">
+                    Enter email first to auto-fill and link an existing Evento account.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setAddOpen(false)}
+                  onClick={closeAddGuestModal}
+                  aria-label="Close modal"
                   className="p-1.5 rounded-full glass-input text-on-surface-secondary"
                 >
                   <X className="w-4 h-4" />
@@ -1776,7 +2021,10 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                     <select
                       required
                       value={newEventId}
-                      onChange={(e) => setNewEventId(e.target.value)}
+                      onChange={(e) => {
+                        setNewEventId(e.target.value);
+                        lastLookedUpKeyRef.current = "";
+                      }}
                       className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
                     >
                       {events.map((ev) => (
@@ -1788,94 +2036,49 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="flex flex-col gap-1">
-                    <label className="font-label text-label-sm text-on-surface">Full Name</label>
-                    <input
-                      required
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Student full name"
-                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
-                    />
+                {addError && (
+                  <div
+                    role="alert"
+                    className="px-3 py-2 rounded-md bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+                  >
+                    {addError}
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="font-label text-label-sm text-on-surface">Email</label>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex flex-col gap-1 sm:col-span-2">
+                    <label htmlFor="walkin-email" className="font-label text-label-sm text-on-surface">
+                      Email
+                    </label>
                     <input
+                      id="walkin-email"
                       required
                       type="email"
+                      autoFocus
                       value={newEmail}
-                      onChange={(e) => setNewEmail(e.target.value)}
-                      placeholder="student@campus.edu"
-                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="flex flex-col gap-1">
-                    <label className="font-label text-label-sm text-on-surface">Phone</label>
-                    <input
-                      value={newPhone}
-                      onChange={(e) => setNewPhone(e.target.value)}
-                      placeholder="+91 98..."
-                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="font-label text-label-sm text-on-surface">Department</label>
-                    <select
-                      value={newDept}
-                      onChange={(e) => setNewDept(e.target.value)}
-                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
-                    >
-                      {FALLBACK_DEPARTMENTS.map((d) => (
-                        <option key={d.slug} value={d.name}>
-                          {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="flex flex-col gap-1">
-                    <label className="font-label text-label-sm text-on-surface">Program</label>
-                    <select
-                      value={newLevel}
                       onChange={(e) => {
-                        const lvl = e.target.value as ProgramLevel;
-                        setNewLevel(lvl);
-                        setNewYear(1);
+                        setNewEmail(e.target.value);
+                        setAddError(null);
                       }}
-                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
-                    >
-                      {PROGRAM_LEVELS.map((lvl) => (
-                        <option key={lvl} value={lvl}>
-                          {lvl}
-                        </option>
-                      ))}
-                    </select>
+                      onBlur={() => {
+                        void runEmailLookup(newEmail, newEventId);
+                      }}
+                      placeholder="student@campus.edu"
+                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label className="font-label text-label-sm text-on-surface">Year</label>
+                    <label htmlFor="walkin-status" className="font-label text-label-sm text-on-surface">
+                      Status
+                    </label>
                     <select
-                      value={newYear}
-                      onChange={(e) => setNewYear(Number(e.target.value))}
-                      className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
-                    >
-                      {YEAR_OPTIONS_BY_LEVEL[newLevel].map((yr) => (
-                        <option key={yr.value} value={yr.value}>
-                          {yr.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="font-label text-label-sm text-on-surface">Status</label>
-                    <select
+                      id="walkin-status"
                       value={newStatus}
-                      onChange={(e) => setNewStatus(e.target.value as RegistrationStatus)}
+                      onChange={(e) =>
+                        setNewStatus(
+                          e.target.value as "registered" | "waitlisted" | "attended"
+                        )
+                      }
                       className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
                     >
                       <option value="registered">Confirmed</option>
@@ -1885,20 +2088,156 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                   </div>
                 </div>
 
+                {lookupStatus !== "idle" && (
+                  <div className="flex flex-wrap items-center gap-2 -mt-1">
+                    {lookupStatus === "checking" && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-subtle text-on-surface-secondary font-label text-[11px]">
+                        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                        <span>Checking account...</span>
+                      </span>
+                    )}
+                    {lookupStatus === "found" && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 font-label text-[11px] font-semibold">
+                        <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                        <span>Account found · linked</span>
+                      </span>
+                    )}
+                    {lookupStatus === "found" && lookupAlreadyRegistered && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 font-label text-[11px] font-semibold">
+                        Already registered for this event
+                      </span>
+                    )}
+                    {lookupStatus === "not_found" && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-200/80 text-on-surface-secondary font-label text-[11px]">
+                        No account found · walk-in guest entry
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="walkin-name" className="font-label text-label-sm text-on-surface">
+                    Full Name
+                  </label>
+                  <input
+                    id="walkin-name"
+                    required={lookupStatus !== "found"}
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder={
+                      lookupStatus === "found"
+                        ? "Auto-filled from account"
+                        : "Enter guest full name"
+                    }
+                    className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  />
+                </div>
+
+                <div className="rounded-md border border-border-subtle/70 bg-white/40">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdditionalDetails((prev) => !prev)}
+                    aria-expanded={showAdditionalDetails}
+                    className="w-full px-3 py-2.5 flex items-center justify-between gap-2 font-label text-label-sm text-on-surface-secondary hover:text-primary transition-colors"
+                  >
+                    <span>Additional details (phone, department, program, year)</span>
+                    {showAdditionalDetails ? (
+                      <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {showAdditionalDetails && (
+                    <div className="px-3 pb-3 pt-1 flex flex-col gap-3 border-t border-border-subtle/50">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="flex flex-col gap-1">
+                          <label className="font-label text-label-sm text-on-surface">Phone</label>
+                          <input
+                            value={newPhone}
+                            onChange={(e) => setNewPhone(e.target.value)}
+                            placeholder="+91 98..."
+                            className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                          />
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <label className="font-label text-label-sm text-on-surface">
+                            Department
+                          </label>
+                          <select
+                            value={newDept}
+                            onChange={(e) => setNewDept(e.target.value)}
+                            className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                          >
+                            {departmentOptions.map((deptName) => (
+                              <option key={deptName} value={deptName}>
+                                {deptName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="flex flex-col gap-1">
+                          <label className="font-label text-label-sm text-on-surface">
+                            Program
+                          </label>
+                          <select
+                            value={newLevel}
+                            onChange={(e) => {
+                              const lvl = e.target.value as ProgramLevel;
+                              setNewLevel(lvl);
+                              setNewYear(1);
+                            }}
+                            className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                          >
+                            {PROGRAM_LEVELS.map((lvl) => (
+                              <option key={lvl} value={lvl}>
+                                {lvl}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <label className="font-label text-label-sm text-on-surface">Year</label>
+                          <select
+                            value={newYear}
+                            onChange={(e) => setNewYear(Number(e.target.value))}
+                            className="h-10 px-3 rounded-md glass-input font-body text-body-sm text-on-surface"
+                          >
+                            {YEAR_OPTIONS_BY_LEVEL[newLevel].map((yr) => (
+                              <option key={yr.value} value={yr.value}>
+                                {yr.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setAddOpen(false)}
-                    className="px-4 py-2 rounded-md glass-input font-label text-label-md text-on-surface-secondary"
+                    disabled={addingGuest}
+                    onClick={closeAddGuestModal}
+                    className="px-4 py-2 rounded-md glass-input font-label text-label-md text-on-surface-secondary disabled:opacity-60"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-all duration-300 ease-out inline-flex items-center gap-1.5"
+                    disabled={addingGuest || lookupAlreadyRegistered}
+                    className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 disabled:opacity-75 disabled:cursor-not-allowed"
                   >
-                    <Plus className="w-4 h-4" />
-                    Add Guest
+                    {addingGuest ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>{addingGuest ? "Adding..." : "Add Guest"}</span>
                   </button>
                 </div>
               </form>

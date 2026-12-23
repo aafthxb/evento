@@ -6,6 +6,7 @@ from django.contrib.auth.models import PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils.text import slugify
 
 
@@ -192,6 +193,12 @@ class Profile(AbstractBaseUser, PermissionsMixin):
     class Meta:
         db_table = "profiles"
         ordering = ["full_name", "email"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("email"),
+                name="uniq_profile_email_ci",
+            ),
+        ]
 
     def clean(self):
         super().clean()

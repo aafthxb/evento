@@ -68,6 +68,13 @@ const MANAGE_STATUS_TABS = [
   { value: "rejected", label: "Rejected" },
 ] as const;
 
+const ALLOWED_MANAGE_STATUSES = new Set<string>(MANAGE_STATUS_TABS.map((t) => t.value));
+
+function parseManageStatusParam(raw: string | null): string {
+  const normalized = (raw || "").trim();
+  return ALLOWED_MANAGE_STATUSES.has(normalized) ? normalized : "";
+}
+
 function canCreateInCommunity(user: Profile | null, community: Community): boolean {
   if (!user || !community.is_active) return false;
 
@@ -131,7 +138,15 @@ function ManageEventsContent() {
   const [serverEligibleCommunities, setServerEligibleCommunities] = useState<Community[] | null>(
     null
   );
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(() =>
+    parseManageStatusParam(searchParams.get("status"))
+  );
+  const statusParam = searchParams.get("status");
+
+  useEffect(() => {
+    if (statusParam === null) return;
+    setStatusFilter(parseManageStatusParam(statusParam));
+  }, [statusParam]);
   const [loading, setLoading] = useState(true);
   const [eligibleLoading, setEligibleLoading] = useState(false);
   const [signedOut, setSignedOut] = useState(false);

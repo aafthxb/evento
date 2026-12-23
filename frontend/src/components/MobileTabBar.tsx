@@ -47,6 +47,17 @@ const VELOCITY_HALF_SATURATION = 900;
 const SETTLE_POS_EPSILON = 0.2;
 const SETTLE_VEL_EPSILON = 4;
 
+interface TabMetric {
+  left: number;
+  width: number;
+  centerX: number;
+}
+
+interface ActiveGlideState {
+  active: boolean;
+  targetHref: string | null;
+}
+
 interface SpringState {
   x: number;
   vx: number;
@@ -187,6 +198,20 @@ function MobileTabBarInner() {
 
   const hasMeasuredRef = useRef(false);
   const lastRenderedHrefRef = useRef<string | null>(null);
+  const cachedMetricsRef = useRef<Record<string, TabMetric>>({});
+  const lastLayoutSignatureRef = useRef<{
+    trackWidth: number;
+    viewportWidth: number;
+    tabKeys: string;
+  }>({
+    trackWidth: 0,
+    viewportWidth: 0,
+    tabKeys: "",
+  });
+  const activeGlideRef = useRef<ActiveGlideState>({
+    active: false,
+    targetHref: null,
+  });
   const springRef = useRef<SpringState>({
     x: 0,
     vx: 0,
@@ -204,6 +229,8 @@ function MobileTabBarInner() {
   latestRouteHrefRef.current = routeActiveHref;
   const optimisticHrefRef = useRef<string | null>(optimisticHref);
   optimisticHrefRef.current = optimisticHref;
+  const tabKeysRef = useRef<string>(tabKeys);
+  tabKeysRef.current = tabKeys;
 
   const rafIdRef = useRef<number | null>(null);
   const glideGenRef = useRef(0);
@@ -217,10 +244,80 @@ function MobileTabBarInner() {
   const isLocked = useCallback(() => {
     return (
       lockedTargetHrefRef.current !== null &&
-      (rafIdRef.current !== null ||
+      (activeGlideRef.current.active ||
+        rafIdRef.current !== null ||
         (typeof performance !== "undefined" && performance.now() < lockUntilRef.current))
     );
   }, []);
+
+  const setPillGliding = useCallback((gliding: boolean) => {
+    const pillEl = pillRef.current;
+    if (!pillEl) return;
+    if (gliding) {
+      pillEl.dataset.gliding = "true";
+    } else {
+      delete pillEl.dataset.gliding;
+    }
+  }, []);
+
+  const refreshTabMetrics = useCallback((): boolean => {
+    const trackEl = trackRef.current;
+    const keys = tabKeysRef.current.split("|").filter(Boolean);
+    const nextMetrics: Record<string, TabMetric> = {};
+    const prevMetrics = cachedMetricsRef.current;
+    let metricsChanged = Object.keys(prevMetrics).length !== keys.length;
+
+    for (const href of keys) {
+      const el = tabRefs.current[href];
+      if (!el || el.offsetWidth === 0) continue;
+      const left = el.offsetLeft;
+      const width = el.offsetWidth;
+      const metric: TabMetric = {
+        left,
+        width,
+        centerX: left + width / 2,
+      };
+      nextMetrics[href] = metric;
+      const prev = prevMetrics[href];
+      if (
+        !prev ||
+        Math.abs(prev.left - left) > 0.5 ||
+        Math.abs(prev.width - width) > 0.5
+      ) {
+        metricsChanged = true;
+      }
+    }
+
+    const trackWidth = trackEl ? trackEl.offsetWidth : 0;
+    const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 0;
+    const prevLayout = lastLayoutSignatureRef.current;
+    const layoutChanged =
+      Math.abs(prevLayout.trackWidth - trackWidth) > 0.5 ||
+      prevLayout.viewportWidth !== viewportWidth ||
+      prevLayout.tabKeys !== tabKeysRef.current;
+
+    cachedMetricsRef.current = nextMetrics;
+    lastLayoutSignatureRef.current = {
+      trackWidth,
+      viewportWidth,
+      tabKeys: tabKeysRef.current,
+    };
+
+    return layoutChanged || metricsChanged;
+  }, []);
+
+  const getTabMetric = useCallback(
+    (targetHref: string): TabMetric | null => {
+      const cached = cachedMetricsRef.current[targetHref];
+      if (cached && cached.width > 0) {
+        return cached;
+      }
+      refreshTabMetrics();
+      const fresh = cachedMetricsRef.current[targetHref];
+      return fresh && fresh.width > 0 ? fresh : null;
+    },
+    [refreshTabMetrics]
+  );
 
   const clearLockTimer = useCallback(() => {
     if (lockTimerRef.current !== null) {
@@ -241,6 +338,7 @@ function MobileTabBarInner() {
       window.cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
     }
+    activeGlideRef.current = { active: false, targetHref: null };
   }, []);
 
   const releaseLock = useCallback(() => {
@@ -267,7 +365,7 @@ function MobileTabBarInner() {
       s.targetW = width;
       s.visible = true;
       s.lastTime = 0;
-      pillEl.style.willChange = "";
+      setPillGliding(false);
       if (Math.abs(s.baseWidth - width) > 0.01) {
         pillEl.style.width = `${width}px`;
         s.baseWidth = width;
@@ -276,15 +374,15 @@ function MobileTabBarInner() {
       pillEl.style.opacity = "1";
       hasMeasuredRef.current = true;
     },
-    [cancelActiveAnim]
+    [cancelActiveAnim, setPillGliding]
   );
 
   const hidePill = useCallback(() => {
     const pillEl = pillRef.current;
     glideGenRef.current += 1;
     cancelActiveAnim();
+    setPillGliding(false);
     if (pillEl) {
-      pillEl.style.willChange = "";
       pillEl.style.opacity = "0";
     }
     hasMeasuredRef.current = false;
@@ -299,7 +397,7 @@ function MobileTabBarInner() {
     s.targetW = 0;
     s.visible = false;
     s.lastTime = 0;
-  }, [cancelActiveAnim]);
+  }, [cancelActiveAnim, setPillGliding]);
 
   const snapToHref = useCallback(
     (targetHref: string | null): boolean => {
@@ -307,24 +405,24 @@ function MobileTabBarInner() {
         hidePill();
         return true;
       }
-      const el = tabRefs.current[targetHref];
-      if (!el || el.offsetWidth === 0) return false;
-      snapPillTo(el.offsetLeft, el.offsetWidth);
+      const metric = getTabMetric(targetHref);
+      if (!metric) return false;
+      snapPillTo(metric.left, metric.width);
       lastRenderedHrefRef.current = targetHref;
       return true;
     },
-    [hidePill, snapPillTo]
+    [getTabMetric, hidePill, snapPillTo]
   );
 
   const glidePillTo = useCallback(
     (targetHref: string, options?: { lock?: boolean }): boolean => {
       const pillEl = pillRef.current;
-      const el = tabRefs.current[targetHref];
-      if (!pillEl || !el || el.offsetWidth === 0) return false;
+      const metric = getTabMetric(targetHref);
+      if (!pillEl || !metric) return false;
 
-      const toLeft = el.offsetLeft;
-      const toWidth = el.offsetWidth;
-      const toCenterX = toLeft + toWidth / 2;
+      const toLeft = metric.left;
+      const toWidth = metric.width;
+      const toCenterX = metric.centerX;
 
       if (!hasMeasuredRef.current || prefersReducedMotion()) {
         snapPillTo(toLeft, toWidth);
@@ -334,6 +432,22 @@ function MobileTabBarInner() {
       }
 
       const s = springRef.current;
+      if (
+        activeGlideRef.current.active &&
+        activeGlideRef.current.targetHref === targetHref &&
+        rafIdRef.current !== null
+      ) {
+        s.targetLeft = toLeft;
+        s.targetX = toCenterX;
+        s.targetW = toWidth;
+        if (options?.lock) {
+          lockUntilRef.current = performance.now() + GLIDE_DEFER_MS;
+          lockedTargetHrefRef.current = targetHref;
+          markMobileTabGlide(GLIDE_DEFER_MS);
+        }
+        return true;
+      }
+
       if (
         rafIdRef.current === null &&
         Math.abs(toCenterX - s.x) < 0.5 &&
@@ -347,6 +461,7 @@ function MobileTabBarInner() {
         return true;
       }
 
+      const wasRunning = rafIdRef.current !== null;
       clearLockTimer();
       cancelActiveAnim();
       const gen = glideGenRef.current + 1;
@@ -356,10 +471,13 @@ function MobileTabBarInner() {
       s.targetX = toCenterX;
       s.targetW = toWidth;
       s.visible = true;
-      s.lastTime = 0;
+      if (!wasRunning) {
+        s.lastTime = 0;
+      }
 
       pillEl.style.opacity = "1";
-      pillEl.style.willChange = "transform";
+      setPillGliding(true);
+      activeGlideRef.current = { active: true, targetHref };
       lastRenderedHrefRef.current = targetHref;
 
       if (options?.lock) {
@@ -378,13 +496,13 @@ function MobileTabBarInner() {
         s.w = s.targetW;
         s.vw = 0;
         s.lastTime = 0;
+        setPillGliding(false);
         if (livePill) {
           if (Math.abs(s.baseWidth - s.targetW) > 0.01) {
             livePill.style.width = `${s.targetW}px`;
             s.baseWidth = s.targetW;
           }
           livePill.style.transform = `translate3d(${s.targetLeft}px, 0, 0) scaleX(1) scaleY(1)`;
-          livePill.style.willChange = "";
         }
         lockUntilRef.current = 0;
         lockedTargetHrefRef.current = null;
@@ -397,6 +515,7 @@ function MobileTabBarInner() {
 
         if (pendingResizeRef.current) {
           pendingResizeRef.current = false;
+          refreshTabMetrics();
           snapToHref(optimisticHrefRef.current ?? latestRouteHrefRef.current);
         }
       };
@@ -458,7 +577,10 @@ function MobileTabBarInner() {
       cancelActiveAnim,
       clearCanceledNavTimer,
       clearLockTimer,
+      getTabMetric,
+      refreshTabMetrics,
       releaseLock,
+      setPillGliding,
       snapPillTo,
       snapToHref,
     ]
@@ -481,19 +603,33 @@ function MobileTabBarInner() {
   }, [clearCanceledNavTimer, glidePillTo, hidePill, releaseLock, snapToHref]);
 
   useIsomorphicLayoutEffect(() => {
-    const syncGeometry = () => {
-      if (isLocked()) {
-        pendingResizeRef.current = true;
+    const syncGeometry = (forceInitial = false) => {
+      const geometryChanged = refreshTabMetrics();
+
+      if (activeGlideRef.current.active || isLocked()) {
+        if (geometryChanged) {
+          const targetHref = activeGlideRef.current.targetHref;
+          const updated = targetHref ? cachedMetricsRef.current[targetHref] : null;
+          if (updated) {
+            springRef.current.targetLeft = updated.left;
+            springRef.current.targetX = updated.centerX;
+            springRef.current.targetW = updated.width;
+          }
+          pendingResizeRef.current = true;
+        }
         return;
       }
-      snapToHref(optimisticHrefRef.current ?? latestRouteHrefRef.current);
+
+      if (!hasMeasuredRef.current || forceInitial || geometryChanged) {
+        snapToHref(optimisticHrefRef.current ?? latestRouteHrefRef.current);
+      }
     };
 
-    syncGeometry();
+    syncGeometry(!hasMeasuredRef.current);
 
     let resizeObserver: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(syncGeometry);
+      resizeObserver = new ResizeObserver(() => syncGeometry(false));
       if (trackRef.current) {
         resizeObserver.observe(trackRef.current);
       }
@@ -505,14 +641,35 @@ function MobileTabBarInner() {
       }
     }
 
-    window.addEventListener("resize", syncGeometry);
+    const handleViewportResize = () => syncGeometry(false);
+    window.addEventListener("resize", handleViewportResize);
+    window.addEventListener("orientationchange", handleViewportResize);
     return () => {
       resizeObserver?.disconnect();
-      window.removeEventListener("resize", syncGeometry);
+      window.removeEventListener("resize", handleViewportResize);
+      window.removeEventListener("orientationchange", handleViewportResize);
     };
-  }, [isLocked, snapToHref, tabKeys]);
+  }, [isLocked, refreshTabMetrics, snapToHref, tabKeys]);
 
   useEffect(() => {
+    if (activeGlideRef.current.active) {
+      if (routeActiveHref === activeGlideRef.current.targetHref) {
+        clearCanceledNavTimer();
+        return;
+      }
+      if (isLocked()) {
+        return;
+      }
+      clearCanceledNavTimer();
+      setOptimisticHref(null);
+      if (!routeActiveHref) {
+        hidePill();
+        return;
+      }
+      glidePillTo(routeActiveHref, { lock: false });
+      return;
+    }
+
     if (isLocked()) {
       return;
     }
@@ -540,9 +697,10 @@ function MobileTabBarInner() {
       clearLockTimer();
       clearCanceledNavTimer();
       cancelActiveAnim();
+      setPillGliding(false);
       clearMobileTabGlide();
     };
-  }, [cancelActiveAnim, clearCanceledNavTimer, clearLockTimer]);
+  }, [cancelActiveAnim, clearCanceledNavTimer, clearLockTimer, setPillGliding]);
 
   const handleTabPointerDown = (href: string, e: PointerEvent<HTMLAnchorElement>) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {

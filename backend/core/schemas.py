@@ -416,6 +416,7 @@ class EventSummaryOut(Schema):
     max_seats: int | None = None
     registered_count: int = 0
     timeline_bucket: TimelineBucket
+    can_approve: bool = False
 
 
 class EventDetailOut(EventOut):
@@ -627,6 +628,55 @@ class VerifyRegistrationIn(Schema):
     note: str = ""
 
 
+class GuestLookupOut(Schema):
+    found: bool
+    already_registered: bool = False
+    full_name: str = ""
+    email: str = ""
+    phone: str = ""
+    department_name: str = ""
+    program_level: str | None = None
+    year_of_study: int | None = None
+    academic_label: str = ""
+
+
+class ManualGuestIn(Schema):
+    email: EmailStr
+    status: Literal["registered", "waitlisted", "attended"] = "registered"
+    full_name: str = ""
+    phone: str = ""
+    department: str | None = None
+    program_level: Literal["UG", "PG"] | None = None
+    year_of_study: int | None = Field(default=None, ge=1, le=4)
+    ticket_id: UUID | None = None
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
+
+    @field_validator("full_name", "phone")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        return (value or "").strip()
+
+    @field_validator("department")
+    @classmethod
+    def normalize_department(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def validate_program_year(self) -> "ManualGuestIn":
+        if self.program_level == "PG" and self.year_of_study is not None and self.year_of_study > 2:
+            raise ValueError("PG students must select 1st Year (1) or 2nd Year (2).")
+        if self.program_level == "UG" and self.year_of_study is not None and self.year_of_study > 4:
+            raise ValueError("UG students must select 1st through 4th Year (1–4).")
+        return self
+
+
 class StudentRegistrationOut(Schema):
     id: UUID
     event_id: UUID
@@ -648,6 +698,9 @@ class StudentRegistrationOut(Schema):
     student_email: str
     student_phone: str = ""
     student_register_no: str | None = None
+    student_department_name: str = ""
+    student_program_level: str | None = None
+    student_year_of_study: int | None = None
     student_academic_label: str = ""
     assigned_upi_id: UUID | None = None
     assigned_upi_label: str | None = None
@@ -732,6 +785,9 @@ class AttendanceScanOut(Schema):
     student_email: str
     student_phone: str = ""
     student_register_no: str | None = None
+    student_department_name: str = ""
+    student_program_level: str | None = None
+    student_year_of_study: int | None = None
     student_academic_label: str = ""
     ticket_id: UUID | None = None
     ticket_name: str | None = None

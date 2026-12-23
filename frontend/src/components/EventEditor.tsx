@@ -672,7 +672,7 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                   External Media &amp; Gallery Links
                 </h2>
                 <p className="font-body text-body-sm text-on-surface-muted">
-                  Zero-storage Google Drive, Photos, or YouTube links shown on the public page.
+                  Google Drive, Photos, or YouTube links shown on the public page.
                 </p>
               </div>
               <button

@@ -1990,3 +1990,419 @@ class EventoBackendTests(TestCase):
             HTTP_AUTHORIZATION=f"Bearer {custom_token}",
         )
         self.assertEqual(custom_ev.status_code, 201, custom_ev.content)
+
+    def test_pending_approvals_queue_rbac_and_scoping(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        now = timezone.now()
+
+        # Bare superuser (no UserRole rows, base_role=student)
+        bare_super = Profile.objects.create(
+            email="bare.super.approver@example.com",
+            full_name="Bare Super Approver",
+            base_role=BaseRole.STUDENT,
+            is_staff=True,
+            is_superuser=True,
+        )
+        bare_super.set_password("StrongPassword123!")
+        bare_super.save()
+
+        # Principal by base_role
+        principal_base = Profile.objects.create_user(
+            email="principal.base@example.com",
+            password="StrongPassword123!",
+            full_name="Principal Base",
+            base_role=BaseRole.PRINCIPAL,
+        )
+
+        # Principal via global UserRole only (base_role=student)
+        principal_role_user = Profile.objects.create_user(
+            email="principal.role@example.com",
+            password="StrongPassword123!",
+            full_name="Principal Role User",
+            base_role=BaseRole.STUDENT,
+        )
+        UserRole.objects.create(
+            user=principal_role_user,
+            role=Role.objects.get(slug="principal"),
+            scope_type=ScopeType.GLOBAL,
+        )
+
+        # Department-matched HOD (base_role=hod, department=commerce, no UserRole row)
+        hod_commerce = Profile.objects.create_user(
+            email="hod.commerce@example.com",
+            password="StrongPassword123!",
+            full_name="Commerce HOD",
+            base_role=BaseRole.HOD,
+            department=self.commerce,
+        )
+
+        # Club coordinator for MuLearn
+        mulearn_coord = Profile.objects.create_user(
+            email="mulearn.coord@example.com",
+            password="StrongPassword123!",
+            full_name="MuLearn Coordinator",
+            base_role=BaseRole.TEACHER,
+        )
+        self.mulearn.coordinator = mulearn_coord
+        self.mulearn.lead_user_ids = [str(self.student_b.id)]
+        self.mulearn.save(update_fields=["coordinator", "lead_user_ids", "updated_at"])
+
+        # Designated teacher approver on a single event only
+        designated_teacher = Profile.objects.create_user(
+            email="designated.teacher@example.com",
+            password="StrongPassword123!",
+            full_name="Designated Approver",
+            base_role=BaseRole.TEACHER,
+        )
+
+        # Pending events across BCA, Commerce, and MuLearn
+        pending_bca = Event.objects.create(
+            slug="pending-bca-symposium",
+            title="Pending BCA Symposium",
+            start_at=now + timedelta(days=3),
+            end_at=now + timedelta(days=3, hours=3),
+            community=self.bca,
+            status=EventStatus.PENDING_APPROVAL,
+            created_by=self.student_a,
+        )
+        pending_commerce = Event.objects.create(
+            slug="pending-commerce-conclave",
+            title="Pending Commerce Conclave",
+            start_at=now + timedelta(days=4),
+            end_at=now + timedelta(days=4, hours=3),
+            community=self.commerce,
+            status=EventStatus.PENDING_APPROVAL,
+            created_by=self.student_a,
+            approver=designated_teacher,
+        )
+        pending_mulearn = Event.objects.create(
+            slug="pending-mulearn-hack",
+            title="Pending MuLearn Hack",
+            start_at=now + timedelta(days=5),
+            end_at=now + timedelta(days=5, hours=3),
+            community=self.mulearn,
+            status=EventStatus.PENDING_APPROVAL,
+            created_by=self.student_b,
+        )
+        expected_all = {str(pending_bca.id), str(pending_commerce.id), str(pending_mulearn.id)}
+
+        # Make hod.bca an editor collaborator on Commerce pending event (must NOT grant approval)
+        EventCollaborator.objects.create(
+            event=pending_commerce,
+            email=self.hod_bca.email,
+            user=self.hod_bca,
+            event_role=CollaboratorRole.EDITOR,
+            added_by=self.admin,
+        )
+
+        admin_token = self._login("admin@example.com")
+        bare_super_token = self._login(bare_super.email)
+        principal_base_token = self._login(principal_base.email)
+        principal_role_token = self._login(principal_role_user.email)
+        hod_bca_token = self._login(self.hod_bca.email)
+        hod_commerce_token = self._login(hod_commerce.email)
+        mulearn_coord_token = self._login(mulearn_coord.email)
+        designated_token = self._login(designated_teacher.email)
+        regular_teacher_token = self._login(self.teacher.email)
+        student_a_token = self._login(self.student_a.email)
+        student_b_token = self._login(self.student_b.email)
+
+        # 1. Super Admin, bare superuser, Principal (base_role & global UserRole) see all pending events
+        for tok in (admin_token, bare_super_token, principal_base_token, principal_role_token):
+            queue_res = self.client.get(
+                "/api/events/managed?status=pending_approval&approvable_only=true",
+                HTTP_AUTHORIZATION=f"Bearer {tok}",
+            )
+            self.assertEqual(queue_res.status_code, 200, queue_res.content)
+            self.assertEqual(queue_res.headers.get("Cache-Control"), "private, no-store")
+            items = queue_res.json()
+            self.assertEqual({e["id"] for e in items}, expected_all)
+            self.assertTrue(all(e["can_approve"] is True for e in items))
+
+            all_managed = self.client.get(
+                "/api/events/managed",
+                HTTP_AUTHORIZATION=f"Bearer {tok}",
+            ).json()
+            pending_in_all = {e["id"]: e["can_approve"] for e in all_managed if e["status"] == "pending_approval"}
+            self.assertEqual(set(pending_in_all.keys()), expected_all)
+            self.assertTrue(all(pending_in_all.values()))
+
+        # 2. Query count check on approvable_only queue (avoids N+1)
+        with CaptureQueriesContext(connection) as queue_ctx:
+            self.client.get(
+                "/api/events/managed?status=pending_approval&approvable_only=true",
+                HTTP_AUTHORIZATION=f"Bearer {hod_bca_token}",
+            )
+        self.assertLessEqual(
+            len(queue_ctx),
+            8,
+            f"Too many queries for pending approvals queue: {len(queue_ctx)}",
+        )
+
+        # 3. Scoped HOD (BCA via UserRole) sees only BCA in approvable_only; Commerce has can_approve=False
+        hod_bca_queue = self.client.get(
+            "/api/events/managed?status=pending_approval&approvable_only=true",
+            HTTP_AUTHORIZATION=f"Bearer {hod_bca_token}",
+        ).json()
+        self.assertEqual([e["id"] for e in hod_bca_queue], [str(pending_bca.id)])
+        self.assertTrue(hod_bca_queue[0]["can_approve"])
+
+        hod_bca_managed = self.client.get(
+            "/api/events/managed",
+            HTTP_AUTHORIZATION=f"Bearer {hod_bca_token}",
+        ).json()
+        by_id = {e["id"]: e for e in hod_bca_managed}
+        self.assertTrue(by_id[str(pending_bca.id)]["can_approve"])
+        self.assertIn(str(pending_commerce.id), by_id)
+        self.assertFalse(by_id[str(pending_commerce.id)]["can_approve"])
+        self.assertNotIn(str(pending_mulearn.id), by_id)
+
+        # 4. Department-matched HOD (Commerce, base_role=hod, no UserRole) sees only Commerce; 403 on BCA
+        hod_comm_queue = self.client.get(
+            "/api/events/managed?status=pending_approval&approvable_only=true",
+            HTTP_AUTHORIZATION=f"Bearer {hod_commerce_token}",
+        ).json()
+        self.assertEqual([e["id"] for e in hod_comm_queue], [str(pending_commerce.id)])
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{pending_bca.id}/status",
+                data=json.dumps({"action": "approve"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_commerce_token}",
+            ).status_code,
+            403,
+        )
+
+        # 5. Club coordinator sees only MuLearn pending event
+        mu_queue = self.client.get(
+            "/api/events/managed?status=pending_approval&approvable_only=true",
+            HTTP_AUTHORIZATION=f"Bearer {mulearn_coord_token}",
+        ).json()
+        self.assertEqual([e["id"] for e in mu_queue], [str(pending_mulearn.id)])
+
+        # 6. Designated teacher approver sees only Commerce pending event
+        desig_queue = self.client.get(
+            "/api/events/managed?status=pending_approval&approvable_only=true",
+            HTTP_AUTHORIZATION=f"Bearer {designated_token}",
+        ).json()
+        self.assertEqual([e["id"] for e in desig_queue], [str(pending_commerce.id)])
+
+        # 7. Regular teacher, student creator, and club lead receive empty queue & can_approve=False
+        for tok in (regular_teacher_token, student_a_token, student_b_token):
+            empty_q = self.client.get(
+                "/api/events/managed?status=pending_approval&approvable_only=true",
+                HTTP_AUTHORIZATION=f"Bearer {tok}",
+            ).json()
+            self.assertEqual(empty_q, [])
+            managed_items = self.client.get(
+                "/api/events/managed",
+                HTTP_AUTHORIZATION=f"Bearer {tok}",
+            ).json()
+            self.assertTrue(all(e["can_approve"] is False for e in managed_items))
+            self.assertEqual(
+                self.client.post(
+                    f"/api/events/{pending_bca.id}/status",
+                    data=json.dumps({"action": "approve"}),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Bearer {tok}",
+                ).status_code,
+                403,
+            )
+
+        # 8. Principal via global UserRole can approve BCA; MuLearn coordinator can reject MuLearn
+        approve_res = self.client.post(
+            f"/api/events/{pending_bca.id}/status",
+            data=json.dumps({"action": "approve"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {principal_role_token}",
+        )
+        self.assertEqual(approve_res.status_code, 200, approve_res.content)
+        self.assertEqual(approve_res.json()["status"], "published")
+
+        reject_res = self.client.post(
+            f"/api/events/{pending_mulearn.id}/status",
+            data=json.dumps({"action": "reject", "approval_notes": "Needs revised schedule"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {mulearn_coord_token}",
+        )
+        self.assertEqual(reject_res.status_code, 200, reject_res.content)
+        self.assertEqual(reject_res.json()["status"], "rejected")
+
+        # Remaining pending queue for Super Admin contains only Commerce
+        after_q = self.client.get(
+            "/api/events/managed?status=pending_approval&approvable_only=true",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        ).json()
+        self.assertEqual([e["id"] for e in after_q], [str(pending_commerce.id)])
+
+        # Public catalog never exposes can_approve=True
+        public_items = self.client.get("/api/events/").json()
+        self.assertTrue(len(public_items) >= 1)
+        self.assertTrue(all(e["can_approve"] is False for e in public_items))
+
+    def test_manual_walkin_guest_lookup_and_linking(self):
+        teacher_token = self._login("teacher@example.com")
+        hod_bca_token = self._login("hod.bca@example.com")
+        stu_token = self._login("student.a@example.com")
+
+        # 1. Unauthenticated requests return 401
+        self.assertEqual(
+            self.client.get(
+                f"/api/events/{self.event_bca.id}/guests/lookup?email=student.a@example.com"
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{self.event_bca.id}/registrations/manual",
+                data=json.dumps({"email": "walkin@example.com", "full_name": "Walk In"}),
+                content_type="application/json",
+            ).status_code,
+            401,
+        )
+
+        # 2. Regular student and organizer of a different event get 403 (no data leak)
+        for tok, ev_id in (
+            (stu_token, self.event_bca.id),
+            (hod_bca_token, self.event_commerce.id),
+        ):
+            self.assertEqual(
+                self.client.get(
+                    f"/api/events/{ev_id}/guests/lookup?email=student.a@example.com",
+                    HTTP_AUTHORIZATION=f"Bearer {tok}",
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f"/api/events/{ev_id}/registrations/manual",
+                    data=json.dumps({"email": "student.a@example.com"}),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Bearer {tok}",
+                ).status_code,
+                403,
+            )
+
+        # 3. Authorized manager case-insensitive lookup finds existing account with no-store
+        found_res = self.client.get(
+            f"/api/events/{self.event_bca.id}/guests/lookup?email=STUDENT.A@EXAMPLE.COM",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(found_res.status_code, 200, found_res.content)
+        self.assertEqual(found_res.headers.get("Cache-Control"), "private, no-store")
+        found_data = found_res.json()
+        self.assertTrue(found_data["found"])
+        self.assertFalse(found_data["already_registered"])
+        self.assertEqual(found_data["email"], self.student_a.email)
+        self.assertEqual(found_data["full_name"], self.student_a.full_name)
+        self.assertEqual(found_data["phone"], self.student_a.phone)
+        self.assertEqual(found_data["department_name"], "BCA")
+        self.assertEqual(found_data["program_level"], "UG")
+        self.assertEqual(found_data["year_of_study"], 3)
+
+        # Unknown email returns found=False
+        missing_res = self.client.get(
+            f"/api/events/{self.event_bca.id}/guests/lookup?email=nobody@example.com",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(missing_res.status_code, 200)
+        self.assertFalse(missing_res.json()["found"])
+
+        # 4. Manual add links existing account server-side without modifying profile
+        add_existing = self.client.post(
+            f"/api/events/{self.event_bca.id}/registrations/manual",
+            data=json.dumps({"email": "STUDENT.A@EXAMPLE.COM", "status": "registered"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(add_existing.status_code, 201, add_existing.content)
+        self.assertEqual(add_existing.headers.get("Cache-Control"), "private, no-store")
+        reg_existing = add_existing.json()
+        self.assertEqual(reg_existing["student_id"], str(self.student_a.id))
+        self.assertEqual(reg_existing["student_name"], self.student_a.full_name)
+        self.assertEqual(reg_existing["status"], "registered")
+        self.assertTrue(bool(reg_existing["qr_token"]))
+
+        # Subsequent lookup flags already_registered=True and duplicate POST returns 409
+        after_lookup = self.client.get(
+            f"/api/events/{self.event_bca.id}/guests/lookup?email=student.a@example.com",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        ).json()
+        self.assertTrue(after_lookup["already_registered"])
+        dup_add = self.client.post(
+            f"/api/events/{self.event_bca.id}/registrations/manual",
+            data=json.dumps({"email": "student.a@example.com", "status": "registered"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(dup_add.status_code, 409)
+
+        # 5. New walk-in email requires full_name; valid payload creates unusable-password profile
+        bad_walkin = self.client.post(
+            f"/api/events/{self.event_bca.id}/registrations/manual",
+            data=json.dumps({"email": "walkin.guest@example.com", "status": "attended"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(bad_walkin.status_code, 400)
+
+        ok_walkin = self.client.post(
+            f"/api/events/{self.event_bca.id}/registrations/manual",
+            data=json.dumps(
+                {
+                    "email": "walkin.guest@example.com",
+                    "full_name": "Walk In Guest",
+                    "phone": "+91 98000 11111",
+                    "department": "BCA",
+                    "program_level": "UG",
+                    "year_of_study": 2,
+                    "status": "attended",
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(ok_walkin.status_code, 201, ok_walkin.content)
+        walkin_data = ok_walkin.json()
+        self.assertEqual(walkin_data["status"], "attended")
+        self.assertIsNotNone(walkin_data["morning_scanned_at"])
+        self.assertEqual(walkin_data["student_department_name"], "BCA")
+        walkin_user = Profile.objects.get(email="walkin.guest@example.com")
+        self.assertFalse(walkin_user.has_usable_password())
+        self.assertEqual(walkin_user.base_role, BaseRole.STUDENT)
+
+    def test_db_level_case_insensitive_email_uniqueness_and_signup_409(self):
+        # DB-level functional unique constraint blocks mixed-case duplicates even when bypassing save()
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Profile.objects.bulk_create(
+                    [
+                        Profile(
+                            email="STUDENT.A@EXAMPLE.COM",
+                            full_name="Duplicate Mixed Case",
+                            base_role=BaseRole.STUDENT,
+                        )
+                    ]
+                )
+
+        # Signup normalizes email and returns clean 409 on case-variant duplicate
+        dup_signup = self.client.post(
+            "/api/auth/signup",
+            data=json.dumps(
+                {
+                    "full_name": "Duplicate Signup",
+                    "email": "  Student.A@Example.com ",
+                    "phone": "+919847000099",
+                    "password": "SafePassword123!",
+                    "program_level": "UG",
+                    "department": "BCA",
+                    "year_of_study": 1,
+                    "register_no": "WMO26BCA999",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(dup_signup.status_code, 409, dup_signup.content)
+        self.assertIn("already exists", dup_signup.json()["detail"].lower())

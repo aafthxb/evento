@@ -5,7 +5,9 @@ from typing import Literal
 from uuid import UUID
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
@@ -16,6 +18,10 @@ from ninja_jwt.authentication import JWTAuth
 
 from config.permissions import has_event_permission, require_event_permission
 from core.models import (
+    AttendanceMode,
+    BaseRole,
+    Community,
+    CommunityKind,
     Event,
     EventStatus,
     EventTicket,
@@ -32,6 +38,8 @@ from core.schemas import (
     EventUpiAccountIn,
     EventUpiAccountOut,
     EventUpiAccountUpdateIn,
+    GuestLookupOut,
+    ManualGuestIn,
     MessageOut,
     PaymentQueueOut,
     PaymentSubmitIn,
@@ -115,6 +123,12 @@ def _serialize_registration(
         student_email=reg.student.email,
         student_phone=reg.student.phone,
         student_register_no=reg.student.register_no,
+        student_department_name=(
+            reg.student.department_name
+            or (reg.student.department.name if reg.student.department_id else "")
+        ),
+        student_program_level=reg.student.program_level,
+        student_year_of_study=reg.student.year_of_study,
         student_academic_label=reg.student.academic_label,
         assigned_upi_id=reg.assigned_upi_id,
         assigned_upi_label=reg.assigned_upi.label if reg.assigned_upi_id else None,
@@ -512,6 +526,170 @@ def submit_payment_proof(request, event_id: UUID, payload: PaymentSubmitIn):
 # ---------------------------------------------------------------------------
 # Organizer Verification Queue (Payments & Waitlist)
 # ---------------------------------------------------------------------------
+
+
+def _can_manage_event_guests(user: Profile, event: Event) -> bool:
+    return (
+        has_event_permission(user, event, "registration.approve")
+        or has_event_permission(user, event, "payment.verify")
+        or has_event_permission(user, event, "event.edit")
+    )
+
+
+def _resolve_department_community(department_name: str | None) -> tuple[Community | None, str]:
+    cleaned = (department_name or "").strip()
+    if not cleaned:
+        return None, ""
+    dept = (
+        Community.objects.filter(kind=CommunityKind.DEPARTMENT)
+        .filter(Q(name__iexact=cleaned) | Q(slug__iexact=cleaned))
+        .first()
+    )
+    if dept:
+        return dept, dept.name
+    return None, cleaned
+
+
+@router.get("/events/{event_id}/guests/lookup", response=GuestLookupOut, auth=JWTAuth())
+def lookup_event_guest_by_email(request, event_id: UUID, email: str):
+    """Event-scoped email lookup for walk-in guest auto-fill (authorized managers only)."""
+    user: Profile = request.auth
+    event = get_object_or_404(Event, id=event_id)
+    if not _can_manage_event_guests(user, event):
+        raise HttpError(403, "Missing permission to look up guests for this event.")
+
+    cleaned_email = (email or "").strip().lower()
+    if not cleaned_email:
+        raise HttpError(400, "Enter an email address to look up.")
+    try:
+        validate_email(cleaned_email)
+    except DjangoValidationError:
+        raise HttpError(400, "Enter a valid email address.")
+
+    matched = (
+        Profile.objects.filter(email__iexact=cleaned_email, is_active=True)
+        .select_related("department")
+        .first()
+    )
+    if matched is None:
+        return GuestLookupOut(found=False, email=cleaned_email)
+
+    already_registered = (
+        Registration.objects.filter(event_id=event.id, student_id=matched.id)
+        .exclude(status=RegistrationStatus.REJECTED)
+        .exists()
+    )
+    return GuestLookupOut(
+        found=True,
+        already_registered=already_registered,
+        full_name=matched.full_name,
+        email=matched.email,
+        phone=matched.phone,
+        department_name=(
+            matched.department_name
+            or (matched.department.name if matched.department_id else "")
+        ),
+        program_level=matched.program_level,
+        year_of_study=matched.year_of_study,
+        academic_label=matched.academic_label,
+    )
+
+
+@router.post("/events/{event_id}/registrations/manual", response={201: StudentRegistrationOut}, auth=JWTAuth())
+def add_manual_guest_registration(request, event_id: UUID, payload: ManualGuestIn):
+    """Add a walk-in guest by email, linking an existing account server-side when found."""
+    user: Profile = request.auth
+    now = timezone.now()
+    event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
+    if not _can_manage_event_guests(user, event):
+        raise HttpError(403, "Missing permission to add guests to this event.")
+
+    ticket = None
+    if payload.ticket_id:
+        ticket = EventTicket.objects.filter(id=payload.ticket_id, event_id=event.id).first()
+        if ticket is None:
+            raise HttpError(400, "Selected ticket tier does not exist for this event.")
+
+    with transaction.atomic():
+        student = (
+            Profile.objects.filter(email__iexact=payload.email)
+            .select_related("department")
+            .first()
+        )
+        if student is None:
+            if len(payload.full_name) < 2:
+                raise HttpError(400, "Full name is required for walk-in guests without an account.")
+            dept_obj, dept_name = _resolve_department_community(payload.department)
+            try:
+                student = Profile.objects.create_user(
+                    email=payload.email,
+                    password=None,
+                    full_name=payload.full_name,
+                    phone=payload.phone,
+                    program_level=payload.program_level,
+                    department=dept_obj,
+                    department_name=dept_name,
+                    year_of_study=payload.year_of_study,
+                    base_role=BaseRole.STUDENT,
+                )
+            except DjangoValidationError as exc:
+                raise HttpError(400, "; ".join(exc.messages))
+            except IntegrityError:
+                student = Profile.objects.filter(email__iexact=payload.email).select_related("department").first()
+                if student is None:
+                    raise HttpError(409, "Could not create walk-in guest profile.")
+
+        existing_reg = Registration.objects.filter(
+            event_id=event.id,
+            student_id=student.id,
+            ticket=ticket,
+        ).first()
+        if existing_reg is not None and existing_reg.status != RegistrationStatus.REJECTED:
+            raise HttpError(409, "This guest is already registered for this event.")
+
+        target_status = payload.status
+        qr_token = (
+            issue_qr_token(event.slug)
+            if target_status in (RegistrationStatus.REGISTERED, RegistrationStatus.ATTENDED)
+            else None
+        )
+        morning_at = now if target_status == RegistrationStatus.ATTENDED else None
+        afternoon_at = (
+            now
+            if (target_status == RegistrationStatus.ATTENDED and event.attendance_mode == AttendanceMode.DUAL)
+            else None
+        )
+
+        if existing_reg is not None:
+            existing_reg.status = target_status
+            existing_reg.qr_token = existing_reg.qr_token or qr_token
+            existing_reg.morning_scanned_at = morning_at
+            existing_reg.afternoon_scanned_at = afternoon_at
+            existing_reg.payment_note = existing_reg.payment_note or "Walk-in / Manual"
+            existing_reg.save()
+            reg = existing_reg
+        else:
+            reg = Registration.objects.create(
+                event=event,
+                ticket=ticket,
+                student=student,
+                qr_token=qr_token,
+                morning_scanned_at=morning_at,
+                afternoon_scanned_at=afternoon_at,
+                status=target_status,
+                payment_note="Walk-in / Manual",
+            )
+
+    reg = Registration.objects.select_related(
+        "event",
+        "event__community",
+        "ticket",
+        "student",
+        "student__department",
+        "assigned_upi",
+    ).get(id=reg.id)
+    invalidate_public_events_cache()
+    return 201, _serialize_registration(reg, include_qr=True, now=now)
 
 
 @router.get("/events/{event_id}/verification-queue", response=PaymentQueueOut, auth=JWTAuth())

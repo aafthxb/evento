@@ -30,8 +30,13 @@ export const CACHE_KEYS = {
   myTickets: (eventId?: string) =>
     `/registrations/me${eventId ? `?event_id=${encodeURIComponent(eventId)}` : ""}`,
   myCertificates: () => "/certificates/me",
-  managedEvents: (status?: string) =>
-    `/events/managed${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+  managedEvents: (status?: string, approvableOnly?: boolean) => {
+    const query = new URLSearchParams();
+    if (status) query.set("status", status);
+    if (approvableOnly) query.set("approvable_only", "true");
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return `/events/managed${suffix}`;
+  },
   eligibleCommunities: () => "/events/eligible-communities",
 };
 
@@ -603,6 +608,7 @@ export interface EventSummary {
   max_seats: number | null;
   registered_count: number;
   timeline_bucket: TimelineBucket;
+  can_approve?: boolean;
 }
 
 export interface EventDetail extends EventSummary {
@@ -728,12 +734,16 @@ export const eventsApi = {
     );
   },
 
-  async listManaged(status?: string, swr?: SwrOptions): Promise<EventSummary[]> {
-    const suffix = status ? `?status=${encodeURIComponent(status)}` : "";
+  async listManaged(
+    status?: string,
+    swr?: SwrOptions,
+    options?: { approvableOnly?: boolean }
+  ): Promise<EventSummary[]> {
+    const key = CACHE_KEYS.managedEvents(status, options?.approvableOnly);
     return swrFetch(
-      CACHE_KEYS.managedEvents(status),
+      key,
       () =>
-        apiRequest<EventSummary[]>(`/events/managed${suffix}`, {
+        apiRequest<EventSummary[]>(key, {
           method: "GET",
           auth: true,
         }),
@@ -954,6 +964,9 @@ export interface StudentRegistration {
   student_email: string;
   student_phone: string;
   student_register_no: string | null;
+  student_department_name?: string;
+  student_program_level?: ProgramLevel | null;
+  student_year_of_study?: number | null;
   student_academic_label: string;
   assigned_upi_id: string | null;
   assigned_upi_label: string | null;
@@ -1122,6 +1135,29 @@ export const upiPoolApi = {
   },
 };
 
+export interface GuestLookupResponse {
+  found: boolean;
+  already_registered: boolean;
+  full_name: string;
+  email: string;
+  phone: string;
+  department_name: string;
+  program_level: ProgramLevel | null;
+  year_of_study: number | null;
+  academic_label: string;
+}
+
+export interface ManualGuestPayload {
+  email: string;
+  status: "registered" | "waitlisted" | "attended";
+  full_name?: string;
+  phone?: string;
+  department?: string | null;
+  program_level?: ProgramLevel | null;
+  year_of_study?: number | null;
+  ticket_id?: string | null;
+}
+
 export const registrationsApi = {
   async myTickets(eventId?: string, swr?: SwrOptions): Promise<StudentRegistration[]> {
     const suffix = eventId ? `?event_id=${encodeURIComponent(eventId)}` : "";
@@ -1203,6 +1239,30 @@ export const registrationsApi = {
     const res = await apiRequest<StudentRegistration>(
       `/events/${encodeURIComponent(eventId)}/registrations/${encodeURIComponent(registrationId)}/review`,
       { method: "POST", body: { action, note }, auth: true }
+    );
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/events");
+    return res;
+  },
+
+  async lookupGuestByEmail(
+    eventId: string,
+    email: string
+  ): Promise<GuestLookupResponse> {
+    const query = new URLSearchParams({ email: email.trim().toLowerCase() });
+    return apiRequest<GuestLookupResponse>(
+      `/events/${encodeURIComponent(eventId)}/guests/lookup?${query.toString()}`,
+      { method: "GET", auth: true }
+    );
+  },
+
+  async addManualGuest(
+    eventId: string,
+    payload: ManualGuestPayload
+  ): Promise<StudentRegistration> {
+    const res = await apiRequest<StudentRegistration>(
+      `/events/${encodeURIComponent(eventId)}/registrations/manual`,
+      { method: "POST", body: payload, auth: true }
     );
     invalidateMemoryCache("/registrations/me");
     invalidateMemoryCache("/events");
@@ -1325,6 +1385,9 @@ export interface AttendanceScanResponse {
   student_email: string;
   student_phone: string;
   student_register_no: string | null;
+  student_department_name?: string;
+  student_program_level?: ProgramLevel | null;
+  student_year_of_study?: number | null;
   student_academic_label: string;
   ticket_id: string | null;
   ticket_name: string | null;

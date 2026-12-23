@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Loader2,
   MapPin,
   Share2,
   XCircle,
@@ -70,8 +71,12 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    "submit" | "approve" | "reject" | "complete" | "publish" | null
+  >(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
+  const actionBusy = pendingAction !== null;
   const tabScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileTabScrollRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -97,6 +102,12 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
     const t = setTimeout(() => setShareToast(null), 2600);
     return () => clearTimeout(t);
   }, [shareToast]);
+
+  useEffect(() => {
+    if (!statusNotice) return;
+    const t = setTimeout(() => setStatusNotice(null), 3200);
+    return () => clearTimeout(t);
+  }, [statusNotice]);
 
   useEffect(() => {
     const el = tabScrollRef.current;
@@ -174,18 +185,28 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   const handleStatusAction = async (
     action: "submit" | "approve" | "reject" | "complete" | "publish"
   ) => {
-    if (!event) return;
+    if (!event || pendingAction !== null) return;
     const notes =
       action === "reject" ? window.prompt("Reason for rejection (optional):") || "" : "";
-    setActionBusy(true);
+    setPendingAction(action);
     setError(null);
+    setStatusNotice(null);
     try {
       const updated = await eventsApi.transitionStatus(event.id, action, notes);
       setEvent(updated);
+      if (action === "approve") {
+        setStatusNotice("Approved!");
+      } else if (action === "reject") {
+        setStatusNotice("Rejected");
+      } else if (action === "submit") {
+        setStatusNotice("Submitted for approval");
+      } else if (action === "complete") {
+        setStatusNotice("Marked completed");
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Action failed.");
     } finally {
-      setActionBusy(false);
+      setPendingAction(null);
     }
   };
 
@@ -448,14 +469,28 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              {statusNotice && (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm animate-fade-in-up"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{statusNotice}</span>
+                </span>
+              )}
               {event.can_edit && (event.status === "draft" || event.status === "rejected") && (
                 <button
                   type="button"
                   disabled={actionBusy}
                   onClick={() => handleStatusAction("submit")}
-                  className="px-3.5 py-2 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded glass-input font-label text-label-sm text-primary hover:border-primary active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed"
                 >
-                  Submit for Approval
+                  {pendingAction === "submit" && (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  )}
+                  <span>
+                    {pendingAction === "submit" ? "Submitting..." : "Submit for Approval"}
+                  </span>
                 </button>
               )}
               {event.can_approve && event.status === "pending_approval" && (
@@ -464,19 +499,29 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                     type="button"
                     disabled={actionBusy}
                     onClick={() => handleStatusAction("reject")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-status-danger-bg text-status-danger font-label text-label-sm"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-status-danger-bg text-status-danger hover:bg-rose-100 font-label text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed"
                   >
-                    <XCircle className="w-4 h-4" aria-hidden="true" />
-                    <span>Reject</span>
+                    {pendingAction === "reject" ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <XCircle className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>{pendingAction === "reject" ? "Rejecting..." : "Reject"}</span>
                   </button>
                   <button
                     type="button"
                     disabled={actionBusy}
                     onClick={() => handleStatusAction("approve")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed"
                   >
-                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                    <span>Approve &amp; Publish</span>
+                    {pendingAction === "approve" ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>
+                      {pendingAction === "approve" ? "Approving..." : "Approve & Publish"}
+                    </span>
                   </button>
                 </>
               )}
@@ -485,9 +530,14 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   type="button"
                   disabled={actionBusy}
                   onClick={() => handleStatusAction("complete")}
-                  className="px-3.5 py-2 rounded glass-input font-label text-label-sm text-on-surface"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded glass-input font-label text-label-sm text-on-surface hover:border-primary/40 active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed"
                 >
-                  Mark Completed
+                  {pendingAction === "complete" && (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  )}
+                  <span>
+                    {pendingAction === "complete" ? "Updating..." : "Mark Completed"}
+                  </span>
                 </button>
               )}
             </div>

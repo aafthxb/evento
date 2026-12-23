@@ -6,7 +6,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.text import slugify
 
-from config.permissions import has_event_permission
+from config.permissions import can_approve_event, has_event_permission
 from core.models import (
     Community,
     Event,
@@ -81,7 +81,11 @@ def count_confirmed_registrations(event: Event) -> int:
     return event.registrations.filter(status__in=COUNTED_REGISTRATION_STATUSES).count()
 
 
-def serialize_event_summary(event: Event, now: datetime | None = None) -> EventSummaryOut:
+def serialize_event_summary(
+    event: Event,
+    now: datetime | None = None,
+    can_approve: bool = False,
+) -> EventSummaryOut:
     return EventSummaryOut(
         id=event.id,
         slug=event.slug,
@@ -109,6 +113,7 @@ def serialize_event_summary(event: Event, now: datetime | None = None) -> EventS
         max_seats=event.max_seats,
         registered_count=count_confirmed_registrations(event),
         timeline_bucket=compute_timeline_bucket(event, now=now),
+        can_approve=can_approve,
     )
 
 
@@ -203,7 +208,7 @@ def serialize_event_detail(
         timeline_bucket=compute_timeline_bucket(event, now=now),
         can_edit=has_event_permission(user, event, "event.edit") if is_authed else False,
         can_delete=has_event_permission(user, event, "event.delete") if is_authed else False,
-        can_approve=has_event_permission(user, event, "event.approve_community") if is_authed else False,
+        can_approve=can_approve_event(user, event) if is_authed else False,
         can_manage_collaborators=(
             has_event_permission(user, event, "event.manage_collaborators") if is_authed else False
         ),

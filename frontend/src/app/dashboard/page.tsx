@@ -24,6 +24,7 @@ import {
 
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
+import { DashboardPendingApprovals } from "@/components/DashboardPendingApprovals";
 import { MobileHeader } from "@/components/MobileHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
@@ -37,7 +38,7 @@ import {
   type MyCertificateItem,
   type StudentRegistration,
 } from "@/lib/api";
-import { readMemoryCache } from "@/lib/memoryCache";
+import { invalidateMemoryCache, readMemoryCache } from "@/lib/memoryCache";
 import { deferDuringTabGlide } from "@/lib/navTransition";
 
 export default function DashboardPage() {
@@ -48,6 +49,9 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
   const [qrPass, setQrPass] = useState<StudentRegistration | null>(null);
 
   useEffect(() => {
@@ -180,6 +184,68 @@ export default function DashboardPage() {
     () => managedEvents.reduce((sum, e) => sum + (e.registered_count || 0), 0),
     [managedEvents]
   );
+
+  useEffect(() => {
+    if (!approvalNotice) return;
+    const t = setTimeout(() => setApprovalNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [approvalNotice]);
+
+  const pendingApprovals = useMemo(
+    () =>
+      !authLoading && profile?.id
+        ? managedEvents.filter(
+            (e) => e.status === "pending_approval" && e.can_approve === true
+          )
+        : [],
+    [authLoading, profile?.id, managedEvents]
+  );
+
+  const handleApprovalDecision = async (
+    event: EventSummary,
+    action: "approve" | "reject",
+    notes = ""
+  ) => {
+    setApprovalBusyId(event.id);
+    setApprovalError(null);
+    setApprovalNotice(null);
+    try {
+      const updated = await eventsApi.transitionStatus(event.id, action, notes);
+      invalidateMemoryCache("/events");
+      setManagedEvents((prev) =>
+        prev.map((item) =>
+          item.id === event.id
+            ? {
+                ...item,
+                status: updated.status,
+                can_approve: updated.can_approve,
+              }
+            : item
+        )
+      );
+      setApprovalNotice(
+        action === "approve"
+          ? `Approved and published "${event.title}".`
+          : `Rejected "${event.title}".`
+      );
+      const refreshed = await eventsApi
+        .listManaged(undefined, { force: true })
+        .catch(() => null);
+      if (refreshed) {
+        startTransition(() => {
+          setManagedEvents(refreshed);
+        });
+      }
+    } catch (err) {
+      setApprovalError(
+        err instanceof ApiError
+          ? err.message
+          : `Could not ${action} "${event.title}".`
+      );
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0];
 
@@ -422,6 +488,25 @@ export default function DashboardPage() {
                 </span>
               </Link>
             </section>
+
+            {approvalNotice && (
+              <div
+                role="status"
+                className="px-4 py-2.5 rounded-[14px] md:rounded bg-status-live-bg border border-status-live/20 text-status-live font-label text-label-sm flex items-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{approvalNotice}</span>
+              </div>
+            )}
+
+            {!authLoading && Boolean(profile?.id) && pendingApprovals.length > 0 && (
+              <DashboardPendingApprovals
+                events={pendingApprovals}
+                onDecision={handleApprovalDecision}
+                busyEventId={approvalBusyId}
+                error={approvalError}
+              />
+            )}
 
             {/* Mobile Wallet-Style Upcoming Pass Hero Card */}
             {featuredPass && (

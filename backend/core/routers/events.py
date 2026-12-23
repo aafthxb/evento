@@ -14,9 +14,12 @@ from ninja_jwt.authentication import JWTAuth
 
 from config.permissions import (
     _is_admin,
+    can_approve_event,
     can_create_event_for_community,
+    get_approvable_community_ids,
     get_eligible_communities_for_event_creation,
     has_event_permission,
+    has_global_event_approval_access,
     has_permission,
     require_event_permission,
 )
@@ -173,6 +176,7 @@ def list_public_events(
 def list_managed_events(
     request,
     status: str | None = None,
+    approvable_only: bool = False,
 ):
     """Return events the authenticated user owns, approves, oversees by community, or collaborates on."""
     user: Profile = request.auth
@@ -182,8 +186,23 @@ def list_managed_events(
     if status:
         qs = qs.filter(status=status)
 
-    if _is_admin(user):
-        return [serialize_event_summary(ev, now=now) for ev in qs.order_by("-updated_at")]
+    has_global_approval = has_global_event_approval_access(user)
+    if _is_admin(user) or has_global_approval:
+        return [
+            serialize_event_summary(ev, now=now, can_approve=True)
+            for ev in qs.order_by("-updated_at")
+        ]
+
+    approvable_comm_ids = get_approvable_community_ids(user)
+    if approvable_only:
+        approval_filter = Q(approver_id=user.id)
+        if approvable_comm_ids:
+            approval_filter |= Q(community_id__in=approvable_comm_ids)
+        qs = qs.filter(approval_filter).distinct()
+        return [
+            serialize_event_summary(ev, now=now, can_approve=True)
+            for ev in qs.order_by("-updated_at")
+        ]
 
     collab_event_ids = set(
         EventCollaborator.objects.filter(user_id=user.id).values_list("event_id", flat=True)
@@ -203,7 +222,7 @@ def list_managed_events(
             coord_community_ids.add(comm.id)
         if user_id_str in {str(x) for x in (comm.lead_user_ids or [])}:
             lead_community_ids.add(comm.id)
-    all_comm_ids = scoped_community_ids | coord_community_ids | lead_community_ids
+    all_comm_ids = scoped_community_ids | coord_community_ids | lead_community_ids | approvable_comm_ids
 
     qs = qs.filter(
         Q(created_by_id=user.id)
@@ -212,7 +231,14 @@ def list_managed_events(
         | Q(community_id__in=all_comm_ids)
     ).distinct()
 
-    return [serialize_event_summary(ev, now=now) for ev in qs.order_by("-updated_at")]
+    return [
+        serialize_event_summary(
+            ev,
+            now=now,
+            can_approve=(ev.approver_id == user.id or ev.community_id in approvable_comm_ids),
+        )
+        for ev in qs.order_by("-updated_at")
+    ]
 
 
 @router.get("/eligible-communities", response=list[CommunityOut], auth=JWTAuth())
@@ -433,7 +459,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
             return 403, {"detail": "You do not have permission to publish this event."}
 
     elif action == "approve":
-        if not has_event_permission(user, event, "event.approve_community"):
+        if not can_approve_event(user, event):
             return 403, {"detail": "Missing permission to approve this event."}
         if event.status not in (EventStatus.PENDING_APPROVAL, EventStatus.DRAFT, EventStatus.REJECTED):
             return 400, {"detail": f"Cannot approve an event currently in '{event.status}' status."}
@@ -442,7 +468,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         event.approval_notes = notes
 
     elif action == "reject":
-        if not has_event_permission(user, event, "event.approve_community"):
+        if not can_approve_event(user, event):
             return 403, {"detail": "Missing permission to reject this event."}
         event.status = EventStatus.REJECTED
         event.approver = user

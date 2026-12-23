@@ -648,6 +648,51 @@ def _resolve_event(event_or_id) -> Event | None:
     return None
 
 
+def has_global_event_approval_access(user) -> bool:
+    """Return True if `user` can approve events campus-wide across all communities."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if _is_admin(user) or _is_principal(user):
+        return True
+    for assignment in UserRole.objects.filter(
+        user=user,
+        scope_type=ScopeType.GLOBAL,
+    ).select_related("role"):
+        if "event.approve_community" in _resolve_role_permissions(assignment.role):
+            return True
+    return False
+
+
+def get_approvable_community_ids(user) -> set[UUID]:
+    """Return community UUIDs where `user` holds scoped `event.approve_community`."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return set()
+
+    community_ids: set[UUID] = set()
+    for assignment in UserRole.objects.filter(
+        user=user,
+        scope_type=ScopeType.COMMUNITY,
+        scope_id__isnull=False,
+    ).select_related("role"):
+        if "event.approve_community" in _resolve_role_permissions(assignment.role):
+            community_ids.add(assignment.scope_id)
+
+    for comm_id in Community.objects.filter(coordinator_id=user.id).values_list("id", flat=True):
+        community_ids.add(comm_id)
+
+    if getattr(user, "base_role", None) == BaseRole.HOD:
+        dept_id = _resolve_user_department_community_id(user)
+        if dept_id is not None:
+            community_ids.add(dept_id)
+
+    return community_ids
+
+
+def can_approve_event(user, event_or_id) -> bool:
+    """Return True if `user` is authorized to approve or reject the given event."""
+    return has_event_permission(user, event_or_id, "event.approve_community")
+
+
 def _get_community_scoped_role_permissions(user, community_id: UUID) -> set[str]:
     """Return permissions granted specifically by leadership/UserRole on this community."""
     perms: set[str] = set()
@@ -666,6 +711,11 @@ def _get_community_scoped_role_permissions(user, community_id: UUID) -> set[str]
         lead_ids = {str(x) for x in (community.lead_user_ids or [])}
         if str(user.id) in lead_ids:
             perms.update(BUILTIN_ROLES["community_lead"]["permissions"])
+
+    if getattr(user, "base_role", None) == BaseRole.HOD:
+        user_dept_id = _resolve_user_department_community_id(user)
+        if user_dept_id is not None and user_dept_id == community_id:
+            perms.update(BUILTIN_ROLES["hod"]["permissions"])
 
     return perms
 
@@ -729,8 +779,10 @@ def has_event_permission(user, event_or_id, permission: str) -> bool:
         community_perms = _get_community_scoped_role_permissions(user, event.community_id)
         if permission in community_perms:
             return True
-        # Global HOD / Principal base role oversight on approval/read/OD/report
-        if user.base_role == BaseRole.PRINCIPAL and permission in {
+        if permission == "event.approve_community" and has_global_event_approval_access(user):
+            return True
+        # Global Principal oversight on approval/read/OD/report
+        if _is_principal(user) and permission in {
             "event.approve_community",
             "attendance.view_all_past",
             "od_letter.generate",

@@ -1098,20 +1098,35 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
           </div>
 
           {/* UG vs PG Split Bar */}
-          <div className="w-full h-2.5 rounded-full bg-surface-subtle overflow-hidden flex">
-            <div
-              style={{ width: `${ugPgTotals.ugPct}%` }}
-              className="bg-primary h-full transition-all duration-500"
-              title={`UG: ${ugPgTotals.ug}`}
-            />
-            <div
-              style={{ width: `${ugPgTotals.pgPct}%` }}
-              className="bg-border-strong h-full transition-all duration-500"
-              title={`PG: ${ugPgTotals.pg}`}
-            />
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[11px] font-label text-on-surface-secondary tabular-nums">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-primary shrink-0" aria-hidden="true" />
+                <span>UG {ugPgTotals.ugPct}%</span>
+              </span>
+              <span className="text-[10.5px] uppercase tracking-wider text-on-surface-muted">
+                UG / PG Split
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span>PG {ugPgTotals.pgPct}%</span>
+                <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0" aria-hidden="true" />
+              </span>
+            </div>
+            <div className="w-full h-2.5 rounded-full bg-surface-subtle overflow-hidden flex">
+              <div
+                style={{ width: `${ugPgTotals.ugPct}%` }}
+                className="bg-primary h-full transition-all duration-500"
+                title={`UG: ${ugPgTotals.ug}`}
+              />
+              <div
+                style={{ width: `${ugPgTotals.pgPct}%` }}
+                className="bg-teal-500 h-full transition-all duration-500"
+                title={`PG: ${ugPgTotals.pg}`}
+              />
+            </div>
           </div>
 
-          <div className="flex flex-col gap-3">
+          <div className="mt-3 pt-3 border-t border-slate-200/60 flex flex-col gap-3">
             {departmentStats.length === 0 ? (
               <p className="py-6 text-center font-body text-body-sm text-on-surface-muted">
                 No department registrations yet.

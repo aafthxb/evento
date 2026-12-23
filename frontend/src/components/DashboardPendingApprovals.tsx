@@ -1,0 +1,257 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import {
+  ArrowRight,
+  Calendar,
+  CheckCircle2,
+  ClipboardCheck,
+  Loader2,
+  XCircle,
+} from "lucide-react";
+
+import { formatEventStatusLabel } from "@/config/brand";
+import type { EventSummary } from "@/lib/api";
+
+const MAX_DASHBOARD_APPROVALS = 5;
+
+interface DashboardPendingApprovalsProps {
+  events: EventSummary[];
+  onDecision: (
+    event: EventSummary,
+    action: "approve" | "reject",
+    notes?: string
+  ) => Promise<void>;
+  busyEventId: string | null;
+  error: string | null;
+}
+
+export function DashboardPendingApprovals({
+  events,
+  onDecision,
+  busyEventId,
+  error,
+}: DashboardPendingApprovalsProps) {
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [rejectNotes, setRejectNotes] = useState("");
+  const [pendingAction, setPendingAction] = useState<{
+    eventId: string;
+    action: "approve" | "reject";
+  } | null>(null);
+
+  const approvablePending = events.filter(
+    (e) => e.status === "pending_approval" && e.can_approve === true
+  );
+
+  if (approvablePending.length === 0) {
+    return null;
+  }
+
+  const visibleEvents = approvablePending.slice(0, MAX_DASHBOARD_APPROVALS);
+  const remainingCount = approvablePending.length - visibleEvents.length;
+
+  const openRejectPrompt = (eventId: string) => {
+    setRejectingId(eventId);
+    setRejectNotes("");
+  };
+
+  const cancelReject = () => {
+    setRejectingId(null);
+    setRejectNotes("");
+  };
+
+  const runDecision = async (
+    ev: EventSummary,
+    action: "approve" | "reject",
+    notes = ""
+  ) => {
+    if (pendingAction !== null || busyEventId !== null) return;
+    setPendingAction({ eventId: ev.id, action });
+    try {
+      await onDecision(ev, action, notes);
+      if (action === "reject") {
+        setRejectingId(null);
+        setRejectNotes("");
+      }
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
+  const confirmReject = async (ev: EventSummary) => {
+    await runDecision(ev, "reject", rejectNotes.trim());
+  };
+
+  return (
+    <section
+      aria-label="Pending Approvals"
+      className="glass-panel rounded-[22px] md:rounded-md p-4 md:p-5 flex flex-col gap-3.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-8 h-8 rounded-full md:rounded-md bg-amber-500/12 text-amber-700 flex items-center justify-center shrink-0">
+            <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
+          </span>
+          <h2 className="font-headline text-[15px] font-bold md:text-headline-sm md:font-semibold text-on-surface truncate">
+            Pending Approvals
+          </h2>
+          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 font-label text-[11px] font-semibold tabular-nums shrink-0">
+            {approvablePending.length}
+          </span>
+        </div>
+
+        <Link
+          href="/manage?status=pending_approval"
+          className="inline-flex items-center gap-1 font-label text-[12px] md:text-label-md text-primary hover:underline whitespace-nowrap shrink-0"
+        >
+          <span>Open in Manage Events</span>
+          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+        </Link>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="px-3 py-2 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2.5">
+        {visibleEvents.map((ev) => {
+          const isBusy = busyEventId === ev.id || pendingAction?.eventId === ev.id;
+          const isApproving =
+            isBusy && (pendingAction?.action === "approve" || rejectingId !== ev.id);
+          const isRejectingBusy =
+            isBusy && pendingAction?.action === "reject";
+          const isRejecting = rejectingId === ev.id;
+          const statusLabel = formatEventStatusLabel(ev.status);
+
+          return (
+            <div
+              key={ev.id}
+              className="rounded-[14px] md:rounded glass-input p-3.5 flex flex-col gap-2.5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/manage/${ev.slug}`}
+                      className="font-headline text-[14.5px] font-semibold md:text-headline-sm text-on-surface hover:text-primary transition-colors truncate"
+                    >
+                      {ev.title}
+                    </Link>
+                    <span className="px-2 py-0.5 rounded-full md:rounded-sm bg-amber-500/15 text-amber-800 font-label text-[11px] font-semibold whitespace-nowrap shrink-0">
+                      {statusLabel}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] md:font-body md:text-body-sm text-on-surface-secondary">
+                    <span className="font-medium text-primary truncate">
+                      {ev.community_name}
+                    </span>
+                    <span className="capitalize text-on-surface-muted">
+                      {ev.community_kind}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-on-surface-muted tabular-nums">
+                      <Calendar className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      {new Date(ev.start_at).toLocaleDateString("en-IN", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                      })}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runDecision(ev, "approve")}
+                    className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full md:rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-[12px] md:text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {isApproving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>{isApproving ? "Approving..." : "Approve"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      isRejecting ? cancelReject() : openRejectPrompt(ev.id)
+                    }
+                    className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded-full md:rounded bg-status-danger-bg text-status-danger hover:bg-rose-100 border border-status-danger/20 font-label text-[12px] md:text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {isRejectingBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>{isRejectingBusy ? "Rejecting..." : "Reject"}</span>
+                  </button>
+                  <Link
+                    href={`/manage/${ev.slug}`}
+                    className="inline-flex items-center min-h-[34px] px-3 rounded-full md:rounded border border-border-subtle bg-white/75 hover:border-primary/40 hover:text-primary font-label text-[12px] md:text-label-sm text-on-surface-secondary transition-colors whitespace-nowrap"
+                  >
+                    Review
+                  </Link>
+                </div>
+              </div>
+
+              {isRejecting && (
+                <div className="pt-2 border-t border-border-subtle/60 flex flex-col sm:flex-row sm:items-center gap-2">
+                  <input
+                    type="text"
+                    value={rejectNotes}
+                    onChange={(e) => setRejectNotes(e.target.value)}
+                    placeholder="Reason for rejection (optional)"
+                    aria-label={`Rejection reason for ${ev.title}`}
+                    className="flex-1 min-w-0 min-h-[34px] px-3 rounded bg-white border border-border-subtle font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void confirmReject(ev)}
+                      className="inline-flex items-center gap-1 min-h-[34px] px-3 rounded bg-status-danger text-white hover:bg-rose-700 font-label text-label-sm active:scale-[0.97] transition-all duration-150 disabled:opacity-75 disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      {isRejectingBusy && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      )}
+                      <span>{isRejectingBusy ? "Rejecting..." : "Confirm Reject"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={cancelReject}
+                      className="min-h-[34px] px-3 rounded border border-border-subtle bg-white/75 text-on-surface-secondary hover:text-on-surface font-label text-label-sm disabled:opacity-60 whitespace-nowrap"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {remainingCount > 0 && (
+        <div className="pt-1 flex justify-end">
+          <Link
+            href="/manage?status=pending_approval"
+            className="inline-flex items-center gap-1 font-label text-[12px] md:text-label-sm text-primary hover:underline"
+          >
+            <span>View all {approvablePending.length} pending in Manage Events</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+      )}
+    </section>
+  );
+}
