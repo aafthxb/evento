@@ -1,60 +1,82 @@
-# Evento — Campus Event Management & Attendance Platform
+<div align="center">
 
-> **Working Title Notice:** **Evento** is the temporary working title for the **WMO Arts and Science College** (Muttil, Wayanad) campus event management and attendance platform. All brand names, monograms, taglines, campus defaults, and theme tokens are centralized in [`frontend/src/config/brand.ts`](frontend/src/config/brand.ts) and `.env` (`APP_NAME`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_BRAND_MONOGRAM`, `NEXT_PUBLIC_PRIMARY_COLOR`) so rebranding requires no code-wide search.
+# Evento — Campus Event Management Platform
 
-Evento is a mobile-first, desktop-friendly Progressive Web App (PWA) built with **Next.js 15 (App Router)**, **Python Django 6.1 + Django Ninja**, **Supabase PostgreSQL & Storage**, and **Vercel**.
+A mobile-first, desktop-friendly Progressive Web App for campus event discovery, QR ticketing, attendance tracking, automated certificates, and department OD letters.
+
+<p>
+  <img src="https://img.shields.io/badge/Next.js-15-1D4ED8?style=flat-square&logo=nextdotjs&logoColor=white&labelColor=0F172A" alt="Next.js 15" />
+  <img src="https://img.shields.io/badge/React-19-1D4ED8?style=flat-square&logo=react&logoColor=white&labelColor=0F172A" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5-1D4ED8?style=flat-square&logo=typescript&logoColor=white&labelColor=0F172A" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-v4-1D4ED8?style=flat-square&logo=tailwindcss&logoColor=white&labelColor=0F172A" alt="Tailwind CSS" />
+  <img src="https://img.shields.io/badge/Django-6.1-1D4ED8?style=flat-square&logo=django&logoColor=white&labelColor=0F172A" alt="Django 6.1" />
+  <img src="https://img.shields.io/badge/Django_Ninja-REST_API-1D4ED8?style=flat-square&logo=python&logoColor=white&labelColor=0F172A" alt="Django Ninja" />
+  <img src="https://img.shields.io/badge/Supabase-Postgres_%26_Storage-1D4ED8?style=flat-square&logo=supabase&logoColor=white&labelColor=0F172A" alt="Supabase" />
+  <img src="https://img.shields.io/badge/Tests-15%2F15_Passing-15803D?style=flat-square&logo=pytest&logoColor=white&labelColor=0F172A" alt="15/15 Tests Passing" />
+</p>
+
+<p>
+  <a href="#overview">Overview</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#local-setup">Local Setup</a> ·
+  <a href="#rbac">RBAC</a>
+</p>
+
+</div>
+
+> **Working Title Notice:** **Evento** is the temporary working title for the **WMO Arts and Science College** (Muttil, Wayanad) campus event management platform. All brand names, monograms, taglines, campus defaults, and theme tokens are centralized in [`frontend/src/config/brand.ts`](frontend/src/config/brand.ts) and `.env` (`APP_NAME`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_BRAND_MONOGRAM`, `NEXT_PUBLIC_PRIMARY_COLOR`) for effortless rebranding later.
 
 ---
 
-## Architecture Overview
+## Overview
+
+Evento unifies public event discovery, student registration, UPI payment verification, QR check-in, certificate generation, and department-wise OD letters into a single PWA built with **Next.js 15 (App Router)**, **Django 6.1 + Django Ninja**, **Supabase PostgreSQL & Storage**, and **Vercel**.
+
+---
+
+## Features
+
+### Key Highlights
+
+| Area | Highlights |
+| :--- | :--- |
+| **Liquid Glass UI Refresh** | Frosted translucent surfaces applied across `AppShell`, `Sidebar`, modals, and `SlidingTabs` while preserving the royal blue (`#1D4ED8`) and slate palette. |
+| **9-Tab Organizer Hub** | Unified `/manage/[slug]` workspace (`Overview`, `Edit Event`, `Guests`, `Insights`, `Payments & Waitlist`, `Team & Collaborators`, `Ticket & Cert Builder`, `QR Scanner`, `OD Letters & Report`) with MakeMyPass-style arrow-button horizontal scrolling. |
+| **Guests Panel** | Event-scoped registration table, UPI proof lightbox, single-line `AM`/`PM` check-in toggles, CSV export, and slide-over detail drawer. |
+| **Insights Panel** | KPI cards, registration vs. attendance trend chart, department breakdown, payment/verification donut chart (accurate `0` state), date-range selector (`7d`, `30d`, `Semester`, `All Time`), and report export. |
+| **Community & Dept RBAC** | Enforced on both the New Event Draft modal and Django Ninja `POST /api/events/` (returning `403 Forbidden` outside authorized scope). |
+| **Student & Organizer Core** | SSR public event discovery, offline-ready QR passes (`@serwist/next` + IndexedDB), automated ReportLab certificates, chunked email delivery, and department-wise OD letters. |
+
+### Management Hub & Workflows
+
+- **Public Discovery & Onboarding:** No-login SSR discovery feed (`/`) grouped into Ongoing/Today, Upcoming, and Past events with gallery links; 20-second student signup (`/register`) with optional Register Number.
+- **Rich Event Editor:** Tiptap rich-text descriptions, banner/logo uploads, custom slugs, campus venue selector, registration windows, and sticky draft/publish controls.
+- **Payments & Waitlist:** Waitlist approval queue, multi-competition ticket tiers (`event_tickets`), round-robin Multi-UPI pool (`event_upi_accounts`) with daily caps, and UTR/screenshot verification.
+- **Ticket & Certificate Builder:** Split-screen visual editor with preset or custom PNG/JPG/PDF backgrounds, draggable dynamic fields, X/Y coordinate & typography inspector, sample PDF preview, and test email.
+- **QR Scanner & Dual-Session Attendance:** Rear-camera `html5-qrcode` scanner with ticket-tier filtering, manual lookup override, and `single` or `dual` (Morning + Afternoon) attendance eligibility before certificate issuance.
+- **OD Letters & Post-Event Reports:** Department → Program Level (`UG`/`PG`) → Year of Study OD letter PDFs addressed to each HoD, plus a guided post-event report wizard with photo attachments.
+
+---
+
+## Architecture
 
 | Layer | Technology | Role |
 | :--- | :--- | :--- |
-| **Frontend & PWA** | Next.js 15 (`^15.2.0`), React 19, TypeScript, Tailwind CSS, `@serwist/next` | SSR public event discovery & social link previews, student pass/certificate portal, 7-tab organizer hub, offline QR pass caching |
+| **Frontend & PWA** | Next.js 15 (`^15.2.0`), React 19, TypeScript, Tailwind CSS, `@serwist/next` | SSR public event discovery & social link previews, student pass/certificate portal, **9-tab organizer hub** (`Overview`, `Edit Event`, `Guests`, `Insights`, `Payments & Waitlist`, `Team & Collaborators`, `Ticket & Cert Builder`, `QR Scanner`, `OD Letters & Report`) with Liquid Glass styling and MakeMyPass-style arrow-button horizontal scrolling, offline QR pass caching |
 | **Backend API** | Python Django 6.1, Django Ninja, `django-ninja-jwt`, Pydantic v2 | Stateless REST API (`/api/*`), JWT auth, RBAC & `event_id`-scoped collaborator checks, Django Admin back office |
 | **Database & Storage** | Supabase PostgreSQL (pooler + direct) & Supabase Storage | Relational data (`profiles`, `communities`, `events`, `event_tickets`, `registrations`, `event_reports`), public banners/templates & private payment screenshots |
 | **PDF & Email** | ReportLab, `pypdf`, Pillow, Resend / SMTP | Certificate stamping, department-wise OD letters, post-event report PDFs, and chunked certificate email delivery |
 | **Hosting** | Vercel | Serverless hosting for both the Next.js frontend and Django API |
 
----
-
-## Implemented Capabilities (Phases 1–5)
-
-### 1. Unified Communities, RBAC & Event Delegation
-- **Unified Communities (`department | club`):** Academic departments (e.g., BCA, Commerce, English, Computer Science, Physics) and student clubs (e.g., μLearn, IEDC, NSS) share one `Community` model for event creation, approval routing, leadership handovers, OD letters, and reporting.
-- **7-Role RBAC + Custom Roles:** Built-in `Student`, `Community Lead`, `Teacher`, `Community Coordinator`, `HOD`, `Principal`, and `Admin` roles plus custom roles with toggleable permission keys (`roles.manage`, `communities.manage`, `event.approve_community`, `attendance.view_all_past`, etc.).
-- **Event-Scoped Collaborators (`event_collaborators`):** Organizers and approvers invite students by email as `editor`, `scanner`, `verifier`, or `co_organizer`. Invites link immediately to existing accounts or remain pending (`user_id = null`) until the user signs up with that email, with strict `event_id` isolation.
-
-### 2. Public Discovery, Admin Panel & 7-Tab Management Hub
-- **SSR Public Portal:** No-login discovery feed (`/`) grouped into Ongoing/Today, Upcoming, and Past events with external gallery links (Drive/Photos/YouTube), plus SSR event pages (`/event/[slug]`).
-- **Low-Friction Student Onboarding (`/register`):** Collects Name, Phone, Email, optional Photo, Program Level (`UG` / `PG`), Department, and Year of Study (`1st–4th Year` for UG; `1st–2nd Year` for PG); Register Number is optional.
-- **Admin Communities Panel (`/admin/communities`):** Create/edit department and club communities and perform one-click leadership handovers (HOD, Coordinator, Community Leads) while preserving historical events.
-- **7-Tab Management Hub (`/manage/[slug]`):**
-  1. **Overview:** Event summary, approval actions, and quick links.
-  2. **Edit Event (`EventEditor`):** Tiptap rich-text description (`RichTextEditor`), banner/logo upload, custom slug, scheduling & auto-closing registration window, campus venue selector, social/media links, capacity/waitlist/attendance toggles, and a sticky bottom `Save Draft` / `Publish Changes` bar.
-  3. **Payments & Waitlist (`PaymentsWaitlistPanel`):** Waitlist approval queue, progressive-disclosure `Paid Event` toggle, multi-competition ticket tiers (`event_tickets`), round-robin Multi-UPI pool (`event_upi_accounts` with daily caps), and UTR/screenshot verification queue.
-  4. **Team & Collaborators (`CollaboratorsPanel`):** Email-based `event_id`-scoped delegation.
-  5. **Ticket & Cert Builder (`TemplateBuilderPanel`):** Split-screen visual editor with preset or custom PNG/JPG/PDF background uploads, draggable dynamic fields, X/Y coordinate & font/color inspector, sample PDF preview, and test certificate email.
-  6. **QR Scanner (`QRScannerPanel`):** Rear-camera `html5-qrcode` scanner with ticket-tier filtering and manual Name/Phone/Email/Register No override.
-  7. **OD Letters & Report (`ODAndReportsPanel`):** Live department OD letter preview/PDF export and guided post-event report wizard/PDF export.
-
-### 3. Attendance, Certificates, OD Letters, Reports & Offline PWA
-- **Single vs. Dual-Session Attendance:** `single` mode marks `attended` on one valid scan; `dual` mode requires both Morning and Afternoon scans (`partial` after one scan, `attended` only after both) and enforces eligibility before certificate download or emailing.
-- **Faculty Past-Event Lookup (`PastParticipantsLookup`):** Teachers and higher roles can search and filter verified participant lists across all past events.
-- **Certificates & Chunked Emailing (`pdf_certs.py`, `attendance.py`):** ReportLab + `pypdf` + Pillow certificate PDFs with self-service download (`/certificates`) and rate-limited batch email delivery (`1–20` per batch, default `15`).
-- **Department-Wise OD Letters (`pdf_documents.py`, `reports.py`):** Groups `attended` students by Department → Program Level (`UG`/`PG`) → Year of Study into print-ready PDFs addressed to each HoD.
-- **Post-Event Report Wizard (`EventReport`):** Combines organizer Q&A answers and 2–6 compressed photos with live attendance breakdowns into a formatted PDF report.
-- **Offline QR PWA (`@serwist/next` & `offline-qr.ts`):** Service worker (`frontend/src/app/sw.ts`) caches `/tickets`, `/certificates`, and `/registrations/me`, while `frontend/src/lib/offline-qr.ts` persists confirmed QR passes in IndexedDB with `localStorage` fallback alongside `PwaInstallPrompt`.
-
----
-
-## Project Structure
+<details>
+<summary><strong>Project Structure</strong> (click to expand)</summary>
 
 ```text
 evento/
 ├── .env.example
 ├── README.md
-├── design-ref/                         # Local UI/design references (exclude from prod builds)
+├── design-ref/                         # Local UI/design references (excluded from prod builds)
 ├── docs/
 │   └── College_Event_Management_PRD-v14.docx
 ├── backend/
@@ -68,7 +90,7 @@ evento/
 │   └── core/
 │       ├── models.py                   # Profile, Role, Community, Event, EventTicket, Registration, EventReport
 │       ├── schemas.py                  # Pydantic v2 / Django Ninja request & response schemas
-│       ├── tests.py                    # 13 unit & API integration tests
+│       ├── tests.py                    # 15 unit & API integration tests
 │       ├── management/commands/
 │       │   └── seed_initial_data.py    # Seeds 7 built-in roles & starter communities
 │       ├── migrations/
@@ -100,7 +122,7 @@ evento/
         │   ├── certificates/page.tsx
         │   ├── event/[slug]/page.tsx   # SSR public event detail & registration page
         │   ├── manage/page.tsx         # Organizer dashboard & approval queue
-        │   ├── manage/[slug]/page.tsx  # 7-tab Event Management Hub
+        │   ├── manage/[slug]/page.tsx  # 9-tab Event Management Hub
         │   └── admin/communities/page.tsx
         ├── components/
         │   ├── AdminCommunitiesPanel.tsx
@@ -111,16 +133,20 @@ evento/
         │   ├── EventEditor.tsx
         │   ├── EventManagementHub.tsx
         │   ├── EventRegistrationPanel.tsx
+        │   ├── GuestsPanel.tsx
+        │   ├── InsightsPanel.tsx
         │   ├── MobileTabBar.tsx
         │   ├── ODAndReportsPanel.tsx
         │   ├── PastParticipantsLookup.tsx
         │   ├── PaymentsWaitlistPanel.tsx
         │   ├── PwaInstallPrompt.tsx
         │   ├── QRScannerPanel.tsx
+        │   ├── ResetPasswordPanel.tsx
         │   ├── RichTextEditor.tsx
         │   ├── Sidebar.tsx
         │   ├── StudentRegistrationForm.tsx
-        │   └── TemplateBuilderPanel.tsx
+        │   ├── TemplateBuilderPanel.tsx
+        │   └── ui/                     # Liquid Glass SlidingTabs & shared UI primitives
         ├── config/
         │   └── brand.ts                # Centralized brand identity, colors, copy & hub tabs
         └── lib/
@@ -129,52 +155,90 @@ evento/
             └── offline-qr.ts           # IndexedDB + localStorage offline QR pass cache
 ```
 
+</details>
+
 ---
 
-## Local Setup & Verification
+## RBAC
+
+- **Unified Communities (`department | club`):** Academic departments (BCA, Commerce, English, Computer Science, Physics) and student clubs (μLearn, IEDC, NSS) share one `Community` model for event creation, approval routing, leadership handovers, OD letters, and reporting.
+- **7 Built-in Roles + Custom Roles:** `Student`, `Community Lead`, `Teacher`, `Community Coordinator`, `HOD`, `Principal`, and `Admin`, plus custom roles with toggleable permission keys (`roles.manage`, `communities.manage`, `event.approve_community`, `attendance.view_all_past`, etc.).
+- **Scoped Event Creation:** Community/department RBAC is enforced on both the **New Event Draft** modal in the UI and **`POST /api/events/`** on the backend, returning **`403 Forbidden`** when a user attempts to create an event outside their authorized community or department scope.
+- **Event-Scoped Collaborators (`event_collaborators`):** Organizers can invite students by email as `editor`, `scanner`, `verifier`, or `co_organizer` with strict `event_id` isolation.
+- **Pre-Deploy Security Reminders:**
+  - Keep `design-ref/` excluded from `frontend/public/` and production bundles.
+  - Set `DJANGO_DEBUG=false` in production so `MEDIA_URL` is disabled and payment screenshots are served strictly via the private Supabase Storage bucket (`SUPABASE_PRIVATE_BUCKET`).
+
+---
+
+## Local Setup
 
 ### 1. Environment Configuration
-Copy `.env.example` to `.env` at the repository root:
 
 ```bash
 cp .env.example .env
 ```
 
-- **Local development fallbacks:** When `DATABASE_URL` is left blank, Django automatically uses `backend/db.sqlite3`. When `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` are unset, uploads fall back to local `backend/media` (`MEDIA_ROOT`), and emails default to Django's console backend when `DJANGO_DEBUG=true`.
+<details>
+<summary><strong>Environment &amp; Production Notes</strong> (click to expand)</summary>
+
+- **Local development fallbacks:** Leaving `DATABASE_URL` blank defaults Django to `backend/db.sqlite3`. Leaving `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` unset falls back to local `backend/media` (`MEDIA_ROOT`), and `DJANGO_DEBUG=true` routes emails to Django's console backend.
 - **Production:** Configure `DATABASE_URL` (Supabase PgBouncer transaction pooler, port `6543`, `DB_CONN_MAX_AGE=0`), `DIRECT_DATABASE_URL` (port `5432` for migrations), `SUPABASE_*` storage keys/buckets, `JWT_SECRET_KEY`, and `RESEND_API_KEY` (or SMTP credentials).
 
-### 2. Backend Setup & Verification
-```bash
-cd backend
-python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
+</details>
 
-python manage.py migrate
-python manage.py seed_initial_data
-python manage.py test core
+### 2. Backend
+
+**Windows PowerShell:**
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
 python manage.py runserver
 ```
 
-### 3. Frontend Setup & Verification
+**macOS / Linux (bash):**
+
+```bash
+cd backend
+source .venv/bin/activate
+python manage.py runserver
+```
+
+<details>
+<summary><strong>First-time backend setup</strong> (if <code>.venv</code> or database is not initialized yet)</summary>
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py seed_initial_data
+```
+
+</details>
+
+### 3. Frontend
+
 ```bash
 cd frontend
-npm install
-
-npx tsc --noEmit
-npm run build
 npm run dev
 ```
 
+*(Run `npm install` first if `node_modules` is not yet installed.)*
+
 ---
 
-## Security & Remaining Pre-Deploy Checks
+## Testing
 
-- **Exclude `design-ref/` from production:** Keep `design-ref/` out of `frontend/public/` and production deployment bundles.
-- **Lock down `MEDIA_ROOT` screenshot serving:** `backend/config/urls.py` only serves `MEDIA_URL` locally when `DJANGO_DEBUG=true`. In production, set `DJANGO_DEBUG=false` and route payment screenshots exclusively through the private Supabase Storage bucket (`SUPABASE_PRIVATE_BUCKET`) with authenticated/signed access.
-- **Close the 4 PRD Section 29 decisions before campus launch:**
-  1. Final college email domain restriction vs. open signup (`ALLOW_OPEN_SIGNUP` / `ALLOWED_SIGNUP_DOMAINS`).
-  2. Whether HODs can delegate approval rights permanently or per event to a department teacher.
-  3. Exact official letterhead format and signature titles required by WMO Arts and Science College departments.
-  4. Final choice of free-tier email sender (Resend vs. dedicated club Gmail/Zoho SMTP).
+| Suite | Command | Status |
+| :--- | :--- | :--- |
+| **Django `core` Tests** | `backend\.venv\Scripts\python.exe backend\manage.py test core` | `15/15` passing |
+| **TypeScript Type Check** | `cd frontend && npx tsc --noEmit` | Passing (`0` errors) |
+
+---
+
+<div align="center">
+  <sub>Built for <strong>WMO Arts and Science College</strong>, Muttil, Wayanad.</sub>
+</div>
