@@ -491,7 +491,7 @@ export function RolesManager() {
             </h2>
             <div className="flex items-center gap-2">
               <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
-                {roles.length} roles
+                {roles.length} {roles.length === 1 ? "role" : "roles"}
               </span>
               {assignableRoles.length > 0 && (
                 <button
@@ -533,7 +533,6 @@ export function RolesManager() {
                       Boolean
                     ).length;
                     const editable = canManageTargetRole(role);
-                    const canQuickAssign = assignableRoles.some((r) => r.id === role.id);
                     return (
                       <tr key={role.id}>
                         <td className="py-3 px-5">
@@ -566,32 +565,20 @@ export function RolesManager() {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-on-surface-secondary tabular-nums">
-                          {enabledCount} permissions
+                          {enabledCount} {enabledCount === 1 ? "permission" : "permissions"}
                         </td>
                         <td className="py-3 px-5 text-right whitespace-nowrap">
-                          {editable || canQuickAssign ? (
+                          {editable ? (
                             <div className="inline-flex items-center gap-2">
-                              {canQuickAssign && (
-                                <button
-                                  type="button"
-                                  onClick={() => openAssignRoleModal(role.id)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
-                                >
-                                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Assign</span>
-                                </button>
-                              )}
-                              {editable && (
-                                <button
-                                  type="button"
-                                  onClick={() => openEditRoleModal(role)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Edit</span>
-                                </button>
-                              )}
-                              {editable && role.is_custom && (
+                              <button
+                                type="button"
+                                onClick={() => openEditRoleModal(role)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary"
+                              >
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Edit</span>
+                              </button>
+                              {role.is_custom && (
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteRole(role)}
@@ -623,7 +610,8 @@ export function RolesManager() {
               Assigned User Roles
             </h2>
             <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
-              {assignments.length} assignments
+              {assignments.length}{" "}
+              {assignments.length === 1 ? "assignment" : "assignments"}
             </span>
           </div>
 

@@ -3264,3 +3264,210 @@ class EventoBackendTests(TestCase):
             HTTP_AUTHORIZATION=f"Bearer {admin_token}",
         ).json()
         self.assertTrue(len(filtered_search["items"]) >= 1)
+
+    def test_signup_auto_assigns_student_role_and_seed_backfills_admin_and_students(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from config.permissions import is_teacher
+
+        # 1. Signup with a matched department ("BCA") creates community-scoped student UserRole
+        matched_res = self.client.post(
+            "/api/auth/signup",
+            data=json.dumps(
+                {
+                    "full_name": "Auto Role BCA Student",
+                    "email": "autorole.bca@example.com",
+                    "phone": "+919847000701",
+                    "password": "SafePassword123!",
+                    "program_level": "UG",
+                    "department": "BCA",
+                    "year_of_study": 1,
+                    "register_no": "WMO26BCA701",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(matched_res.status_code, 201, matched_res.content)
+        matched_body = matched_res.json()
+        self.assertTrue(
+            any(
+                r["role_slug"] == "student"
+                and r["scope_type"] == "community"
+                and r["scope_id"] == str(self.bca.id)
+                for r in matched_body["user"]["roles"]
+            ),
+            matched_body["user"]["roles"],
+        )
+
+        # 2. Signup with an unmatched department creates global-scoped student UserRole
+        unmatched_res = self.client.post(
+            "/api/auth/signup",
+            data=json.dumps(
+                {
+                    "full_name": "Auto Role Global Student",
+                    "email": "autorole.global@example.com",
+                    "phone": "+919847000702",
+                    "password": "SafePassword123!",
+                    "program_level": "UG",
+                    "department": "Unlisted Dept",
+                    "year_of_study": 1,
+                    "register_no": "WMO26GEN702",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(unmatched_res.status_code, 201, unmatched_res.content)
+
+        admin_token = self._login("admin@example.com")
+        assignments_before = self.client.get(
+            "/api/roles/assignments",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(assignments_before.status_code, 200, assignments_before.content)
+        before_rows = assignments_before.json()
+
+        bca_row = next(
+            (r for r in before_rows if r["user_email"] == "autorole.bca@example.com"),
+            None,
+        )
+        self.assertIsNotNone(bca_row)
+        self.assertEqual(bca_row["role_slug"], "student")
+        self.assertEqual(bca_row["scope_type"], "community")
+        self.assertEqual(bca_row["scope_id"], str(self.bca.id))
+        self.assertEqual(bca_row["community_name"], "BCA")
+
+        global_row = next(
+            (r for r in before_rows if r["user_email"] == "autorole.global@example.com"),
+            None,
+        )
+        self.assertIsNotNone(global_row)
+        self.assertEqual(global_row["role_slug"], "student")
+        self.assertEqual(global_row["scope_type"], "global")
+        self.assertIsNone(global_row["scope_id"])
+        self.assertIsNone(global_row["community_name"])
+
+        # 3. Backfill via seed_initial_data (including legacy non-superuser admin)
+        legacy_flag_admin = Profile.objects.create_user(
+            email="legacy.flag.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Legacy Flag Admin",
+            base_role=BaseRole.ADMIN,
+            is_superuser=False,
+        )
+        self.assertEqual(
+            UserRole.objects.filter(user=self.admin, role__slug="admin").count(),
+            0,
+        )
+        self.assertEqual(
+            UserRole.objects.filter(user=self.student_a, role__slug="student").count(),
+            0,
+        )
+
+        call_command("seed_initial_data", stdout=StringIO())
+
+        self.assertEqual(
+            UserRole.objects.filter(
+                user=self.admin,
+                role__slug="admin",
+                scope_type=ScopeType.GLOBAL,
+                scope_id=None,
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            UserRole.objects.filter(user=self.admin, role__slug="student").count(),
+            0,
+        )
+        self.assertEqual(
+            UserRole.objects.filter(
+                user=legacy_flag_admin,
+                role__slug="admin",
+                scope_type=ScopeType.GLOBAL,
+                scope_id=None,
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            UserRole.objects.filter(
+                user=self.student_a,
+                role__slug="student",
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.bca.id,
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            UserRole.objects.filter(
+                user=self.teacher,
+                role__slug="student",
+                scope_type=ScopeType.GLOBAL,
+                scope_id=None,
+            ).count(),
+            1,
+        )
+        self.assertTrue(is_teacher(self.teacher))
+        self.assertTrue(has_permission(self.teacher, "attendance.view_all_past"))
+
+        assignments_after = self.client.get(
+            "/api/roles/assignments",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(assignments_after.status_code, 200, assignments_after.content)
+        after_rows = assignments_after.json()
+        self.assertTrue(
+            any(
+                r["user_email"] == self.admin.email and r["role_slug"] == "admin"
+                for r in after_rows
+            )
+        )
+        self.assertTrue(
+            any(
+                r["user_email"] == self.student_a.email and r["role_slug"] == "student"
+                for r in after_rows
+            )
+        )
+
+        # 4. Idempotent second run produces zero duplicates
+        count_after_first = UserRole.objects.count()
+        call_command("seed_initial_data", stdout=StringIO())
+        self.assertEqual(UserRole.objects.count(), count_after_first)
+        self.assertEqual(
+            UserRole.objects.filter(user=self.admin, role__slug="admin").count(),
+            1,
+        )
+
+    def test_principal_retains_communities_manage_and_is_blocked_from_audit_logs(self):
+        from io import StringIO
+        from django.core.management import call_command
+
+        call_command("seed_initial_data", stdout=StringIO())
+        principal_role = Role.objects.get(slug="principal")
+        self.assertTrue(principal_role.permissions_json.get("communities.manage"))
+
+        principal_user = Profile.objects.create_user(
+            email="principal.comm@example.com",
+            password="StrongPassword123!",
+            full_name="Principal Comm",
+            base_role=BaseRole.PRINCIPAL,
+        )
+        UserRole.objects.create(
+            user=principal_user,
+            role=principal_role,
+            scope_type=ScopeType.GLOBAL,
+        )
+        self.assertTrue(has_permission(principal_user, "communities.manage"))
+
+        principal_token = self._login("principal.comm@example.com")
+        me_res = self.client.get(
+            "/api/auth/me",
+            HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+        )
+        self.assertEqual(me_res.status_code, 200)
+        self.assertIn("communities.manage", me_res.json()["permissions"])
+
+        # Audit logs remain strictly Admin-only
+        logs_res = self.client.get(
+            "/api/admin/logs",
+            HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+        )
+        self.assertEqual(logs_res.status_code, 403)

@@ -32,10 +32,9 @@ from core.models import (
     CommunityKind,
     EventCollaborator,
     Profile,
-    Role,
-    ScopeType,
     UserRole,
 )
+from core.services.bootstrap import assign_default_student_role
 from core.schemas import (
     AuthTokenOut,
     ForgotPasswordIn,
@@ -169,15 +168,8 @@ def signup(request, payload: SignupIn):
             user.full_clean(exclude=["password"])
             user.save()
 
-            # Assign default built-in student role if seeded
-            student_role = Role.objects.filter(slug="student").first()
-            if student_role:
-                UserRole.objects.get_or_create(
-                    user=user,
-                    role=student_role,
-                    scope_type=ScopeType.GLOBAL,
-                    defaults={"scope_id": None},
-                )
+            # Auto-assign built-in student role (scoped to matched department, else global)
+            assign_default_student_role(user, department=dept_obj)
 
             # Auto-link any pending pre-signup event collaborator invites matching email
             linked_count = EventCollaborator.objects.filter(

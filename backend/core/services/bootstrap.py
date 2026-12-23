@@ -1,9 +1,15 @@
 """Idempotent seed helpers for built-in roles and starter campus communities."""
 from django.db import transaction
+from django.db.models import Q
 from django.utils.text import slugify
 
-from config.permissions import ALL_PERMISSIONS, BUILTIN_ROLES
-from core.models import Community, CommunityKind, Role, ScopeType, UserRole
+from config.permissions import (
+    ADMIN_ROLE_SLUGS,
+    ALL_PERMISSIONS,
+    BUILTIN_ROLES,
+    _resolve_user_department_community_id,
+)
+from core.models import Community, CommunityKind, Profile, Role, ScopeType, UserRole
 
 STARTER_DEPARTMENTS: list[dict[str, str]] = [
     {"name": "BCA", "slug": "bca", "description": "Department of Computer Applications"},
@@ -96,3 +102,94 @@ def seed_starter_communities() -> list[Community]:
         communities.append(comm)
 
     return communities
+
+
+def ensure_builtin_role(slug: str) -> Role:
+    """Return a built-in Role by slug, creating it with explicit flags if missing."""
+    existing = Role.objects.filter(slug=slug).first()
+    if existing is not None:
+        return existing
+    meta = BUILTIN_ROLES[slug]
+    flags = {perm: (perm in meta["permissions"]) for perm in sorted(ALL_PERMISSIONS)}
+    role, _ = Role.objects.get_or_create(
+        slug=slug,
+        defaults={
+            "name": meta["name"],
+            "rank": meta["rank"],
+            "is_custom": False,
+            "permissions_json": flags,
+        },
+    )
+    return role
+
+
+def assign_default_student_role(
+    user: Profile,
+    *,
+    student_role: Role | None = None,
+    department: Community | None = None,
+) -> tuple[UserRole, bool]:
+    """Ensure `user` has an explicit `student` UserRole (department-scoped if matched)."""
+    role = student_role or ensure_builtin_role("student")
+    dept_id = (
+        department.id
+        if department is not None
+        else _resolve_user_department_community_id(user)
+    )
+    if dept_id is not None:
+        scope_type = ScopeType.COMMUNITY
+        scope_id = dept_id
+    else:
+        scope_type = ScopeType.GLOBAL
+        scope_id = None
+    return UserRole.objects.get_or_create(
+        user=user,
+        role=role,
+        scope_type=scope_type,
+        scope_id=scope_id,
+    )
+
+
+def backfill_user_roles() -> dict[str, int]:
+    """Idempotently ensure explicit Admin and Student UserRole rows exist."""
+    admins_created = 0
+    students_created = 0
+    with transaction.atomic():
+        admin_role = ensure_builtin_role("admin")
+        student_role = ensure_builtin_role("student")
+
+        admin_users = (
+            Profile.objects.filter(
+                Q(is_superuser=True)
+                | Q(base_role__in=ADMIN_ROLE_SLUGS)
+                | Q(role_assignments__role__slug__in=ADMIN_ROLE_SLUGS)
+            )
+            .distinct()
+        )
+        for user in admin_users:
+            _, created = UserRole.objects.get_or_create(
+                user=user,
+                role=admin_role,
+                scope_type=ScopeType.GLOBAL,
+                scope_id=None,
+            )
+            if created:
+                admins_created += 1
+
+        existing_student_user_ids = set(
+            UserRole.objects.filter(role=student_role).values_list("user_id", flat=True)
+        )
+        for user in Profile.objects.select_related("department").all():
+            if user.is_superuser:
+                continue
+            if user.id in existing_student_user_ids:
+                continue
+            _, created = assign_default_student_role(user, student_role=student_role)
+            if created:
+                students_created += 1
+                existing_student_user_ids.add(user.id)
+
+    return {
+        "admin_assignments_created": admins_created,
+        "student_assignments_created": students_created,
+    }

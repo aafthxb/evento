@@ -129,7 +129,7 @@ BUILTIN_ROLES: dict[str, dict] = {
     "principal": {
         "name": "Principal",
         "rank": 80,
-        "permissions": ALL_PERMISSIONS - {"communities.manage"},
+        "permissions": ALL_PERMISSIONS,
     },
     "admin": {
         "name": "Admin",
@@ -696,7 +696,7 @@ def get_effective_permissions(user, community_id=None) -> set[str]:
     effective: set[str] = set()
 
     if _is_principal(user):
-        effective.update(ALL_PERMISSIONS - {"communities.manage"})
+        effective.update(ALL_PERMISSIONS)
 
     base = getattr(user, "base_role", None)
     if base == BaseRole.STUDENT:
@@ -746,7 +746,7 @@ def get_effective_permissions(user, community_id=None) -> set[str]:
         if slug in ADMIN_ROLE_SLUGS and is_global:
             return set(ALL_PERMISSIONS)
         elif slug == "principal" and is_global:
-            effective.update(ALL_PERMISSIONS - {"communities.manage"})
+            effective.update(ALL_PERMISSIONS)
         elif slug == "teacher":
             effective.update({"event.view_manage", "attendance.view_all_past"})
             if matches_community or (is_global and cid is not None and cid == user_dept_id):
