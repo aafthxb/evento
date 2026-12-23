@@ -1,13 +1,11 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import Link from "next/link";
 import {
   ArrowRightLeft,
   Building2,
   Pencil,
   Plus,
-  Shield,
   Users,
 } from "lucide-react";
 
@@ -21,7 +19,7 @@ import {
   type Community,
   type CommunityKind,
 } from "@/lib/api";
-import { canManageCommunities, canManageRoles } from "@/lib/permissions";
+import { canManageCommunities } from "@/lib/permissions";
 import { useCommunitiesDirectory } from "@/lib/useCommunitiesDirectory";
 
 export function CommunitiesManager() {
@@ -49,7 +47,6 @@ export function CommunitiesManager() {
   const [leadEmailsText, setLeadEmailsText] = useState("");
 
   const hasCommunityAccess = canManageCommunities(user);
-  const hasRoleAccess = canManageRoles(user);
 
   const visibleCommunities = useMemo(
     () =>
@@ -170,28 +167,15 @@ export function CommunitiesManager() {
             ]}
           />
 
-          {(hasRoleAccess || hasCommunityAccess) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {hasRoleAccess && (
-                <Link
-                  href="/admin/roles"
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface-secondary hover:border-primary hover:text-primary transition-colors"
-                >
-                  <Shield className="w-4 h-4" aria-hidden="true" />
-                  <span>Roles &amp; Access</span>
-                </Link>
-              )}
-              {hasCommunityAccess && (
-                <button
-                  type="button"
-                  onClick={openCreateModal}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  <span>Add Community</span>
-                </button>
-              )}
-            </div>
+          {hasCommunityAccess && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>Add Community</span>
+            </button>
           )}
         </div>
       </header>

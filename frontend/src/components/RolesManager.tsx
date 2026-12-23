@@ -411,25 +411,14 @@ export function RolesManager() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {hasCommunityAccess && (
-            <Link
-              href="/admin/communities"
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface-secondary hover:border-primary hover:text-primary transition-colors"
-            >
-              <Users className="w-4 h-4" aria-hidden="true" />
-              <span>Communities</span>
-            </Link>
-          )}
-          <button
-            type="button"
-            onClick={openCreateRoleModal}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Add Role</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={openCreateRoleModal}
+          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
+        >
+          <Plus className="w-4 h-4" aria-hidden="true" />
+          <span>Add Role</span>
+        </button>
       </header>
 
       {error && (
