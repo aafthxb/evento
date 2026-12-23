@@ -1,15 +1,15 @@
-import { AdminCommunitiesPanel } from "@/components/AdminCommunitiesPanel";
 import { AppShell } from "@/components/AppShell";
+import { CommunitiesManager } from "@/components/CommunitiesManager";
 import { BRAND } from "@/config/brand";
 
 export const metadata = {
-  title: `Communities & Roles — ${BRAND.name}`,
+  title: `Communities — ${BRAND.name}`,
 };
 
 export default function AdminCommunitiesPage() {
   return (
     <AppShell>
-      <AdminCommunitiesPanel />
+      <CommunitiesManager />
     </AppShell>
   );
 }

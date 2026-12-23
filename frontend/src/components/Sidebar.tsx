@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   Compass,
   LayoutDashboard,
+  Shield,
   Ticket,
   UserCircle2,
   Users,
@@ -17,6 +18,7 @@ import {
 import { BrandMark } from "@/components/BrandMark";
 import { BRAND } from "@/config/brand";
 import type { Profile } from "@/lib/api";
+import { canManageCommunities, canManageRoles } from "@/lib/permissions";
 
 interface NavItem {
   href: string;
@@ -35,10 +37,16 @@ const ORGANIZER_NAV: NavItem[] = [
   { href: "/manage", label: "Managed Events", icon: CalendarCheck },
 ];
 
-const ADMIN_NAV_ITEM: NavItem = {
+const COMMUNITIES_ADMIN_NAV_ITEM: NavItem = {
   href: "/admin/communities",
-  label: "Communities & Roles",
+  label: "Communities",
   icon: Users,
+};
+
+const ROLES_ADMIN_NAV_ITEM: NavItem = {
+  href: "/admin/roles",
+  label: "Roles & Access",
+  icon: Shield,
 };
 
 interface SidebarProps {
@@ -79,17 +87,11 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
     ? user.academic_label || user.base_role.replace("_", " ")
     : BRAND.copy.guestMeta;
 
-  const canAccessCommunitiesAndRoles = Boolean(
-    user &&
-      (user.is_superuser ||
-        user.can_manage_roles ||
-        user.permissions.includes("communities.manage") ||
-        user.permissions.includes("roles.manage"))
-  );
-
-  const organizerItems = canAccessCommunitiesAndRoles
-    ? [...ORGANIZER_NAV, ADMIN_NAV_ITEM]
-    : ORGANIZER_NAV;
+  const organizerItems: NavItem[] = [
+    ...ORGANIZER_NAV,
+    ...(canManageCommunities(user) ? [COMMUNITIES_ADMIN_NAV_ITEM] : []),
+    ...(canManageRoles(user) ? [ROLES_ADMIN_NAV_ITEM] : []),
+  ];
 
   const renderNavItems = (items: NavItem[]) =>
     items.map((item) => {

@@ -160,13 +160,13 @@ export function EventDiscoveryFeed({
             aria-label="Filter options"
             aria-expanded={mobileFiltersOpen}
             onClick={() => setMobileFiltersOpen((prev) => !prev)}
-            className="glass-mobile-pill-btn relative w-10 h-10 rounded-full flex items-center justify-center text-on-surface shrink-0 active:scale-95 transition-transform"
+            className="glass-mobile-pill-btn relative w-9 h-9 rounded-full flex items-center justify-center text-on-surface shrink-0 active:scale-95 transition-transform"
           >
             <SlidersHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
             {hasActiveMobileFilters && (
               <span
                 aria-hidden="true"
-                className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#2563EB] ring-2 ring-white"
+                className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#2563EB] ring-2 ring-white"
               />
             )}
           </button>

@@ -238,7 +238,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             type="button"
             onClick={handleSharePublicLink}
             aria-label="Share public event link"
-            className="glass-mobile-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform"
+            className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform"
           >
             <Share2 className="w-[18px] h-[18px]" aria-hidden="true" />
           </button>

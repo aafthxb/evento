@@ -486,11 +486,19 @@ export interface RoleAssignment {
 
 export const rolesApi = {
   async list(): Promise<Role[]> {
-    return apiRequest<Role[]>("/roles/", { method: "GET", auth: true });
+    return apiRequest<Role[]>("/roles/", {
+      method: "GET",
+      auth: true,
+      cache: "no-store",
+    });
   },
 
   async listPermissions(): Promise<string[]> {
-    return apiRequest<string[]>("/roles/permissions", { method: "GET", auth: true });
+    return apiRequest<string[]>("/roles/permissions", {
+      method: "GET",
+      auth: true,
+      cache: "no-store",
+    });
   },
 
   async create(payload: RoleCreatePayload): Promise<Role> {
@@ -498,6 +506,7 @@ export const rolesApi = {
       method: "POST",
       body: payload,
       auth: true,
+      cache: "no-store",
     });
   },
 
@@ -506,6 +515,7 @@ export const rolesApi = {
       method: "PATCH",
       body: payload,
       auth: true,
+      cache: "no-store",
     });
   },
 
@@ -513,6 +523,7 @@ export const rolesApi = {
     return apiRequest<{ detail: string }>(`/roles/${encodeURIComponent(id)}`, {
       method: "DELETE",
       auth: true,
+      cache: "no-store",
     });
   },
 
@@ -521,6 +532,7 @@ export const rolesApi = {
     return apiRequest<RoleAssignment[]>(`/roles/assignments${suffix}`, {
       method: "GET",
       auth: true,
+      cache: "no-store",
     });
   },
 
@@ -529,6 +541,7 @@ export const rolesApi = {
       method: "POST",
       body: payload,
       auth: true,
+      cache: "no-store",
     });
   },
 
@@ -538,6 +551,7 @@ export const rolesApi = {
       {
         method: "DELETE",
         auth: true,
+        cache: "no-store",
       }
     );
   },

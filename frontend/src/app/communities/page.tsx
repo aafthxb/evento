@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Building2, Settings2, Users } from "lucide-react";
+import { Building2, Settings2, Shield, Users } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { CACHE_KEYS, communitiesApi, type Community, type CommunityKind } from "@/lib/api";
 import { readMemoryCache } from "@/lib/memoryCache";
+import { canManageCommunities, canManageRoles } from "@/lib/permissions";
 
 export default function CommunitiesPage() {
   const { user } = useAuth();
@@ -17,13 +18,8 @@ export default function CommunitiesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const canAccessAdminPanel = Boolean(
-    user &&
-      (user.is_superuser ||
-        user.can_manage_roles ||
-        user.permissions.includes("communities.manage") ||
-        user.permissions.includes("roles.manage"))
-  );
+  const showCommunitiesAdmin = canManageCommunities(user);
+  const showRolesAdmin = canManageRoles(user);
 
   useEffect(() => {
     let active = true;
@@ -67,7 +63,7 @@ export default function CommunitiesPage() {
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <h1 className="font-headline text-headline-lg text-on-surface">
-              Communities &amp; Roles
+              Communities
             </h1>
             <p className="font-body text-body-md text-on-surface-secondary">
               Unified directory of academic departments and student clubs.
@@ -87,13 +83,22 @@ export default function CommunitiesPage() {
                 ]}
               />
             </div>
-            {canAccessAdminPanel && (
+            {showCommunitiesAdmin && (
               <Link
                 href="/admin/communities"
                 className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary transition-colors"
               >
                 <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Admin Panel</span>
+                <span>Manage Communities</span>
+              </Link>
+            )}
+            {showRolesAdmin && (
+              <Link
+                href="/admin/roles"
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary transition-colors"
+              >
+                <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Roles &amp; Access</span>
               </Link>
             )}
           </div>

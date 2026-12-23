@@ -9,6 +9,7 @@ import {
   CalendarCheck,
   ChevronRight,
   Plus,
+  Shield,
   Users,
   X,
 } from "lucide-react";
@@ -16,10 +17,10 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
-import { canAccessCommunitiesAndRoles } from "@/components/MobileTabBar";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { CAMPUS_VENUES, formatEventStatusLabel } from "@/config/brand";
+import { canManageCommunities, canManageRoles } from "@/lib/permissions";
 import {
   ApiError,
   CACHE_KEYS,
@@ -139,7 +140,8 @@ function ManageEventsContent() {
   const [endAt, setEndAt] = useState(() => getDefaultDates().end);
   const [creating, setCreating] = useState(false);
 
-  const showAdminQuickLink = canAccessCommunitiesAndRoles(currentUser);
+  const showCommunitiesQuickLink = canManageCommunities(currentUser);
+  const showRolesQuickLink = canManageRoles(currentUser);
 
   const openModal = () => {
     const { start, end } = getDefaultDates();
@@ -364,27 +366,52 @@ function ManageEventsContent() {
         </div>
       )}
 
-      {/* Permission-gated Mobile Communities & Roles Quick Link */}
-      {showAdminQuickLink && (
-        <Link
-          href="/admin/communities"
-          className="md:hidden glass-panel rounded-[18px] px-4 py-3 flex items-center justify-between gap-3 active:scale-[0.99] transition-transform"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-full bg-[#1D4ED8]/10 text-primary flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-[13.5px] font-semibold text-on-surface truncate">
-                Communities &amp; Roles
-              </p>
-              <p className="text-[11.5px] text-on-surface-muted truncate">
-                Manage departments, clubs &amp; permissions
-              </p>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-        </Link>
+      {/* Permission-gated Mobile Admin Quick Links */}
+      {(showCommunitiesQuickLink || showRolesQuickLink) && (
+        <div className="md:hidden flex flex-col gap-2.5">
+          {showCommunitiesQuickLink && (
+            <Link
+              href="/admin/communities"
+              className="glass-panel rounded-[18px] px-4 py-3 flex items-center justify-between gap-3 active:scale-[0.99] transition-transform"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-full bg-[#1D4ED8]/10 text-primary flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-semibold text-on-surface truncate">
+                    Communities
+                  </p>
+                  <p className="text-[11.5px] text-on-surface-muted truncate">
+                    Manage departments, clubs &amp; handovers
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+            </Link>
+          )}
+          {showRolesQuickLink && (
+            <Link
+              href="/admin/roles"
+              className="glass-panel rounded-[18px] px-4 py-3 flex items-center justify-between gap-3 active:scale-[0.99] transition-transform"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-full bg-[#1D4ED8]/10 text-primary flex items-center justify-center shrink-0">
+                  <Shield className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-semibold text-on-surface truncate">
+                    Roles &amp; Access
+                  </p>
+                  <p className="text-[11.5px] text-on-surface-muted truncate">
+                    Manage RBAC roles &amp; user assignments
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+            </Link>
+          )}
+        </div>
       )}
 
       {error && (
@@ -637,7 +664,7 @@ function ManageEventsContent() {
                     className="px-3.5 py-2.5 rounded-[12px] md:rounded bg-status-warning-bg border border-status-warning/20 text-status-warning font-body text-body-sm"
                   >
                     {communities.length === 0 && isGlobalCommunityAdmin
-                      ? "No communities exist yet. Create a department or club in Communities & Roles first."
+                      ? "No communities exist yet. Create a department or club in Communities first."
                       : "You don't have an eligible department or club yet. You can draft events for your own department (once that department community exists) or any club you lead."}
                   </div>
                 )}

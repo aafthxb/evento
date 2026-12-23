@@ -160,10 +160,10 @@
   }
 
   .glass-mobile-header {
-    background: rgba(234, 243, 255, 0.85);
-    backdrop-filter: blur(12px) saturate(180%);
-    -webkit-backdrop-filter: blur(12px) saturate(180%);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.80);
+    background: rgba(234, 243, 255, 0.75);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.6);
   }
 
   .glass-mobile-pill-btn {
@@ -175,13 +175,11 @@
   }
 
   .floating-tab-bar {
-    background: rgba(255, 255, 255, 0.82);
-    backdrop-filter: blur(24px) saturate(185%);
-    -webkit-backdrop-filter: blur(24px) saturate(185%);
-    border: 1px solid rgba(255, 255, 255, 0.92);
-    box-shadow:
-      0 12px 32px rgba(15, 23, 42, 0.11),
-      inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(226, 232, 240, 0.8);
+    box-shadow: 0 8px 30px rgba(15, 23, 42, 0.12);
   }
 
   .wallet-notch-left,

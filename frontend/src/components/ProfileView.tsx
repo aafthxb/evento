@@ -24,6 +24,7 @@ import {
   LogOut,
   Pencil,
   Settings,
+  Shield,
   Ticket,
   User,
   Users,
@@ -33,9 +34,9 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
-import { canAccessCommunitiesAndRoles } from "@/components/MobileTabBar";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
+import { canManageCommunities, canManageRoles } from "@/lib/permissions";
 import {
   BRAND,
   FALLBACK_DEPARTMENTS,
@@ -159,7 +160,8 @@ export function ProfileView() {
   }, []);
 
   const yearOptions = useMemo(() => YEAR_OPTIONS_BY_LEVEL[programLevel], [programLevel]);
-  const showAdminLinks = canAccessCommunitiesAndRoles(user);
+  const showCommunitiesAdmin = canManageCommunities(user);
+  const showRolesAdmin = canManageRoles(user);
 
   const hydrateFromProfile = useCallback((profile: Profile) => {
     setFullName(profile.full_name || "");
@@ -416,7 +418,7 @@ export function ProfileView() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Account settings"
-              className="glass-mobile-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-on-surface shrink-0 active:scale-95 transition-transform"
+              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-on-surface shrink-0 active:scale-95 transition-transform"
             >
               <Settings className="w-[18px] h-[18px]" aria-hidden="true" />
             </button>
@@ -670,19 +672,30 @@ export function ProfileView() {
                   {user.register_no || "Not added"}
                 </dd>
               </div>
-              {showAdminLinks && (
+              {(showCommunitiesAdmin || showRolesAdmin) && (
                 <div className="py-2.5 md:py-3.5 last:pb-0.5 flex items-center justify-between gap-3">
                   <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
                     Administration
                   </dt>
-                  <dd>
-                    <Link
-                      href="/admin/communities"
-                      className="inline-flex items-center gap-1 text-[13px] font-semibold text-primary hover:underline whitespace-nowrap"
-                    >
-                      <span>Communities &amp; Roles</span>
-                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </Link>
+                  <dd className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                    {showCommunitiesAdmin && (
+                      <Link
+                        href="/admin/communities"
+                        className="inline-flex items-center gap-1 text-[13px] font-semibold text-primary hover:underline whitespace-nowrap"
+                      >
+                        <span>Communities</span>
+                        <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </Link>
+                    )}
+                    {showRolesAdmin && (
+                      <Link
+                        href="/admin/roles"
+                        className="inline-flex items-center gap-1 text-[13px] font-semibold text-primary hover:underline whitespace-nowrap"
+                      >
+                        <span>Roles &amp; Access</span>
+                        <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </Link>
+                    )}
                   </dd>
                 </div>
               )}
@@ -948,7 +961,7 @@ export function ProfileView() {
                 <ChevronRight className="w-4 h-4 text-on-surface-muted" aria-hidden="true" />
               </Link>
 
-              {showAdminLinks && (
+              {showCommunitiesAdmin && (
                 <Link
                   href="/admin/communities"
                   onClick={() => setSettingsOpen(false)}
@@ -956,7 +969,21 @@ export function ProfileView() {
                 >
                   <span className="inline-flex items-center gap-3">
                     <Settings className="w-4 h-4 text-primary" aria-hidden="true" />
-                    <span>Communities &amp; Roles</span>
+                    <span>Manage Communities</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-primary" aria-hidden="true" />
+                </Link>
+              )}
+
+              {showRolesAdmin && (
+                <Link
+                  href="/admin/roles"
+                  onClick={() => setSettingsOpen(false)}
+                  className="min-h-[48px] px-3.5 rounded-2xl bg-[#1D4ED8]/8 hover:bg-[#1D4ED8]/12 border border-[#1D4ED8]/15 flex items-center justify-between gap-3 text-[14px] font-semibold text-primary"
+                >
+                  <span className="inline-flex items-center gap-3">
+                    <Shield className="w-4 h-4 text-primary" aria-hidden="true" />
+                    <span>Roles &amp; Access</span>
                   </span>
                   <ChevronRight className="w-4 h-4 text-primary" aria-hidden="true" />
                 </Link>
