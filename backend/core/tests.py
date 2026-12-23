@@ -1220,3 +1220,54 @@ class EventoBackendTests(TestCase):
             HTTP_AUTHORIZATION=f"Bearer {principal_token}",
         )
         self.assertEqual(ok_principal_commerce.status_code, 201, ok_principal_commerce.content)
+
+    def test_health_endpoint_returns_200(self):
+        res = self.client.get("/api/health")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body.get("status"), "ok")
+
+    def test_ensure_superuser_command_is_idempotent(self):
+        from io import StringIO
+        from unittest.mock import patch
+        from django.core.management import call_command
+
+        out = StringIO()
+        with patch.dict("os.environ", {"DJANGO_SUPERUSER_EMAIL": "", "DJANGO_SUPERUSER_PASSWORD": ""}):
+            call_command("ensure_superuser", stdout=out)
+        self.assertIn("skipping", out.getvalue())
+
+        env = {
+            "DJANGO_SUPERUSER_EMAIL": "superadmin@example.com",
+            "DJANGO_SUPERUSER_PASSWORD": "InitialSuperPassword123!",
+            "DJANGO_SUPERUSER_NAME": "Campus Super Admin",
+        }
+        with patch.dict("os.environ", env):
+            call_command("ensure_superuser", stdout=StringIO())
+
+        user = Profile.objects.get(email="superadmin@example.com")
+        self.assertTrue(user.is_superuser)
+        self.assertTrue(user.is_staff)
+        self.assertEqual(user.base_role, BaseRole.ADMIN)
+        self.assertEqual(user.full_name, "Campus Super Admin")
+        self.assertTrue(user.check_password("InitialSuperPassword123!"))
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=user,
+                role__slug="admin",
+                scope_type=ScopeType.GLOBAL,
+            ).exists()
+        )
+
+        # Re-running with a different password must skip and never overwrite the existing password
+        env_retry = {
+            "DJANGO_SUPERUSER_EMAIL": "superadmin@example.com",
+            "DJANGO_SUPERUSER_PASSWORD": "DifferentPassword999!",
+        }
+        retry_out = StringIO()
+        with patch.dict("os.environ", env_retry):
+            call_command("ensure_superuser", stdout=retry_out)
+        self.assertIn("already exists", retry_out.getvalue())
+        user.refresh_from_db()
+        self.assertTrue(user.check_password("InitialSuperPassword123!"))
+        self.assertFalse(user.check_password("DifferentPassword999!"))

@@ -36,7 +36,16 @@ SECRET_KEY = os.getenv(
     "django-insecure-evento-dev-key-change-in-production",
 )
 DEBUG = _get_bool("DJANGO_DEBUG", default=True)
-ALLOWED_HOSTS = _get_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,.vercel.app")
+ALLOWED_HOSTS = _get_list(
+    "DJANGO_ALLOWED_HOSTS",
+    "localhost,127.0.0.1,.onrender.com,.vercel.app",
+)
+RENDER_EXTERNAL_HOSTNAME = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Application Definition
 INSTALLED_APPS = [
@@ -123,17 +132,41 @@ USE_TZ = True
 # Static & Media Files
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# CORS
-CORS_ALLOWED_ORIGINS = _get_list(
+# CORS & CSRF
+_raw_cors_origins = _get_list(
     "CORS_ALLOWED_ORIGINS",
     "http://localhost:3000,http://127.0.0.1:3000",
 )
+CORS_ALLOWED_ORIGINS = [origin for origin in _raw_cors_origins if "*" not in origin]
+CORS_ALLOWED_ORIGIN_REGEXES = _get_list("CORS_ALLOWED_ORIGIN_REGEXES", "")
+for _origin in _raw_cors_origins:
+    if "*" in _origin:
+        # Convert wildcard origin (e.g. https://*.vercel.app) into a regex for django-cors-headers
+        _escaped = _origin.replace(".", r"\.").replace("*", r"[^/]+")
+        CORS_ALLOWED_ORIGIN_REGEXES.append(f"^{_escaped}$")
 CORS_ALLOW_CREDENTIALS = True
+
+CSRF_TRUSTED_ORIGINS = _get_list(
+    "CSRF_TRUSTED_ORIGINS",
+    "http://localhost:3000,http://127.0.0.1:3000,https://*.vercel.app,https://*.onrender.com",
+)
+if RENDER_EXTERNAL_HOSTNAME:
+    _render_origin = f"https://{RENDER_EXTERNAL_HOSTNAME}"
+    if _render_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_render_origin)
 
 # JWT Configuration (django-ninja-jwt)
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "").strip() or SECRET_KEY

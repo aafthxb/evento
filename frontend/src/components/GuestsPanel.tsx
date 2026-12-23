@@ -26,6 +26,7 @@ import {
   XCircle,
 } from "lucide-react";
 
+import { PaginationBar } from "@/components/PaginationBar";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs, type SlidingTabOption } from "@/components/ui/SlidingTabs";
 import {
@@ -361,6 +362,10 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
   const [programFilter, setProgramFilter] = useState<ProgramFilter>("all");
   const [yearFilter, setYearFilter] = useState<YearFilter>("all");
 
+  // Pagination
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(30);
+
   // Modals / Drawers
   const [activeGuest, setActiveGuest] = useState<GuestRecord | null>(null);
   const [previewScreenshotUrl, setPreviewScreenshotUrl] = useState<string | null>(null);
@@ -625,6 +630,17 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
       return true;
     });
   }, [eventScopedGuests, search, statusFilter, programFilter, yearFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedEventId, search, statusFilter, programFilter, yearFilter]);
+
+  const totalGuestPages = Math.max(1, Math.ceil(filteredGuests.length / pageSize));
+  const currentGuestPage = Math.min(page, totalGuestPages);
+  const paginatedGuests = useMemo(() => {
+    const start = (currentGuestPage - 1) * pageSize;
+    return filteredGuests.slice(start, start + pageSize);
+  }, [filteredGuests, currentGuestPage, pageSize]);
 
   const selectedEventObj = useMemo(
     () => events.find((e) => e.id === selectedEventId) || null,
@@ -1142,7 +1158,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/35">
-                  {filteredGuests.map((guest) => {
+                  {paginatedGuests.map((guest) => {
                     const badge = formatStatusBadge(guest.status);
                     return (
                       <tr
@@ -1321,7 +1337,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
 
           {/* Mobile Stacked Glass Cards */}
           <section className="lg:hidden flex flex-col gap-3">
-            {filteredGuests.map((guest) => {
+            {paginatedGuests.map((guest) => {
               const badge = formatStatusBadge(guest.status);
               return (
                 <article
@@ -1416,6 +1432,18 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
               );
             })}
           </section>
+
+          <PaginationBar
+            page={currentGuestPage}
+            pageSize={pageSize}
+            totalItems={filteredGuests.length}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+            className="glass-panel rounded-lg border-t-0"
+          />
         </>
       )}
 

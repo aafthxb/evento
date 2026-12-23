@@ -53,7 +53,7 @@ export function AppShell({ children }: AppShellProps) {
 
       <Sidebar user={user} />
       <MobileTopBar />
-      <main className="relative flex-1 min-w-0 bg-transparent overflow-y-auto pb-24 md:pb-8">
+      <main className="relative flex-1 min-w-0 bg-transparent overflow-y-auto [scrollbar-gutter:stable] pb-24 md:pb-8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8 py-6 md:py-8 animate-fade-in-up">
           {children}
         </div>

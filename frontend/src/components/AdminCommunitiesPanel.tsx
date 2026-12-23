@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRightLeft, Building2, Pencil, Plus, Users, X } from "lucide-react";
 
+import { PaginationBar } from "@/components/PaginationBar";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 
 import {
@@ -18,6 +19,8 @@ import {
 export function AdminCommunitiesPanel() {
   const [communities, setCommunities] = useState<Community[]>([]);
   const [kindFilter, setKindFilter] = useState<"all" | CommunityKind>("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [user, setUser] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -168,7 +171,10 @@ export function AdminCommunitiesPanel() {
           <SlidingTabs
             ariaLabel="Community filter"
             value={kindFilter}
-            onChange={setKindFilter}
+            onChange={(nextFilter) => {
+              setKindFilter(nextFilter);
+              setPage(1);
+            }}
             options={[
               { value: "all", label: "All" },
               { value: "department", label: "Departments" },
@@ -214,7 +220,7 @@ export function AdminCommunitiesPanel() {
           </h2>
           <span
             key={kindFilter}
-            className={`font-body text-body-sm text-on-surface-muted tabular-nums transition-opacity duration-200 animate-fade-in-up [animation-duration:180ms] ${
+            className={`font-body text-body-sm text-on-surface-muted tabular-nums transition-opacity duration-200 animate-backdrop-fade [animation-duration:180ms] ${
               loading ? "opacity-50" : "opacity-100"
             }`}
           >
@@ -231,26 +237,29 @@ export function AdminCommunitiesPanel() {
             No communities found.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <>
+          <div className="overflow-x-auto overflow-y-hidden md:overflow-visible [scrollbar-gutter:stable]">
+            <table className="w-full min-w-[680px] md:min-w-0 md:table-fixed text-left border-collapse">
               <thead>
                 <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                   <th className="py-2.5 px-5">Community</th>
-                  <th className="py-2.5 px-4">Kind</th>
-                  <th className="py-2.5 px-4">HOD / Coordinator</th>
-                  <th className="py-2.5 px-4">Leads</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  {canManage && <th className="py-2.5 px-5 text-right">Actions</th>}
+                  <th className="py-2.5 px-4 md:w-28">Kind</th>
+                  <th className="py-2.5 px-4 md:w-48">HOD / Coordinator</th>
+                  <th className="py-2.5 px-4 md:w-20">Leads</th>
+                  <th className="py-2.5 px-4 md:w-28">Status</th>
+                  {canManage && <th className="py-2.5 px-5 md:w-48 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody
-                key={kindFilter}
-                className="divide-y divide-border-footer font-body text-body-sm animate-fade-in-up [animation-duration:180ms]"
+                key={`${kindFilter}-${page}-${pageSize}`}
+                className="divide-y divide-border-footer font-body text-body-sm animate-backdrop-fade [animation-duration:180ms]"
               >
-                {communities.map((comm) => (
+                {communities
+                  .slice((Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize))) - 1) * pageSize, Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize))) * pageSize)
+                  .map((comm) => (
                   <tr key={comm.id}>
                     <td className="py-3 px-5">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <span className="w-8 h-8 rounded bg-primary-container text-primary flex items-center justify-center shrink-0">
                           {comm.kind === "department" ? (
                             <Building2 className="w-4 h-4" aria-hidden="true" />
@@ -258,9 +267,9 @@ export function AdminCommunitiesPanel() {
                             <Users className="w-4 h-4" aria-hidden="true" />
                           )}
                         </span>
-                        <div>
-                          <div className="font-medium text-on-surface">{comm.name}</div>
-                          <div className="font-mono text-[11px] text-on-surface-muted">
+                        <div className="min-w-0">
+                          <div className="font-medium text-on-surface truncate">{comm.name}</div>
+                          <div className="font-mono text-[11px] text-on-surface-muted truncate">
                             {comm.slug}
                           </div>
                         </div>
@@ -269,7 +278,7 @@ export function AdminCommunitiesPanel() {
                     <td className="py-3 px-4 font-mono text-mono-sm text-on-surface-secondary">
                       {comm.kind}
                     </td>
-                    <td className="py-3 px-4 text-on-surface-secondary">
+                    <td className="py-3 px-4 text-on-surface-secondary truncate">
                       {comm.coordinator_name || "Unassigned"}
                     </td>
                     <td className="py-3 px-4 text-on-surface-secondary tabular-nums">
@@ -317,6 +326,17 @@ export function AdminCommunitiesPanel() {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize)))}
+            pageSize={pageSize}
+            totalItems={communities.length}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
+        </>
         )}
       </section>
 

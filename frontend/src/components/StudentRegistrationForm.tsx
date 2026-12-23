@@ -621,10 +621,11 @@ export function StudentRegistrationForm() {
                     fullWidth
                     value={programLevel}
                     onChange={handleProgramLevelChange}
-                    className="h-11"
-                    buttonClassName="font-label text-label-md"
-                    pillClassName="bg-primary-container shadow-sm border border-white/70 rounded-md"
-                    activeTextClassName="text-primary font-semibold"
+                    className="h-11 bg-slate-200/60 border border-slate-300/60 p-1 !rounded-xl"
+                    buttonClassName="h-full font-label text-label-md !rounded-lg"
+                    pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-lg"
+                    activeTextClassName="text-[#1D4ED8] font-semibold"
+                    inactiveTextClassName="text-slate-600 hover:text-slate-900"
                     options={PROGRAM_LEVELS.map((level) => ({
                       value: level,
                       label: level,
@@ -927,9 +928,11 @@ export function StudentRegistrationForm() {
                 fullWidth
                 value={programLevel}
                 onChange={handleProgramLevelChange}
-                buttonClassName="min-h-[40px] font-label text-label-md"
-                pillClassName="bg-primary-container shadow-sm border border-white/70 rounded-md"
-                activeTextClassName="text-primary font-semibold"
+                className="h-11 bg-slate-200/60 border border-slate-300/60 p-1 !rounded-xl"
+                buttonClassName="h-full font-label text-label-md !rounded-lg"
+                pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-lg"
+                activeTextClassName="text-[#1D4ED8] font-semibold"
+                inactiveTextClassName="text-slate-600 hover:text-slate-900"
                 options={PROGRAM_LEVELS.map((level) => ({
                   value: level,
                   label: level,

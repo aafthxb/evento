@@ -245,7 +245,9 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         </button>
       </div>
 
-      {/* TAB: Overview */}
+      {/* Active Tab Panel */}
+      <div key={activeTab} className="min-h-[640px] animate-fade-in-up">
+        {/* TAB: Overview */}
       {activeTab === "overview" && (
         <div className="flex flex-col gap-5">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -406,6 +408,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
           </div>
         )
       )}
+      </div>
     </div>
   );
 }
