@@ -66,6 +66,11 @@ from core.services.events import (
     serialize_event_summary,
 )
 from core.services.media_validation import read_uploaded_file_bytes, validate_image_url
+from core.services.notifications import (
+    notify_event_approved,
+    notify_event_pending_approval,
+    notify_event_rejected,
+)
 from core.services.storage import upload_media_file
 
 router = Router(tags=["Events"])
@@ -391,6 +396,8 @@ def create_event(request, payload: EventCreateIn):
         target_label=event.title,
         metadata={"status": event.status, "community": community.name, "slug": event.slug},
     )
+    if initial_status == EventStatus.PENDING_APPROVAL:
+        notify_event_pending_approval(event, user)
     return 201, serialize_event_detail(event, user=user)
 
 
@@ -519,7 +526,11 @@ def upload_event_media(
 def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
     """Transition event status: draft -> pending_approval -> published | rejected | completed."""
     user: Profile = request.auth
-    event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
+    event = get_object_or_404(
+        Event.objects.select_related("community", "created_by", "approver"),
+        id=event_id,
+    )
+    previous_status = event.status
     action = payload.action
     notes = (payload.approval_notes or "").strip()
     audit_action = f"event.{action}"
@@ -590,6 +601,20 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         target_label=event.title,
         metadata={"status": event.status, "notes": notes, "slug": event.slug},
     )
+    if action == "approve" or (
+        action == "publish"
+        and audit_action == "event.publish"
+        and previous_status == EventStatus.PENDING_APPROVAL
+        and event.created_by_id != user.id
+    ):
+        notify_event_approved(event, notes=notes)
+    elif action == "reject":
+        notify_event_rejected(event, notes=notes)
+    elif (
+        event.status == EventStatus.PENDING_APPROVAL
+        and previous_status != EventStatus.PENDING_APPROVAL
+    ):
+        notify_event_pending_approval(event, user)
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
 

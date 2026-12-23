@@ -80,6 +80,22 @@ def _resolve_community_by_slug_or_id(slug_or_id: str) -> Community | None:
     return comm
 
 
+def _check_community_conflicts(
+    *,
+    name: str | None = None,
+    slug: str | None = None,
+    exclude_id: UUID | None = None,
+) -> tuple[int, dict[str, str]] | None:
+    qs = Community.objects.all()
+    if exclude_id is not None:
+        qs = qs.exclude(id=exclude_id)
+    if name and qs.filter(name__iexact=name).exists():
+        return 409, {"detail": f"A community with the name '{name}' already exists."}
+    if slug and qs.filter(slug__iexact=slug).exists():
+        return 409, {"detail": f"A community with the slug '{slug}' already exists."}
+    return None
+
+
 def _sync_leadership_roles(comm: Community, coordinator_id: UUID | None, lead_ids: list[UUID]) -> None:
     """Sync community-scoped coordinator/lead UserRole entries on handover or kind change."""
     coord_slug = "hod" if comm.kind == CommunityKind.DEPARTMENT else "community_coordinator"
@@ -198,11 +214,13 @@ def create_community(request, payload: CommunityCreateIn):
     name = payload.name.strip()
     if not name:
         return 400, {"detail": "Community name cannot be empty."}
-    slug = slugify(payload.slug) if payload.slug else slugify(name)
+    raw_slug = (payload.slug or "").strip()
+    slug = slugify(raw_slug) if raw_slug else slugify(name)
     if not slug:
         return 400, {"detail": "A valid slug or name is required."}
-    if Community.objects.filter(Q(slug=slug) | Q(name__iexact=name)).exists():
-        return 409, {"detail": "A community with this name or slug already exists."}
+    conflict = _check_community_conflicts(name=name, slug=slug)
+    if conflict is not None:
+        return conflict
 
     coordinator = None
     if payload.coordinator_id:
@@ -242,6 +260,9 @@ def create_community(request, payload: CommunityCreateIn):
     except DjangoValidationError as exc:
         return 400, {"detail": "; ".join(exc.messages)}
     except IntegrityError:
+        conflict = _check_community_conflicts(name=name, slug=slug)
+        if conflict is not None:
+            return conflict
         return 409, {"detail": "A community with this name or slug already exists."}
 
     invalidate_public_communities_cache()
@@ -275,18 +296,19 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
         new_name = data["name"].strip()
         if not new_name:
             return 400, {"detail": "Community name cannot be empty."}
-        if Community.objects.filter(name__iexact=new_name).exclude(id=comm.id).exists():
-            return 409, {"detail": "Another community already uses this name."}
+        conflict = _check_community_conflicts(name=new_name, exclude_id=comm.id)
+        if conflict is not None:
+            return conflict
         comm.name = new_name
     if "slug" in data and data["slug"] is not None:
         raw_slug = data["slug"].strip()
-        if raw_slug:
-            new_slug = slugify(raw_slug)
-            if not new_slug:
-                return 400, {"detail": "Slug must contain letters or numbers."}
-            if Community.objects.filter(slug=new_slug).exclude(id=comm.id).exists():
-                return 409, {"detail": "Another community already uses this slug."}
-            comm.slug = new_slug
+        new_slug = slugify(raw_slug) if raw_slug else slugify(comm.name)
+        if not new_slug:
+            return 400, {"detail": "Slug must contain letters or numbers."}
+        conflict = _check_community_conflicts(slug=new_slug, exclude_id=comm.id)
+        if conflict is not None:
+            return conflict
+        comm.slug = new_slug
     if "kind" in data and data["kind"] is not None:
         new_kind = data["kind"]
         if (
@@ -330,6 +352,13 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
     except DjangoValidationError as exc:
         return 400, {"detail": "; ".join(exc.messages)}
     except IntegrityError:
+        conflict = _check_community_conflicts(
+            name=comm.name,
+            slug=comm.slug,
+            exclude_id=comm.id,
+        )
+        if conflict is not None:
+            return conflict
         return 409, {"detail": "A community with this name or slug already exists."}
 
     invalidate_public_communities_cache()

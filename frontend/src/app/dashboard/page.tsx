@@ -27,6 +27,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { BrandMark } from "@/components/BrandMark";
 import { DashboardPendingApprovals } from "@/components/DashboardPendingApprovals";
 import { MobileHeader } from "@/components/MobileHeader";
+import { NotificationBell, refreshNotifications } from "@/components/NotificationBell";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
   ApiError,
@@ -252,6 +253,7 @@ export default function DashboardPage() {
           setManagedEvents(refreshed);
         });
       }
+      void refreshNotifications({ force: true });
     } catch (err) {
       setApprovalError(
         err instanceof ApiError
@@ -272,19 +274,7 @@ export default function DashboardPage() {
           leading={<BrandMark showLocation={false} href="/dashboard" />}
           rightAction={
             !signedOut ? (
-              <Link
-                href="/certificates"
-                aria-label="Certificates"
-                className="glass-mobile-pill-btn relative w-9 h-9 rounded-full flex items-center justify-center text-on-surface shrink-0 active:scale-95 transition-transform touch-manipulation"
-              >
-                <Award className="w-[18px] h-[18px]" aria-hidden="true" />
-                {certificatesReadyCount > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-2 right-2.5 w-2 h-2 rounded-full bg-[#2563EB] ring-2 ring-white"
-                  />
-                )}
-              </Link>
+              <NotificationBell pendingApprovals={pendingApprovals} />
             ) : undefined
           }
         />
@@ -301,13 +291,20 @@ export default function DashboardPage() {
             </p>
           </header>
 
-          <header className="hidden md:flex flex-col gap-1">
-            <h1 className="font-headline text-headline-lg text-on-surface">Dashboard</h1>
-            <p className="font-body text-body-md text-on-surface-secondary">
-              {profile
-                ? `Welcome back, ${profile.full_name}. Here is your campus activity overview.`
-                : "Overview of your registrations, entry passes, certificates, and managed events."}
-            </p>
+          <header className="hidden md:flex items-start justify-between gap-4">
+            <div className="flex flex-col gap-1 min-w-0">
+              <h1 className="font-headline text-headline-lg text-on-surface">Dashboard</h1>
+              <p className="font-body text-body-md text-on-surface-secondary">
+                {profile
+                  ? `Welcome back, ${profile.full_name}. Here is your campus activity overview.`
+                  : "Overview of your registrations, entry passes, certificates, and managed events."}
+              </p>
+            </div>
+            {!signedOut && (
+              <div className="shrink-0 pt-0.5">
+                <NotificationBell pendingApprovals={pendingApprovals} />
+              </div>
+            )}
           </header>
 
         {error && (

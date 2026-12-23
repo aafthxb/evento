@@ -82,6 +82,13 @@ class RegistrationStatus(models.TextChoices):
     ATTENDED = "attended", "Attended"
 
 
+class NotificationKind(models.TextChoices):
+    EVENT_APPROVED = "event_approved", "Event Approved"
+    EVENT_REJECTED = "event_rejected", "Event Rejected"
+    EVENT_PENDING_APPROVAL = "event_pending_approval", "Event Pending Approval"
+    GENERAL = "general", "General"
+
+
 class ProfileManager(BaseUserManager):
     """Custom manager using email as the unique login identifier."""
 
@@ -154,10 +161,21 @@ class Community(models.Model):
         db_table = "communities"
         ordering = ["kind", "name"]
         verbose_name_plural = "communities"
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="uniq_community_name_ci",
+            ),
+            models.UniqueConstraint(
+                Lower("slug"),
+                name="uniq_community_slug_ci",
+            ),
+        ]
 
     def save(self, *args, **kwargs):
-        if not self.slug:
-            self.slug = slugify(self.name)
+        if self.name:
+            self.name = self.name.strip()
+        self.slug = slugify(self.slug) if self.slug else slugify(self.name)
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:
@@ -727,3 +745,44 @@ class AuditLog(models.Model):
     def __str__(self) -> str:
         actor_label = self.actor.email if self.actor_id else "system"
         return f"{self.action} by {actor_label} on {self.target_type}:{self.target_label or self.target_id}"
+
+
+class Notification(models.Model):
+    """User-targeted in-app notifications for approvals and campus activity."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    recipient = models.ForeignKey(
+        Profile,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        db_index=True,
+    )
+    title = models.CharField(max_length=160)
+    message = models.TextField()
+    kind = models.CharField(
+        max_length=32,
+        choices=NotificationKind.choices,
+        default=NotificationKind.GENERAL,
+        db_index=True,
+    )
+    link = models.CharField(max_length=300, blank=True, default="")
+    is_read = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "notifications"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["recipient", "-created_at"],
+                name="idx_notif_recipient_created",
+            ),
+            models.Index(
+                fields=["recipient", "is_read"],
+                name="idx_notif_recipient_read",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        status_label = "read" if self.is_read else "unread"
+        return f"{self.recipient.email}: {self.title} ({status_label})"

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import {
   ArrowRightLeft,
   Building2,
@@ -24,9 +25,22 @@ import { invalidateMemoryCache } from "@/lib/memoryCache";
 import { canManageCommunities } from "@/lib/permissions";
 import { useCommunitiesDirectory } from "@/lib/useCommunitiesDirectory";
 
+function slugifyCommunity(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, "")
+    .trim()
+    .replace(/[-\s_]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function CommunitiesManager() {
+  const router = useRouter();
   const { user, authLoading } = useAuth();
-  const { communities, loading, error, reload } = useCommunitiesDirectory();
+  const { communities, loading, error, reload, upsertCommunity } =
+    useCommunitiesDirectory();
 
   const [kindFilter, setKindFilter] = useState<"all" | CommunityKind>("all");
   const [page, setPage] = useState(1);
@@ -59,6 +73,30 @@ export function CommunitiesManager() {
         : communities.filter((c) => c.kind === kindFilter),
     [communities, kindFilter]
   );
+
+  const trimmedName = formName.trim();
+  const trimmedSlug = formSlug.trim();
+  const effectiveSlug = useMemo(
+    () =>
+      trimmedSlug ? slugifyCommunity(trimmedSlug) : slugifyCommunity(trimmedName),
+    [trimmedName, trimmedSlug]
+  );
+
+  const { nameConflict, slugConflict } = useMemo(() => {
+    const others = communities.filter((c) => !editing || c.id !== editing.id);
+    const normalizedName = trimmedName.toLowerCase();
+    const normalizedSlug = effectiveSlug.toLowerCase();
+    return {
+      nameConflict: normalizedName
+        ? others.find((c) => c.name.trim().toLowerCase() === normalizedName) ?? null
+        : null,
+      slugConflict: normalizedSlug
+        ? others.find((c) => c.slug.trim().toLowerCase() === normalizedSlug) ?? null
+        : null,
+    };
+  }, [communities, editing, trimmedName, effectiveSlug]);
+
+  const hasConflict = Boolean(nameConflict || slugConflict);
 
   const totalPages = Math.max(1, Math.ceil(visibleCommunities.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -98,40 +136,40 @@ export function CommunitiesManager() {
 
   const handleSaveCommunity = async (e: FormEvent) => {
     e.preventDefault();
-    const savedName = formName.trim();
+    if (!trimmedName || !effectiveSlug || hasConflict) return;
+    const savedName = trimmedName;
     const savedKind = formKind;
     setSaving(true);
     setModalError(null);
     setNotice(null);
     try {
-      if (editing) {
-        await communitiesApi.update(editing.id, {
-          name: savedName,
-          slug: formSlug.trim() || undefined,
-          kind: savedKind,
-          description: formDesc.trim(),
-          is_active: formActive,
-        });
-        setNotice(`Updated ${savedName}.`);
-      } else {
-        await communitiesApi.create({
-          name: savedName,
-          slug: formSlug.trim() || undefined,
-          kind: savedKind,
-          description: formDesc.trim(),
-          is_active: formActive,
-        });
-        setNotice(`Created ${savedName}.`);
-      }
+      const saved = editing
+        ? await communitiesApi.update(editing.id, {
+            name: savedName,
+            slug: trimmedSlug,
+            kind: savedKind,
+            description: formDesc.trim(),
+            is_active: formActive,
+          })
+        : await communitiesApi.create({
+            name: savedName,
+            slug: trimmedSlug || undefined,
+            kind: savedKind,
+            description: formDesc.trim(),
+            is_active: formActive,
+          });
+      setNotice(editing ? `Updated ${saved.name}.` : `Created ${saved.name}.`);
       invalidateMemoryCache(CACHE_KEYS.communities("?active_only=false"));
+      upsertCommunity(saved);
       setEditorOpen(false);
       setModalError(null);
-      if (kindFilter !== "all" && kindFilter !== savedKind) {
-        setKindFilter(savedKind);
+      if (kindFilter !== "all" && kindFilter !== saved.kind) {
+        setKindFilter(saved.kind);
         setPage(1);
       } else if (!editing) {
         setPage(1);
       }
+      router.refresh();
       await reload(true);
     } catch (err) {
       setModalError(err instanceof ApiError ? err.message : "Failed to save community.");
@@ -154,16 +192,18 @@ export function CommunitiesManager() {
               .map((s) => s.trim())
               .filter(Boolean)
           : [];
-      await communitiesApi.assignLeadership(handoverTarget.id, {
+      const saved = await communitiesApi.assignLeadership(handoverTarget.id, {
         coordinator_email: coordEmail.trim() || null,
         lead_emails: leadEmails,
       });
       invalidateMemoryCache(CACHE_KEYS.communities("?active_only=false"));
-      setNotice(`Leadership handed over for ${handoverTarget.name}.`);
+      upsertCommunity(saved);
+      setNotice(`Leadership handed over for ${saved.name}.`);
       setHandoverTarget(null);
       setHandoverError(null);
       setCoordEmail("");
       setLeadEmailsText("");
+      router.refresh();
       await reload(true);
     } catch (err) {
       setHandoverError(
@@ -384,12 +424,20 @@ export function CommunitiesManager() {
             <input
               required
               value={formName}
+              aria-invalid={Boolean(nameConflict)}
               onChange={(e) => {
                 setFormName(e.target.value);
                 if (modalError) setModalError(null);
               }}
-              className="h-10 px-3 rounded glass-input font-body text-body-sm"
+              className={`h-10 px-3 rounded glass-input font-body text-body-sm ${
+                nameConflict ? "border-status-danger focus:ring-status-danger" : ""
+              }`}
             />
+            {nameConflict && (
+              <p role="alert" className="font-body text-[12px] text-status-danger">
+                Name already used by &ldquo;{nameConflict.name}&rdquo;.
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1">
@@ -410,13 +458,28 @@ export function CommunitiesManager() {
               <label className="font-label text-label-sm text-on-surface">Slug</label>
               <input
                 value={formSlug}
+                aria-invalid={Boolean(slugConflict)}
                 onChange={(e) => {
                   setFormSlug(e.target.value);
                   if (modalError) setModalError(null);
                 }}
                 placeholder="auto-generated"
-                className="h-10 px-3 rounded glass-input font-mono text-mono-sm"
+                className={`h-10 px-3 rounded glass-input font-mono text-mono-sm ${
+                  slugConflict ? "border-status-danger focus:ring-status-danger" : ""
+                }`}
               />
+              {slugConflict ? (
+                <p role="alert" className="font-body text-[12px] text-status-danger">
+                  Slug <code className="font-mono">{effectiveSlug}</code> already used by &ldquo;{slugConflict.name}&rdquo;.
+                </p>
+              ) : (
+                trimmedSlug === "" &&
+                effectiveSlug && (
+                  <p className="font-body text-[11.5px] text-on-surface-muted truncate">
+                    URL slug: <code className="font-mono">{effectiveSlug}</code>
+                  </p>
+                )
+              )}
             </div>
           </div>
           <div className="flex flex-col gap-1">
@@ -461,7 +524,7 @@ export function CommunitiesManager() {
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !trimmedName || !effectiveSlug || hasConflict}
               className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
             >
               {saving ? "Saving..." : "Save"}

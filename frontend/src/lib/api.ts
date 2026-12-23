@@ -394,7 +394,11 @@ export const communitiesApi = {
     const suffix = query.toString() ? `?${query.toString()}` : "";
     return swrFetch(
       CACHE_KEYS.communities(suffix),
-      () => apiRequest<Community[]>(`/communities/${suffix}`, { method: "GET" }),
+      () =>
+        apiRequest<Community[]>(`/communities/${suffix}`, {
+          method: "GET",
+          cache: swr?.force ? "no-store" : undefined,
+        }),
       swr
     );
   },
@@ -1872,5 +1876,64 @@ export const accountsApi = {
     const formData = new FormData();
     formData.append("file", file);
     return uploadMultipart<BulkImportResponse>("/accounts/bulk-import", formData);
+  },
+};
+
+export type NotificationKind =
+  | "event_approved"
+  | "event_rejected"
+  | "event_pending_approval"
+  | "general";
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  kind: NotificationKind;
+  link: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[];
+  unread_count: number;
+}
+
+export interface NotificationReadAllResponse {
+  marked_count: number;
+  unread_count: number;
+}
+
+export const notificationsApi = {
+  async list(limit = 20): Promise<NotificationListResponse> {
+    const safeLimit = Math.min(50, Math.max(1, limit));
+    return apiRequest<NotificationListResponse>(
+      `/notifications?limit=${encodeURIComponent(String(safeLimit))}`,
+      {
+        method: "GET",
+        auth: true,
+        cache: "no-store",
+      }
+    );
+  },
+
+  async markRead(notificationId: string): Promise<NotificationItem> {
+    return apiRequest<NotificationItem>(
+      `/notifications/${encodeURIComponent(notificationId)}/read`,
+      {
+        method: "POST",
+        auth: true,
+        cache: "no-store",
+      }
+    );
+  },
+
+  async markAllRead(): Promise<NotificationReadAllResponse> {
+    return apiRequest<NotificationReadAllResponse>("/notifications/read-all", {
+      method: "POST",
+      auth: true,
+      cache: "no-store",
+    });
   },
 };

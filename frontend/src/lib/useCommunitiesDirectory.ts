@@ -1,12 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CACHE_KEYS, communitiesApi, type Community } from "@/lib/api";
-import { readMemoryCache } from "@/lib/memoryCache";
+import { readMemoryCache, writeMemoryCache } from "@/lib/memoryCache";
 
 export interface UseCommunitiesDirectoryOptions {
   enabled?: boolean;
+}
+
+const COMMUNITIES_CACHE_KEY = CACHE_KEYS.communities("?active_only=false");
+
+function sortCommunities(list: Community[]): Community[] {
+  return [...list].sort((a, b) => {
+    const kindCmp = a.kind.localeCompare(b.kind);
+    if (kindCmp !== 0) return kindCmp;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  });
 }
 
 export function useCommunitiesDirectory(
@@ -16,20 +26,35 @@ export function useCommunitiesDirectory(
   const [communities, setCommunities] = useState<Community[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
+  const hasDataRef = useRef(false);
+
+  const upsertCommunity = useCallback((updated: Community) => {
+    setCommunities((prev) => {
+      const exists = prev.some((c) => c.id === updated.id);
+      const next = sortCommunities(
+        exists
+          ? prev.map((c) => (c.id === updated.id ? updated : c))
+          : [...prev, updated]
+      );
+      hasDataRef.current = true;
+      writeMemoryCache(COMMUNITIES_CACHE_KEY, next);
+      return next;
+    });
+  }, []);
 
   const reload = useCallback(async (force = false) => {
-    const cached = !force
-      ? readMemoryCache<Community[]>(CACHE_KEYS.communities("?active_only=false"))
-      : null;
+    const cached = !force ? readMemoryCache<Community[]>(COMMUNITIES_CACHE_KEY) : null;
     if (cached) {
+      hasDataRef.current = true;
       setCommunities(cached.data);
       setLoading(false);
-    } else {
+    } else if (!force || !hasDataRef.current) {
       setLoading(true);
     }
     setError(null);
     try {
       const list = await communitiesApi.list({ activeOnly: false }, { force });
+      hasDataRef.current = true;
       setCommunities(list);
     } catch {
       setError("Could not load communities. Verify the Django API is running.");
@@ -52,5 +77,6 @@ export function useCommunitiesDirectory(
     error,
     setError,
     reload,
+    upsertCommunity,
   };
 }

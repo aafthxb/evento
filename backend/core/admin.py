@@ -10,6 +10,7 @@ from core.models import (
     EventReport,
     EventTicket,
     EventUpiAccount,
+    Notification,
     Profile,
     Registration,
     Role,
@@ -112,3 +113,10 @@ class AuditLogAdmin(admin.ModelAdmin):
     list_filter = ("action", "target_type")
     search_fields = ("actor__email", "actor__full_name", "action", "target_label", "target_id")
     readonly_fields = ("id", "actor", "action", "target_type", "target_id", "target_label", "metadata", "created_at")
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "recipient", "kind", "title", "is_read")
+    list_filter = ("kind", "is_read")
+    search_fields = ("recipient__email", "recipient__full_name", "title", "message")

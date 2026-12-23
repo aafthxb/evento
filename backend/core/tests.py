@@ -23,6 +23,8 @@ from core.models import (
     EventStatus,
     EventTicket,
     EventUpiAccount,
+    Notification,
+    NotificationKind,
     Profile,
     ProgramLevel,
     Registration,
@@ -4691,3 +4693,339 @@ class HierarchicalAccountProvisioningTests(TestCase):
         self.assertEqual(adm_report["failed_count"], 1)
         self.assertEqual(adm_report["results"][0]["status"], "created")
         self.assertEqual(adm_report["results"][1]["status"], "failed")
+
+
+class NotificationTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.bca = Community.objects.get(slug="bca")
+
+        self.hod_bca = Profile.objects.create_user(
+            email="notif.hod@example.com",
+            password="StrongPassword123!",
+            full_name="BCA HOD",
+            base_role=BaseRole.HOD,
+        )
+        hod_role = Role.objects.get(slug="hod")
+        UserRole.objects.create(
+            user=self.hod_bca,
+            role=hod_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.bca.id,
+        )
+
+        self.teacher = Profile.objects.create_user(
+            email="notif.teacher@example.com",
+            password="StrongPassword123!",
+            full_name="Faculty Creator",
+            base_role=BaseRole.TEACHER,
+        )
+        self.other_user = Profile.objects.create_user(
+            email="notif.other@example.com",
+            password="StrongPassword123!",
+            full_name="Other User",
+            base_role=BaseRole.STUDENT,
+        )
+
+        now = timezone.now()
+        self.pending_event = Event.objects.create(
+            slug="notif-tech-talk",
+            title="Tech Talk",
+            start_at=now + timedelta(days=3),
+            end_at=now + timedelta(days=3, hours=2),
+            community=self.bca,
+            status=EventStatus.PENDING_APPROVAL,
+            approver=self.hod_bca,
+            created_by=self.teacher,
+        )
+
+    def _auth_header(self, email: str, password: str = "StrongPassword123!") -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return {"HTTP_AUTHORIZATION": f"Bearer {res.json()['access']}"}
+
+    def test_event_approval_creates_notification(self):
+        hod_hdr = self._auth_header(self.hod_bca.email)
+        teacher_hdr = self._auth_header(self.teacher.email)
+
+        res = self.client.post(
+            f"/api/events/{self.pending_event.id}/status",
+            data=json.dumps({"action": "approve"}),
+            content_type="application/json",
+            **hod_hdr,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+
+        notif = Notification.objects.get(recipient=self.teacher)
+        self.assertEqual(notif.kind, NotificationKind.EVENT_APPROVED)
+        self.assertEqual(notif.title, "Event Approved")
+        self.assertFalse(notif.is_read)
+        self.assertEqual(notif.link, f"/manage/{self.pending_event.slug}")
+        self.assertIn("Tech Talk", notif.message)
+
+        list_res = self.client.get("/api/notifications", **teacher_hdr)
+        self.assertEqual(list_res.status_code, 200, list_res.content)
+        body = list_res.json()
+        self.assertEqual(body["unread_count"], 1)
+        self.assertEqual(len(body["items"]), 1)
+        self.assertEqual(body["items"][0]["id"], str(notif.id))
+        self.assertEqual(body["items"][0]["kind"], "event_approved")
+
+    def test_event_rejection_creates_notification_with_and_without_reason(self):
+        hod_hdr = self._auth_header(self.hod_bca.email)
+
+        # Rejection WITH reason
+        res = self.client.post(
+            f"/api/events/{self.pending_event.id}/status",
+            data=json.dumps(
+                {"action": "reject", "approval_notes": "Clarify venue capacity."}
+            ),
+            content_type="application/json",
+            **hod_hdr,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+
+        notif_with_reason = Notification.objects.get(recipient=self.teacher)
+        self.assertEqual(notif_with_reason.kind, NotificationKind.EVENT_REJECTED)
+        self.assertEqual(notif_with_reason.title, "Event Rejected")
+        self.assertFalse(notif_with_reason.is_read)
+        self.assertEqual(notif_with_reason.link, f"/manage/{self.pending_event.slug}")
+        self.assertIn("Clarify venue capacity.", notif_with_reason.message)
+
+        # Rejection WITHOUT reason
+        res2 = self.client.post(
+            f"/api/events/{self.pending_event.id}/status",
+            data=json.dumps({"action": "reject", "approval_notes": ""}),
+            content_type="application/json",
+            **hod_hdr,
+        )
+        self.assertEqual(res2.status_code, 200, res2.content)
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                kind=NotificationKind.EVENT_REJECTED,
+            ).count(),
+            2,
+        )
+        latest = Notification.objects.filter(recipient=self.teacher).order_by("-created_at").first()
+        self.assertIsNotNone(latest)
+        self.assertIn("Tech Talk", latest.message)
+        self.assertEqual(latest.link, f"/manage/{self.pending_event.slug}")
+
+    def test_mark_notifications_read_and_recipient_ownership(self):
+        unauth = self.client.get("/api/notifications")
+        self.assertEqual(unauth.status_code, 401)
+
+        n1 = Notification.objects.create(
+            recipient=self.teacher,
+            title="First",
+            message="First message",
+            kind=NotificationKind.GENERAL,
+            link="/dashboard",
+        )
+        n2 = Notification.objects.create(
+            recipient=self.teacher,
+            title="Second",
+            message="Second message",
+            kind=NotificationKind.EVENT_APPROVED,
+            link="/manage/notif-tech-talk",
+        )
+        other_notif = Notification.objects.create(
+            recipient=self.other_user,
+            title="Other",
+            message="Other user message",
+            kind=NotificationKind.GENERAL,
+            link="/dashboard",
+        )
+
+        teacher_hdr = self._auth_header(self.teacher.email)
+        other_hdr = self._auth_header(self.other_user.email)
+
+        # Other user cannot mark teacher's notification as read
+        forbidden_res = self.client.post(
+            f"/api/notifications/{n1.id}/read",
+            **other_hdr,
+        )
+        self.assertEqual(forbidden_res.status_code, 404)
+        n1.refresh_from_db()
+        self.assertFalse(n1.is_read)
+
+        # Owner marks one notification as read
+        read_res = self.client.post(
+            f"/api/notifications/{n1.id}/read",
+            **teacher_hdr,
+        )
+        self.assertEqual(read_res.status_code, 200, read_res.content)
+        self.assertTrue(read_res.json()["is_read"])
+
+        list_after_one = self.client.get("/api/notifications", **teacher_hdr).json()
+        self.assertEqual(list_after_one["unread_count"], 1)
+
+        # Owner marks all remaining as read
+        read_all_res = self.client.post("/api/notifications/read-all", **teacher_hdr)
+        self.assertEqual(read_all_res.status_code, 200, read_all_res.content)
+        self.assertEqual(read_all_res.json()["marked_count"], 1)
+        self.assertEqual(read_all_res.json()["unread_count"], 0)
+
+        n1.refresh_from_db()
+        n2.refresh_from_db()
+        other_notif.refresh_from_db()
+        self.assertTrue(n1.is_read)
+        self.assertTrue(n2.is_read)
+        self.assertFalse(other_notif.is_read)
+
+
+class CommunityUniquenessTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.admin = Profile.objects.create_superuser(
+            email="comm.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Comm Admin",
+        )
+        login_res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps(
+                {"email": self.admin.email, "password": "StrongPassword123!"}
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(login_res.status_code, 200, login_res.content)
+        self.admin_hdr = {"HTTP_AUTHORIZATION": f"Bearer {login_res.json()['access']}"}
+        self.bca = Community.objects.get(slug="bca")
+        self.tech_club = Community.objects.create(
+            name="Tech Club",
+            slug="tech-club",
+            kind=CommunityKind.CLUB,
+        )
+
+    def test_duplicate_name_case_insensitive_on_create(self):
+        res = self.client.post(
+            "/api/communities/",
+            data=json.dumps(
+                {
+                    "name": "  bca  ",
+                    "slug": "bca-alt",
+                    "kind": "department",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(res.status_code, 409, res.content)
+        self.assertIn("name", res.json()["detail"].lower())
+
+    def test_duplicate_explicit_slug_case_insensitive_on_create(self):
+        res = self.client.post(
+            "/api/communities/",
+            data=json.dumps(
+                {
+                    "name": "Computer Apps Unique",
+                    "slug": "BCA",
+                    "kind": "department",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(res.status_code, 409, res.content)
+        self.assertIn("slug", res.json()["detail"].lower())
+
+    def test_duplicate_auto_generated_slug_on_create(self):
+        res = self.client.post(
+            "/api/communities/",
+            data=json.dumps(
+                {
+                    "name": "Tech-Club",
+                    "slug": "",
+                    "kind": "club",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(res.status_code, 409, res.content)
+        self.assertIn("slug", res.json()["detail"].lower())
+
+    def test_duplicate_name_and_slug_on_edit(self):
+        dup_name = self.client.patch(
+            f"/api/communities/{self.tech_club.id}",
+            data=json.dumps({"name": "  BCA  "}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(dup_name.status_code, 409, dup_name.content)
+        self.assertIn("name", dup_name.json()["detail"].lower())
+
+        dup_slug = self.client.patch(
+            f"/api/communities/{self.tech_club.id}",
+            data=json.dumps({"slug": "BCA"}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(dup_slug.status_code, 409, dup_slug.content)
+        self.assertIn("slug", dup_slug.json()["detail"].lower())
+
+        dup_auto_slug = self.client.patch(
+            f"/api/communities/{self.tech_club.id}",
+            data=json.dumps({"name": "B C A", "slug": ""}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(dup_auto_slug.status_code, 200, dup_auto_slug.content)
+
+        dup_auto_slug_conflict = self.client.patch(
+            f"/api/communities/{self.tech_club.id}",
+            data=json.dumps({"name": "BCA!", "slug": ""}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(dup_auto_slug_conflict.status_code, 409, dup_auto_slug_conflict.content)
+        # Either name or slug conflict is expected for "BCA!"
+        self.assertTrue(
+            "name" in dup_auto_slug_conflict.json()["detail"].lower()
+            or "slug" in dup_auto_slug_conflict.json()["detail"].lower()
+        )
+
+        # Distinct name whose auto-generated slug matches existing "b-c-a"
+        other = Community.objects.create(
+            name="Robotics Club",
+            slug="robotics-club",
+            kind=CommunityKind.CLUB,
+        )
+        dup_blank_slug = self.client.patch(
+            f"/api/communities/{other.id}",
+            data=json.dumps({"name": "B-C-A", "slug": ""}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(dup_blank_slug.status_code, 409, dup_blank_slug.content)
+        self.assertIn("slug", dup_blank_slug.json()["detail"].lower())
+
+    def test_edit_without_self_conflict(self):
+        res = self.client.patch(
+            f"/api/communities/{self.bca.id}",
+            data=json.dumps(
+                {
+                    "name": "bca",
+                    "slug": "BCA",
+                    "description": "Updated department description",
+                    "is_active": True,
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertEqual(body["name"], "bca")
+        self.assertEqual(body["slug"], "bca")
+        self.assertEqual(body["description"], "Updated department description")

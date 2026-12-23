@@ -1,0 +1,523 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Bell,
+  CheckCheck,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Loader2,
+  X,
+  XCircle,
+} from "lucide-react";
+
+import { useAuth } from "@/components/AuthProvider";
+import {
+  ApiError,
+  AUTH_CLEARED_EVENT,
+  getAccessToken,
+  notificationsApi,
+  type EventSummary,
+  type NotificationItem,
+  type NotificationKind,
+} from "@/lib/api";
+
+interface NotificationStoreState {
+  items: NotificationItem[];
+  unreadCount: number;
+  loading: boolean;
+  hasLoaded: boolean;
+  error: string | null;
+}
+
+const INITIAL_STATE: NotificationStoreState = {
+  items: [],
+  unreadCount: 0,
+  loading: false,
+  hasLoaded: false,
+  error: null,
+};
+
+let storeState: NotificationStoreState = { ...INITIAL_STATE };
+let inFlightFetch: Promise<void> | null = null;
+let authListenerAttached = false;
+const listeners = new Set<() => void>();
+
+function emitStore() {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function resetStore() {
+  storeState = { ...INITIAL_STATE };
+  inFlightFetch = null;
+  emitStore();
+}
+
+function ensureAuthListener() {
+  if (authListenerAttached || typeof window === "undefined") return;
+  authListenerAttached = true;
+  window.addEventListener(AUTH_CLEARED_EVENT, resetStore);
+}
+
+export function refreshNotifications(options?: { force?: boolean }): Promise<void> {
+  if (!getAccessToken()) {
+    resetStore();
+    return Promise.resolve();
+  }
+  if (inFlightFetch && !options?.force) {
+    return inFlightFetch;
+  }
+
+  storeState = {
+    ...storeState,
+    loading: !storeState.hasLoaded,
+    error: null,
+  };
+  emitStore();
+
+  const request = notificationsApi
+    .list(20)
+    .then((res) => {
+      if (!getAccessToken()) {
+        resetStore();
+        return;
+      }
+      storeState = {
+        items: res.items,
+        unreadCount: res.unread_count,
+        loading: false,
+        hasLoaded: true,
+        error: null,
+      };
+      emitStore();
+    })
+    .catch((err) => {
+      if (err instanceof ApiError && err.status === 401) {
+        resetStore();
+        return;
+      }
+      storeState = {
+        ...storeState,
+        loading: false,
+        hasLoaded: true,
+        error: err instanceof ApiError ? err.message : "Could not load notifications.",
+      };
+      emitStore();
+    })
+    .finally(() => {
+      if (inFlightFetch === request) {
+        inFlightFetch = null;
+      }
+    });
+
+  inFlightFetch = request;
+  return request;
+}
+
+function formatRelativeTime(iso: string): string {
+  const timestamp = new Date(iso).getTime();
+  if (Number.isNaN(timestamp)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (diffSec < 60) return "Just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return new Date(iso).toLocaleDateString("en-IN", {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function KindIcon({ kind }: { kind: NotificationKind }) {
+  switch (kind) {
+    case "event_approved":
+      return (
+        <span className="w-8 h-8 rounded-full bg-emerald-500/12 text-emerald-700 flex items-center justify-center shrink-0">
+          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+        </span>
+      );
+    case "event_rejected":
+      return (
+        <span className="w-8 h-8 rounded-full bg-rose-500/12 text-rose-700 flex items-center justify-center shrink-0">
+          <XCircle className="w-4 h-4" aria-hidden="true" />
+        </span>
+      );
+    case "event_pending_approval":
+      return (
+        <span className="w-8 h-8 rounded-full bg-amber-500/12 text-amber-700 flex items-center justify-center shrink-0">
+          <Clock className="w-4 h-4" aria-hidden="true" />
+        </span>
+      );
+    default:
+      return (
+        <span className="w-8 h-8 rounded-full bg-[#1D4ED8]/10 text-primary flex items-center justify-center shrink-0">
+          <Bell className="w-4 h-4" aria-hidden="true" />
+        </span>
+      );
+  }
+}
+
+export interface NotificationBellProps {
+  pendingApprovals?: EventSummary[];
+  className?: string;
+}
+
+export function NotificationBell({
+  pendingApprovals = [],
+  className = "",
+}: NotificationBellProps) {
+  const router = useRouter();
+  const { user, authLoading } = useAuth();
+  const [snapshot, setSnapshot] = useState<NotificationStoreState>(storeState);
+  const [open, setOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
+  const triggerWrapRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    ensureAuthListener();
+    const listener = () => setSnapshot(storeState);
+    listeners.add(listener);
+    listener();
+    return () => {
+      listeners.delete(listener);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user || !getAccessToken()) {
+      resetStore();
+      setOpen(false);
+      return;
+    }
+    if (!storeState.hasLoaded && !inFlightFetch) {
+      void refreshNotifications();
+    }
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    };
+
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (triggerWrapRef.current?.contains(target)) return;
+      if (panelRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("touchstart", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("touchstart", handlePointerDown);
+    };
+  }, [open]);
+
+  const extraPendingCount = useMemo(() => {
+    if (pendingApprovals.length === 0) return 0;
+    const unreadPendingLinks = new Set(
+      snapshot.items
+        .filter((item) => !item.is_read && item.kind === "event_pending_approval")
+        .map((item) => item.link)
+    );
+    return pendingApprovals.filter(
+      (ev) => !unreadPendingLinks.has(`/manage/${ev.slug}`)
+    ).length;
+  }, [pendingApprovals, snapshot.items]);
+
+  const badgeCount = snapshot.unreadCount + extraPendingCount;
+
+  const toggleOpen = useCallback(() => {
+    setOpen((prev) => {
+      const next = !prev;
+      if (next && getAccessToken()) {
+        void refreshNotifications();
+      }
+      return next;
+    });
+  }, []);
+
+  const handleMarkAllRead = useCallback(async () => {
+    if (markingAll || storeState.unreadCount === 0) return;
+    setMarkingAll(true);
+    const prevState = storeState;
+    storeState = {
+      ...storeState,
+      items: storeState.items.map((item) => ({ ...item, is_read: true })),
+      unreadCount: 0,
+      error: null,
+    };
+    emitStore();
+    try {
+      await notificationsApi.markAllRead();
+    } catch {
+      storeState = prevState;
+      emitStore();
+    } finally {
+      setMarkingAll(false);
+    }
+  }, [markingAll]);
+
+  const handleNotificationClick = useCallback(
+    async (item: NotificationItem) => {
+      if (!item.is_read) {
+        const prevState = storeState;
+        storeState = {
+          ...storeState,
+          items: storeState.items.map((n) =>
+            n.id === item.id ? { ...n, is_read: true } : n
+          ),
+          unreadCount: Math.max(0, storeState.unreadCount - 1),
+        };
+        emitStore();
+        try {
+          await notificationsApi.markRead(item.id);
+        } catch {
+          storeState = prevState;
+          emitStore();
+        }
+      }
+      setOpen(false);
+      if (item.link && item.link.startsWith("/")) {
+        router.push(item.link);
+      }
+    },
+    [router]
+  );
+
+  const hasContent = snapshot.items.length > 0 || pendingApprovals.length > 0;
+
+  const panelBody = (
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label="Notifications"
+      className={
+        isMobile
+          ? "fixed left-3 right-3 top-[calc(env(safe-area-inset-top)+4rem)] z-[101] max-h-[75vh] glass-modal rounded-[22px] overflow-hidden flex flex-col whitespace-normal animate-modal-pop"
+          : "absolute right-0 top-full mt-2 z-50 w-[380px] max-w-[calc(100vw-2rem)] max-h-[min(75vh,520px)] glass-modal rounded-2xl overflow-hidden flex flex-col whitespace-normal animate-modal-pop origin-top-right"
+      }
+    >
+      <div className="px-4 py-3 border-b border-white/60 bg-white/40 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="font-headline text-[15px] font-bold text-on-surface truncate">
+            Notifications
+          </h2>
+          {snapshot.unreadCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-primary-container text-primary font-label text-[11px] font-semibold tabular-nums shrink-0">
+              {snapshot.unreadCount} new
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {snapshot.unreadCount > 0 && (
+            <button
+              type="button"
+              disabled={markingAll}
+              onClick={() => void handleMarkAllRead()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-semibold text-primary hover:bg-primary-container/70 disabled:opacity-60 transition-colors whitespace-nowrap"
+            >
+              {markingAll ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>Mark all read</span>
+            </button>
+          )}
+          {isMobile && (
+            <button
+              type="button"
+              aria-label="Close notifications"
+              onClick={() => setOpen(false)}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-slate-900/5 transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="overflow-y-auto overscroll-contain flex-1">
+        {snapshot.error && (
+          <div className="m-3 px-3 py-2 rounded-xl bg-status-danger-bg border border-status-danger/20 text-status-danger text-[12.5px] flex items-center justify-between gap-2">
+            <span className="leading-snug">{snapshot.error}</span>
+            <button
+              type="button"
+              onClick={() => void refreshNotifications({ force: true })}
+              className="font-semibold underline shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {snapshot.loading && !hasContent ? (
+          <div className="p-4 flex flex-col gap-3" aria-busy="true">
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <div key={idx} className="flex items-start gap-3">
+                <div className="w-8 h-8 rounded-full skeleton-shimmer shrink-0" />
+                <div className="flex-1 flex flex-col gap-2 pt-0.5">
+                  <div className="h-3.5 w-32 rounded skeleton-shimmer" />
+                  <div className="h-3 w-full rounded skeleton-shimmer" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : !hasContent ? (
+          <div className="py-10 px-6 flex flex-col items-center text-center gap-2">
+            <span className="w-11 h-11 rounded-full bg-primary-container/80 text-primary flex items-center justify-center">
+              <Bell className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <p className="font-headline text-[14.5px] font-semibold text-on-surface">
+              You&apos;re all caught up
+            </p>
+            <p className="font-body text-[12.5px] text-on-surface-muted max-w-[230px] leading-snug">
+              Event approval decisions and campus updates will appear here.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-white/60">
+            {pendingApprovals.length > 0 && (
+              <div className="bg-amber-50/55">
+                <div className="px-4 pt-2.5 pb-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+                    Pending Approvals
+                  </span>
+                  <span className="text-[11px] font-semibold text-amber-800 tabular-nums">
+                    {pendingApprovals.length}
+                  </span>
+                </div>
+                {pendingApprovals.slice(0, 4).map((ev) => (
+                  <Link
+                    key={ev.id}
+                    href={`/manage/${ev.slug}`}
+                    onClick={() => setOpen(false)}
+                    className="flex items-start gap-3 px-4 py-2.5 hover:bg-amber-100/50 transition-colors"
+                  >
+                    <span className="w-8 h-8 rounded-full bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                      <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-headline text-[13px] font-semibold text-on-surface truncate">
+                        {ev.title}
+                      </p>
+                      <p className="font-body text-[12px] text-on-surface-secondary truncate">
+                        {ev.community_name} · Awaiting review
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+
+            {snapshot.items.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => void handleNotificationClick(item)}
+                className={`w-full text-left flex items-start gap-3 px-4 py-3 transition-colors ${
+                  item.is_read
+                    ? "hover:bg-white/55"
+                    : "bg-blue-50/70 hover:bg-blue-50/95"
+                }`}
+              >
+                <KindIcon kind={item.kind} />
+                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-headline text-[13px] font-semibold text-on-surface truncate">
+                      {item.title}
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11px] font-medium text-on-surface-muted tabular-nums">
+                        {formatRelativeTime(item.created_at)}
+                      </span>
+                      {!item.is_read && (
+                        <span
+                          aria-label="Unread"
+                          className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0"
+                        />
+                      )}
+                    </span>
+                  </div>
+                  <p className="font-body text-[12.5px] text-on-surface-secondary leading-snug line-clamp-3 break-words">
+                    {item.message}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div ref={triggerWrapRef} className={`relative shrink-0 ${className}`}>
+      <button
+        type="button"
+        onClick={toggleOpen}
+        aria-label={
+          badgeCount > 0 ? `Notifications (${badgeCount} unread)` : "Notifications"
+        }
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className="glass-mobile-pill-btn md:glass-panel hover:border-primary/40 relative w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center text-on-surface shrink-0 active:scale-95 transition-all touch-manipulation"
+      >
+        <Bell className="w-[18px] h-[18px]" aria-hidden="true" />
+        {badgeCount > 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#2563EB] text-white text-[10px] font-bold leading-none flex items-center justify-center ring-2 ring-white tabular-nums"
+          >
+            {badgeCount > 99 ? "99+" : badgeCount}
+          </span>
+        )}
+      </button>
+
+      {open &&
+        (isMobile && typeof document !== "undefined"
+          ? createPortal(
+              <>
+                <div
+                  aria-hidden="true"
+                  onClick={() => setOpen(false)}
+                  className="fixed inset-0 z-[100] bg-[#0F172A]/25 backdrop-blur-[2px] animate-backdrop-fade"
+                />
+                {panelBody}
+              </>,
+              document.body
+            )
+          : panelBody)}
+    </div>
+  );
+}

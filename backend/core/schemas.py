@@ -1137,3 +1137,35 @@ class AuditLogListOut(Schema):
     page_size: int = 25
     total_pages: int = 1
     available_actions: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Notifications
+# ---------------------------------------------------------------------------
+
+NotificationKindLiteral = Literal[
+    "event_approved",
+    "event_rejected",
+    "event_pending_approval",
+    "general",
+]
+
+
+class NotificationOut(Schema):
+    id: UUID
+    title: str
+    message: str
+    kind: NotificationKindLiteral
+    link: str = ""
+    is_read: bool
+    created_at: datetime
+
+
+class NotificationListOut(Schema):
+    items: list[NotificationOut] = Field(default_factory=list)
+    unread_count: int = 0
+
+
+class NotificationReadAllOut(Schema):
+    marked_count: int = 0
+    unread_count: int = 0
