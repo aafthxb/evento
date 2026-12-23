@@ -46,18 +46,23 @@ function ToggleRow({
   label,
   checked,
   onChange,
+  disabled = false,
 }: {
   label: string;
   checked: boolean;
   onChange: (next: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="inline-flex items-center gap-2 focus-visible:outline-none"
+      className={`inline-flex items-center gap-2 focus-visible:outline-none ${
+        disabled ? "opacity-60 cursor-not-allowed" : ""
+      }`}
     >
       <span
         className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${
@@ -78,9 +83,10 @@ function ToggleRow({
 interface EventEditorProps {
   event: EventDetail;
   onUpdated: (updated: EventDetail) => void;
+  readOnly?: boolean;
 }
 
-export function EventEditor({ event, onUpdated }: EventEditorProps) {
+export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorProps) {
   const router = useRouter();
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
@@ -327,6 +333,7 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <fieldset disabled={readOnly} className="contents">
         {/* Left Column: Media, Slug, Schedule, Venue */}
         <div className="lg:col-span-5 flex flex-col gap-5">
           {/* Banner & Logo */}
@@ -334,20 +341,24 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="font-label text-label-md text-on-surface">Event Banner (16:9)</span>
-                <input
-                  ref={bannerInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={(e) => handleLocalPreview(e.target.files?.[0], setBannerPreview)}
-                />
-                <button
-                  type="button"
-                  onClick={() => bannerInputRef.current?.click()}
-                  className="font-label text-label-sm text-primary hover:underline"
-                >
-                  Preview file
-                </button>
+                {!readOnly && (
+                  <>
+                    <input
+                      ref={bannerInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => handleLocalPreview(e.target.files?.[0], setBannerPreview)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => bannerInputRef.current?.click()}
+                      className="font-label text-label-sm text-primary hover:underline"
+                    >
+                      Preview file
+                    </button>
+                  </>
+                )}
               </div>
               <div className="relative aspect-video rounded overflow-hidden border border-border-subtle bg-surface-subtle flex items-center justify-center">
                 {bannerPreview ? (
@@ -528,6 +539,7 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                 role="radiogroup"
                 ariaLabel="Event mode"
                 value={eventMode}
+                disabled={readOnly}
                 onChange={setEventMode}
                 buttonClassName="px-2.5 py-1 min-h-[28px] font-label text-label-sm"
                 activeTextClassName="text-primary font-semibold"
@@ -608,7 +620,11 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
 
             <div className="flex flex-col gap-1.5">
               <span className="font-label text-label-md text-on-surface">About</span>
-              <RichTextEditor value={descriptionHtml} onChange={setDescriptionHtml} />
+              <RichTextEditor
+                value={descriptionHtml}
+                onChange={setDescriptionHtml}
+                readOnly={readOnly}
+              />
             </div>
 
             {/* Social & Contact Links */}
@@ -675,19 +691,21 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                   Google Drive, Photos, or YouTube links shown on the public page.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setMediaLinks((prev) => [
-                    ...prev,
-                    { label: "View Event Photos", url: "", type: "photos" },
-                  ])
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Add Link</span>
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMediaLinks((prev) => [
+                      ...prev,
+                      { label: "View Event Photos", url: "", type: "photos" },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add Link</span>
+                </button>
+              )}
             </div>
             {mediaLinks.length > 0 && (
               <div className="flex flex-col gap-2">
@@ -715,14 +733,16 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                       placeholder="https://drive.google.com/..."
                       className="col-span-7 h-9 px-2.5 rounded glass-input font-body text-body-sm"
                     />
-                    <button
-                      type="button"
-                      aria-label="Remove media link"
-                      onClick={() => setMediaLinks((prev) => prev.filter((_, i) => i !== idx))}
-                      className="col-span-1 h-9 flex items-center justify-center rounded glass-input text-status-danger"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        aria-label="Remove media link"
+                        onClick={() => setMediaLinks((prev) => prev.filter((_, i) => i !== idx))}
+                        className="col-span-1 h-9 flex items-center justify-center rounded glass-input text-status-danger"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -752,19 +772,27 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                 <ToggleRow
                   label="Waitlisting"
                   checked={enableWaitlist}
+                  disabled={readOnly}
                   onChange={setEnableWaitlist}
                 />
                 <ToggleRow
                   label="Dual-session"
                   checked={attendanceMode === "dual"}
+                  disabled={readOnly}
                   onChange={(checked) => setAttendanceMode(checked ? "dual" : "single")}
                 />
                 <ToggleRow
                   label="Close reg"
                   checked={isRegClosed}
+                  disabled={readOnly}
                   onChange={setIsRegClosed}
                 />
-                <ToggleRow label="Paid Event" checked={isPaid} onChange={setIsPaid} />
+                <ToggleRow
+                  label="Paid Event"
+                  checked={isPaid}
+                  disabled={readOnly}
+                  onChange={setIsPaid}
+                />
               </div>
             </div>
 
@@ -811,18 +839,21 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                               {t.team_size > 1 ? `Team (${t.team_size})` : "Solo"}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTier(t.id)}
-                            aria-label={`Remove ${t.name}`}
-                            className="p-1 rounded text-status-danger hover:bg-status-danger-bg"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTier(t.id)}
+                              aria-label={`Remove ${t.name}`}
+                              className="p-1 rounded text-status-danger hover:bg-status-danger-bg"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
                   )}
+                  {!readOnly && (
                   <div className="grid grid-cols-12 gap-2 items-center">
                     <input
                       type="text"
@@ -865,6 +896,7 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                       <Plus className="w-4 h-4" />
                     </button>
                   </div>
+                  )}
                 </div>
 
                 {/* Shared Multi-UPI Round-Robin Pool */}
@@ -893,18 +925,21 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                               {acc.today_count}/{acc.daily_limit} today
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveUpi(acc.id)}
-                            aria-label={`Remove ${acc.upi_id}`}
-                            className="p-1 rounded text-status-danger hover:bg-status-danger-bg"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveUpi(acc.id)}
+                              aria-label={`Remove ${acc.upi_id}`}
+                              className="p-1 rounded text-status-danger hover:bg-status-danger-bg"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
                   )}
+                  {!readOnly && (
                   <div className="grid grid-cols-12 gap-2 items-center">
                     <input
                       type="text"
@@ -937,13 +972,14 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
                       <Plus className="w-4 h-4" />
                     </button>
                   </div>
+                  )}
                 </div>
               </div>
             )}
           </section>
 
           {/* Danger Zone */}
-          {event.can_delete && (
+          {!readOnly && event.can_delete && (
             <div className="glass-panel rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
               <span className="font-body text-body-sm text-on-surface-secondary">
                 Permanently remove this event and archive registrations.
@@ -958,9 +994,11 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
             </div>
           )}
         </div>
+        </fieldset>
       </div>
 
       {/* Sticky Bottom Action Bar */}
+      {!readOnly && (
       <div className="sticky bottom-16 md:bottom-0 z-20 glass-panel rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <span className="font-body text-body-sm text-on-surface-secondary">{saveStatus}</span>
         <div className="flex items-center gap-3">
@@ -982,6 +1020,7 @@ export function EventEditor({ event, onUpdated }: EventEditorProps) {
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 }

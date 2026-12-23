@@ -18,6 +18,7 @@ import {
   CalendarCheck,
   ChevronRight,
   Plus,
+  ScrollText,
   Settings2,
   Shield,
   Users,
@@ -30,7 +31,12 @@ import { MobileHeader } from "@/components/MobileHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { CAMPUS_VENUES, formatEventStatusLabel } from "@/config/brand";
-import { canManageCommunities, canManageRoles } from "@/lib/permissions";
+import {
+  canManageCommunities,
+  canManageRoles,
+  canViewAuditLogs,
+  isAdmin,
+} from "@/lib/permissions";
 import {
   ApiError,
   CACHE_KEYS,
@@ -80,15 +86,13 @@ function canCreateInCommunity(user: Profile | null, community: Community): boole
   if (!user || !community.is_active) return false;
 
   const hasGlobalCreateAccess =
-    Boolean(user.is_superuser) ||
-    user.base_role === "admin" ||
+    isAdmin(user) ||
     user.base_role === "principal" ||
     user.permissions.includes("communities.manage") ||
-    user.permissions.includes("event.create_community") ||
     user.roles.some(
       (r) =>
         r.scope_type === "global" &&
-        (r.role_slug === "admin" || r.role_slug === "principal")
+        (r.role_slug === "admin" || r.role_slug === "super_admin" || r.role_slug === "principal")
     );
   if (hasGlobalCreateAccess) return true;
 
@@ -203,6 +207,7 @@ function ManageEventsContent() {
 
   const showCommunitiesQuickLink = canManageCommunities(currentUser);
   const showRolesQuickLink = canManageRoles(currentUser);
+  const showLogsQuickLink = canViewAuditLogs(currentUser);
 
   const refreshEligibleCommunities = useCallback(async (force = false) => {
     if (!getAccessToken()) return;
@@ -282,6 +287,13 @@ function ManageEventsContent() {
       (currentUser.is_superuser ||
         currentUser.base_role === "admin" ||
         currentUser.permissions.includes("communities.manage"))
+  );
+
+  const isReadOnlyManageUser = Boolean(
+    currentUser?.permissions.includes("event.view_manage") &&
+      !eligibleLoading &&
+      eligibleCommunities.length === 0 &&
+      !currentUser.is_superuser
   );
 
   useEffect(() => {
@@ -451,6 +463,17 @@ function ManageEventsContent() {
                         <Shield className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                         <span>Roles &amp; Access</span>
                       </Link>
+                      {showLogsQuickLink && (
+                        <Link
+                          href="/admin/logs"
+                          role="menuitem"
+                          onClick={() => setAdminMenuOpen(false)}
+                          className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
+                        >
+                          <ScrollText className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          <span>Logs</span>
+                        </Link>
+                      )}
                     </div>
                   )}
                 </>
@@ -471,14 +494,16 @@ function ManageEventsContent() {
                   <Shield className="w-4 h-4" aria-hidden="true" />
                 </Link>
               ) : null}
-              <button
-                type="button"
-                onClick={openModal}
-                className="h-8 px-3 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>New Event</span>
-              </button>
+              {!isReadOnlyManageUser && (
+                <button
+                  type="button"
+                  onClick={openModal}
+                  className="h-8 px-3 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>New Event</span>
+                </button>
+              )}
             </div>
           ) : undefined
         }
@@ -488,7 +513,9 @@ function ManageEventsContent() {
         <div className="flex flex-col gap-1">
           <h1 className="font-headline text-headline-lg text-on-surface">Managed Events</h1>
           <p className="font-body text-body-md text-on-surface-secondary">
-            Create events, submit for approval, delegate collaborators, and open the Event Hub.
+            {isReadOnlyManageUser
+              ? "Read-only access to browse events and open the Event Hub."
+              : "Create events, submit for approval, delegate collaborators, and open the Event Hub."}
           </p>
         </div>
 
@@ -507,7 +534,7 @@ function ManageEventsContent() {
             <option value="rejected">Rejected</option>
           </select>
 
-          {!signedOut && (
+          {!signedOut && !isReadOnlyManageUser && (
             <button
               type="button"
               onClick={openModal}
@@ -586,7 +613,9 @@ function ManageEventsContent() {
           <CalendarCheck className="w-8 h-8 text-primary" aria-hidden="true" />
           <h2 className="font-headline text-headline-md text-on-surface">No events yet</h2>
           <p className="font-body text-body-md text-on-surface-secondary max-w-md">
-            Click New Event to draft your first campus event and configure it inside the hub.
+            {isReadOnlyManageUser
+              ? "There are no events available to inspect with your current view access."
+              : "Click New Event to draft your first campus event and configure it inside the hub."}
           </p>
         </section>
       ) : (

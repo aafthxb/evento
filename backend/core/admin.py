@@ -3,6 +3,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 
 from core.models import (
+    AuditLog,
     Community,
     Event,
     EventCollaborator,
@@ -103,3 +104,11 @@ class RegistrationAdmin(admin.ModelAdmin):
 class EventReportAdmin(admin.ModelAdmin):
     list_display = ("event", "created_by", "generated_pdf_url", "updated_at")
     search_fields = ("event__title",)
+
+
+@admin.register(AuditLog)
+class AuditLogAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "actor", "action", "target_type", "target_label")
+    list_filter = ("action", "target_type")
+    search_fields = ("actor__email", "actor__full_name", "action", "target_label", "target_id")
+    readonly_fields = ("id", "actor", "action", "target_type", "target_id", "target_label", "metadata", "created_at")

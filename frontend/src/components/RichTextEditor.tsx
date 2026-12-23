@@ -21,12 +21,14 @@ interface RichTextEditorProps {
   value: string;
   onChange: (html: string) => void;
   placeholder?: string;
+  readOnly?: boolean;
 }
 
 export function RichTextEditor({
   value,
   onChange,
   placeholder = "Describe the schedule, highlights, eligibility, and what students should bring...",
+  readOnly = false,
 }: RichTextEditorProps) {
   const editor = useEditor({
     extensions: [
@@ -35,6 +37,7 @@ export function RichTextEditor({
       Placeholder.configure({ placeholder }),
     ],
     content: value || "",
+    editable: !readOnly,
     immediatelyRender: false,
     onUpdate: ({ editor: instance }) => {
       onChange(instance.getHTML());
@@ -46,6 +49,11 @@ export function RichTextEditor({
       },
     },
   });
+
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!readOnly);
+  }, [editor, readOnly]);
 
   useEffect(() => {
     if (!editor) return;
@@ -83,6 +91,7 @@ export function RichTextEditor({
 
   return (
     <div className="border border-border-subtle rounded overflow-hidden">
+      {!readOnly && (
       <div
         role="toolbar"
         aria-label="Rich text formatting"
@@ -161,6 +170,7 @@ export function RichTextEditor({
           <LinkIcon className="w-4 h-4" />
         </button>
       </div>
+      )}
       <EditorContent editor={editor} />
     </div>
   );

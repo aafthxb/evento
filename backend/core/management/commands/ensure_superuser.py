@@ -1,4 +1,4 @@
-"""Idempotent management command to create an initial Super Admin from env vars."""
+"""Idempotent management command to create an initial Admin from env vars."""
 import os
 
 from django.core.management.base import BaseCommand
@@ -10,14 +10,14 @@ from core.services.bootstrap import seed_builtin_roles
 
 class Command(BaseCommand):
     help = (
-        "Idempotently create an initial Super Admin from DJANGO_SUPERUSER_EMAIL, "
+        "Idempotently create an initial Admin from DJANGO_SUPERUSER_EMAIL, "
         "DJANGO_SUPERUSER_PASSWORD, and optional DJANGO_SUPERUSER_NAME."
     )
 
     def handle(self, *args, **options):
         email = os.getenv("DJANGO_SUPERUSER_EMAIL", "").strip().lower()
         password = os.getenv("DJANGO_SUPERUSER_PASSWORD", "")
-        full_name = os.getenv("DJANGO_SUPERUSER_NAME", "").strip() or "Super Admin"
+        full_name = os.getenv("DJANGO_SUPERUSER_NAME", "").strip() or "Admin"
 
         if not email or not password:
             self.stdout.write(
@@ -52,5 +52,5 @@ class Command(BaseCommand):
                 )
 
         self.stdout.write(
-            self.style.SUCCESS(f"Created initial Super Admin '{email}'.")
+            self.style.SUCCESS(f"Created initial Admin '{email}'.")
         )

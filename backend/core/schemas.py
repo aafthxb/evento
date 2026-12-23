@@ -333,6 +333,7 @@ class EventOut(Schema):
     community_id: UUID
     status: str
     approver_id: UUID | None = None
+    approved_by_id: UUID | None = None
     approval_notes: str = ""
     enable_waitlist: bool
     is_paid: bool
@@ -425,12 +426,15 @@ class EventDetailOut(EventOut):
     community_kind: Literal["department", "club"]
     created_by_name: str = ""
     approver_name: str | None = None
+    approved_by_name: str | None = None
     registered_count: int = 0
     timeline_bucket: TimelineBucket
     can_edit: bool = False
     can_delete: bool = False
     can_approve: bool = False
     can_manage_collaborators: bool = False
+    can_view_manage: bool = False
+    can_customize_templates: bool = False
     can_scan: bool = False
     can_verify: bool = False
     can_manage_certificates: bool = False
@@ -966,3 +970,30 @@ class EventReportDetailOut(Schema):
     generated_pdf_url: str | None = None
     updated_at: datetime | None = None
     attendance_breakdown: AttendanceBreakdownOut
+
+
+# ---------------------------------------------------------------------------
+# Admin-Only Audit Logs
+# ---------------------------------------------------------------------------
+
+
+class AuditLogOut(Schema):
+    id: UUID
+    actor_id: UUID | None = None
+    actor_name: str = ""
+    actor_email: str = ""
+    action: str
+    target_type: str
+    target_id: str = ""
+    target_label: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class AuditLogListOut(Schema):
+    items: list[AuditLogOut] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 25
+    total_pages: int = 1
+    available_actions: list[str] = Field(default_factory=list)

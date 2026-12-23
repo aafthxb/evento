@@ -369,6 +369,13 @@ class Event(models.Model):
         on_delete=models.SET_NULL,
         related_name="approved_events",
     )
+    approved_by = models.ForeignKey(
+        Profile,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="teacher_approved_events",
+    )
     approval_notes = models.TextField(blank=True, default="")
     enable_waitlist = models.BooleanField(default=False)
     is_paid = models.BooleanField(default=False)
@@ -610,3 +617,34 @@ class EventReport(models.Model):
 
     def __str__(self) -> str:
         return f"Report: {self.event.title}"
+
+
+class AuditLog(models.Model):
+    """Admin-only activity audit trail for mutating actions across Evento."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor = models.ForeignKey(
+        Profile,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="audit_logs",
+    )
+    action = models.CharField(max_length=80, db_index=True)
+    target_type = models.CharField(max_length=60, db_index=True)
+    target_id = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    target_label = models.CharField(max_length=255, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "audit_logs"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["-created_at", "action"], name="idx_audit_created_action"),
+            models.Index(fields=["target_type", "target_id"], name="idx_audit_target"),
+        ]
+
+    def __str__(self) -> str:
+        actor_label = self.actor.email if self.actor_id else "system"
+        return f"{self.action} by {actor_label} on {self.target_type}:{self.target_label or self.target_id}"

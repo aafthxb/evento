@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   Compass,
   LayoutDashboard,
+  ScrollText,
   Shield,
   Ticket,
   UserCircle2,
@@ -18,7 +19,12 @@ import {
 import { BrandMark } from "@/components/BrandMark";
 import { BRAND } from "@/config/brand";
 import type { Profile } from "@/lib/api";
-import { canManageCommunities, canManageRoles } from "@/lib/permissions";
+import {
+  canManageCommunities,
+  canManageRoles,
+  canViewAuditLogs,
+  canViewManagedEvents,
+} from "@/lib/permissions";
 
 interface NavItem {
   href: string;
@@ -47,6 +53,12 @@ const ROLES_ADMIN_NAV_ITEM: NavItem = {
   href: "/admin/roles",
   label: "Roles & Access",
   icon: Shield,
+};
+
+const AUDIT_LOGS_ADMIN_NAV_ITEM: NavItem = {
+  href: "/admin/logs",
+  label: "Logs",
+  icon: ScrollText,
 };
 
 interface SidebarProps {
@@ -88,9 +100,10 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
     : BRAND.copy.guestMeta;
 
   const organizerItems: NavItem[] = [
-    ...ORGANIZER_NAV,
+    ...(user || !authLoading || canViewManagedEvents(user) ? ORGANIZER_NAV : []),
     ...(canManageCommunities(user) ? [COMMUNITIES_ADMIN_NAV_ITEM] : []),
     ...(canManageRoles(user) ? [ROLES_ADMIN_NAV_ITEM] : []),
+    ...(canViewAuditLogs(user) ? [AUDIT_LOGS_ADMIN_NAV_ITEM] : []),
   ];
 
   const renderNavItems = (items: NavItem[]) =>

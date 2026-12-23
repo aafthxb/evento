@@ -28,6 +28,7 @@ from core.schemas import (
     CertificateStatusOut,
     MyCertificateOut,
 )
+from core.services.audit import log_activity
 from core.services.events import serialize_event_tickets
 from core.services.pdf_certs import (
     build_cert_id,
@@ -52,7 +53,6 @@ def _dept_name(student: Profile) -> str:
 
 
 @router.get("/events/{event_id}/attendance/roster", response=AttendanceRosterOut, auth=JWTAuth())
-@require_event_permission("attendance.scan", event_kwarg="event_id")
 def get_attendance_roster(
     request,
     event_id: UUID,
@@ -60,7 +60,13 @@ def get_attendance_roster(
     ticket_id: UUID | None = None,
     status: str | None = None,
 ):
+    user: Profile = request.auth
     event = get_object_or_404(Event, id=event_id)
+    if not (
+        has_event_permission(user, event, "attendance.scan")
+        or has_event_permission(user, event, "event.view_manage")
+    ):
+        raise HttpError(403, "Missing event permission: attendance.scan")
     base_qs = (
         Registration.objects.filter(event_id=event.id, status__in=CONFIRMED_STATUSES)
         .select_related("student", "student__department", "ticket")
@@ -246,6 +252,22 @@ def scan_attendance(request, event_id: UUID, payload: AttendanceScanIn):
                         message = f"Afternoon scan recorded — {reg.student.full_name} is Partial (Morning scan required)."
                     reg.save(update_fields=["afternoon_scanned_at", "status", "updated_at"])
 
+    if not already_scanned:
+        log_activity(
+            actor=request.auth,
+            action="guest.checkin",
+            target_type="registration",
+            target_id=reg.id,
+            target_label=f"{reg.student.email} @ {event.title}",
+            metadata={
+                "event_id": str(event.id),
+                "student_email": reg.student.email,
+                "session": recorded_session,
+                "source": payload.source,
+                "status": reg.status,
+            },
+        )
+
     return AttendanceScanOut(
         registration_id=reg.id,
         student_name=reg.student.full_name,
@@ -336,9 +358,14 @@ def download_certificate_pdf(request, registration_id: UUID):
 
 
 @router.get("/events/{event_id}/certificates/status", response=CertificateStatusOut, auth=JWTAuth())
-@require_event_permission("certificate.manage", event_kwarg="event_id")
 def get_event_certificates_status(request, event_id: UUID):
+    user: Profile = request.auth
     event = get_object_or_404(Event, id=event_id)
+    if not (
+        has_event_permission(user, event, "certificate.manage")
+        or has_event_permission(user, event, "event.view_manage")
+    ):
+        raise HttpError(403, "Missing event permission: certificate.manage")
     attended_qs = (
         Registration.objects.filter(
             event_id=event.id,

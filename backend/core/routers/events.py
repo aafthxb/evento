@@ -20,6 +20,7 @@ from config.permissions import (
     get_eligible_communities_for_event_creation,
     has_event_permission,
     has_global_event_approval_access,
+    has_global_event_view_manage_access,
     has_permission,
     require_event_permission,
 )
@@ -46,6 +47,7 @@ from core.schemas import (
     MessageOut,
     PastParticipantOut,
 )
+from core.services.audit import log_activity
 from core.services.cache import (
     PUBLIC_EVENTS_CACHE_CONTROL,
     PUBLIC_EVENTS_NAMESPACE,
@@ -88,7 +90,7 @@ def _try_optional_jwt(request) -> Profile | None:
 
 
 def _base_event_queryset():
-    return Event.objects.select_related("community", "created_by", "approver").annotate(
+    return Event.objects.select_related("community", "created_by", "approver", "approved_by").annotate(
         confirmed_count=Count(
             "registrations",
             filter=Q(registrations__status__in=COUNTED_REGISTRATION_STATUSES),
@@ -204,6 +206,16 @@ def list_managed_events(
             for ev in qs.order_by("-updated_at")
         ]
 
+    if has_global_event_view_manage_access(user):
+        return [
+            serialize_event_summary(
+                ev,
+                now=now,
+                can_approve=(ev.approver_id == user.id or ev.community_id in approvable_comm_ids),
+            )
+            for ev in qs.order_by("-updated_at")
+        ]
+
     collab_event_ids = set(
         EventCollaborator.objects.filter(user_id=user.id).values_list("event_id", flat=True)
     )
@@ -278,6 +290,7 @@ def get_event_by_slug(request, slug: str):
             user
             and (
                 has_event_permission(user, event, "event.edit")
+                or has_event_permission(user, event, "event.view_manage")
                 or has_event_permission(user, event, "event.approve_community")
                 or has_event_permission(user, event, "attendance.scan")
                 or has_event_permission(user, event, "payment.verify")
@@ -319,6 +332,10 @@ def create_event(request, payload: EventCreateIn):
     else:
         initial_status = EventStatus.DRAFT
 
+    approved_by_user = user if initial_status == EventStatus.PUBLISHED else None
+    if initial_status == EventStatus.PUBLISHED:
+        approver = user
+
     event = Event.objects.create(
         slug=slug,
         title=payload.title.strip(),
@@ -339,6 +356,7 @@ def create_event(request, payload: EventCreateIn):
         community=community,
         status=initial_status,
         approver=approver,
+        approved_by=approved_by_user,
         enable_waitlist=payload.enable_waitlist,
         is_paid=payload.is_paid,
         has_multiple_tickets=payload.has_multiple_tickets if payload.is_paid else False,
@@ -350,6 +368,14 @@ def create_event(request, payload: EventCreateIn):
     )
     event = _base_event_queryset().get(id=event.id)
     invalidate_public_events_cache()
+    log_activity(
+        actor=user,
+        action="event.create",
+        target_type="event",
+        target_id=event.id,
+        target_label=event.title,
+        metadata={"status": event.status, "community": community.name, "slug": event.slug},
+    )
     return 201, serialize_event_detail(event, user=user)
 
 
@@ -422,6 +448,14 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
 
     event.save()
     invalidate_public_events_cache()
+    log_activity(
+        actor=user,
+        action="event.edit",
+        target_type="event",
+        target_id=event.id,
+        target_label=event.title,
+        metadata={"fields": sorted(data.keys()), "slug": event.slug},
+    )
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
 
@@ -433,6 +467,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
     event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
     action = payload.action
     notes = (payload.approval_notes or "").strip()
+    audit_action = f"event.{action}"
 
     if action == "submit":
         if not has_event_permission(user, event, "event.edit"):
@@ -449,12 +484,16 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         can_approve = has_event_permission(user, event, "event.approve_community")
         if can_direct or can_approve:
             event.status = EventStatus.PUBLISHED
+            event.approved_by = user
+            event.approver = user
             event.approval_notes = notes or event.approval_notes
+            audit_action = "event.publish"
         elif has_event_permission(user, event, "event.edit"):
             event.status = EventStatus.PENDING_APPROVAL
             if not event.approver_id:
                 event.approver = resolve_default_approver(event.community)
             event.approval_notes = notes
+            audit_action = "event.submit"
         else:
             return 403, {"detail": "You do not have permission to publish this event."}
 
@@ -465,6 +504,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
             return 400, {"detail": f"Cannot approve an event currently in '{event.status}' status."}
         event.status = EventStatus.PUBLISHED
         event.approver = user
+        event.approved_by = user
         event.approval_notes = notes
 
     elif action == "reject":
@@ -472,6 +512,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
             return 403, {"detail": "Missing permission to reject this event."}
         event.status = EventStatus.REJECTED
         event.approver = user
+        event.approved_by = None
         event.approval_notes = notes
 
     elif action == "complete":
@@ -486,6 +527,14 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
 
     event.save()
     invalidate_public_events_cache()
+    log_activity(
+        actor=user,
+        action=audit_action,
+        target_type="event",
+        target_id=event.id,
+        target_label=event.title,
+        metadata={"status": event.status, "notes": notes, "slug": event.slug},
+    )
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
 
@@ -494,9 +543,21 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
 @require_event_permission("event.delete", event_kwarg="event_id")
 def delete_event(request, event_id: UUID):
     """Permanently delete an event (editors are explicitly blocked by permissions.py)."""
-    event = get_object_or_404(Event, id=event_id)
+    actor: Profile = request.auth
+    event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
+    meta = {"slug": event.slug, "community": event.community.name, "status": event.status}
+    title = event.title
+    eid = event.id
     event.delete()
     invalidate_public_events_cache()
+    log_activity(
+        actor=actor,
+        action="event.delete",
+        target_type="event",
+        target_id=eid,
+        target_label=title,
+        metadata=meta,
+    )
     return 200, {"detail": "Event deleted."}
 
 
@@ -512,6 +573,7 @@ def list_collaborators(request, event_id: UUID):
     if not (
         has_event_permission(user, event, "event.manage_collaborators")
         or has_event_permission(user, event, "event.edit")
+        or has_event_permission(user, event, "event.view_manage")
     ):
         raise HttpError(403, "Missing permission to view collaborators for this event.")
     collabs = (
@@ -543,6 +605,14 @@ def invite_collaborator(request, event_id: UUID, payload: CollaboratorInviteIn):
             "added_by": user,
         },
     )
+    log_activity(
+        actor=user,
+        action="collaborator.invite",
+        target_type="collaborator",
+        target_id=collab.id,
+        target_label=f"{collab.email} ({collab.event_role})",
+        metadata={"event_id": str(event.id), "event_title": event.title, "event_role": collab.event_role},
+    )
     return (201 if created else 200), _serialize_collaborator(collab)
 
 
@@ -550,8 +620,20 @@ def invite_collaborator(request, event_id: UUID, payload: CollaboratorInviteIn):
 @require_event_permission("event.manage_collaborators", event_kwarg="event_id")
 def remove_collaborator(request, event_id: UUID, collaborator_id: UUID):
     """Remove a collaborator strictly matching BOTH event_id and collaborator_id."""
+    actor: Profile = request.auth
     collab = get_object_or_404(EventCollaborator, id=collaborator_id, event_id=event_id)
+    collab_email = collab.email
+    collab_role = collab.event_role
+    cid = collab.id
     collab.delete()
+    log_activity(
+        actor=actor,
+        action="collaborator.remove",
+        target_type="collaborator",
+        target_id=cid,
+        target_label=f"{collab_email} ({collab_role})",
+        metadata={"event_id": str(event_id), "event_role": collab_role},
+    )
     return 200, {"detail": "Collaborator removed."}
 
 
@@ -583,19 +665,20 @@ def list_event_participants(
     is_past = compute_timeline_bucket(event) == "past"
 
     can_faculty_read_past = is_past and has_permission(user, "attendance.view_all_past")
-    can_manage_read = (
+    can_full_manage_read = (
         has_event_permission(user, event, "attendance.scan")
         or has_event_permission(user, event, "report.create")
         or has_event_permission(user, event, "registration.approve")
         or has_event_permission(user, event, "event.approve_community")
     )
-    if not (can_faculty_read_past or can_manage_read):
+    can_view_manage_read = has_event_permission(user, event, "event.view_manage")
+    if not (can_faculty_read_past or can_full_manage_read or can_view_manage_read):
         raise HttpError(403, "You do not have permission to view participants for this event.")
 
     qs = Registration.objects.filter(event_id=event.id).select_related(
         "student", "student__department", "ticket"
     )
-    if verified_only or (can_faculty_read_past and not can_manage_read):
+    if verified_only or (can_faculty_read_past and not can_full_manage_read):
         qs = qs.filter(status__in=_VERIFIED_PARTICIPANT_STATUSES)
 
     if program_level:

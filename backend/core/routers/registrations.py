@@ -52,6 +52,7 @@ from core.schemas import (
     UpiSubtotalOut,
     VerifyRegistrationIn,
 )
+from core.services.audit import log_activity
 from core.services.cache import invalidate_public_events_cache
 from core.services.events import compute_timeline_bucket, serialize_event_tickets
 from core.services.storage import upload_media_file
@@ -171,7 +172,13 @@ def _try_check_event_manager(request, event: Event) -> bool:
         return False
     try:
         user = JWTAuth()(request)
-        return bool(user and has_event_permission(user, event, "event.edit"))
+        return bool(
+            user
+            and (
+                has_event_permission(user, event, "event.edit")
+                or has_event_permission(user, event, "event.view_manage")
+            )
+        )
     except Exception:
         return False
 
@@ -271,6 +278,7 @@ def list_upi_accounts(request, event_id: UUID):
     if not (
         has_event_permission(user, event, "event.edit")
         or has_event_permission(user, event, "payment.verify")
+        or has_event_permission(user, event, "event.view_manage")
     ):
         raise HttpError(403, "Missing permission to view UPI pool accounts.")
     return [_serialize_upi(a) for a in EventUpiAccount.objects.filter(event_id=event.id)]
@@ -691,7 +699,56 @@ def add_manual_guest_registration(request, event_id: UUID, payload: ManualGuestI
         "assigned_upi",
     ).get(id=reg.id)
     invalidate_public_events_cache()
+    log_activity(
+        actor=user,
+        action="guest.add",
+        target_type="registration",
+        target_id=reg.id,
+        target_label=f"{reg.student.email} @ {event.title}",
+        metadata={
+            "event_id": str(event.id),
+            "student_email": reg.student.email,
+            "status": reg.status,
+        },
+    )
     return 201, _serialize_registration(reg, include_qr=True, now=now)
+
+
+@router.delete(
+    "/events/{event_id}/registrations/{registration_id}",
+    response=MessageOut,
+    auth=JWTAuth(),
+)
+def remove_guest_registration(request, event_id: UUID, registration_id: UUID):
+    """Remove a guest registration strictly scoped to an event."""
+    user: Profile = request.auth
+    event = get_object_or_404(Event, id=event_id)
+    if not _can_manage_event_guests(user, event):
+        raise HttpError(403, "Missing permission to remove guests from this event.")
+
+    reg = get_object_or_404(
+        Registration.objects.select_related("student"),
+        id=registration_id,
+        event_id=event.id,
+    )
+    student_email = reg.student.email
+    prev_status = reg.status
+    rid = reg.id
+    reg.delete()
+    invalidate_public_events_cache()
+    log_activity(
+        actor=user,
+        action="guest.remove",
+        target_type="registration",
+        target_id=rid,
+        target_label=f"{student_email} @ {event.title}",
+        metadata={
+            "event_id": str(event.id),
+            "student_email": student_email,
+            "previous_status": prev_status,
+        },
+    )
+    return {"detail": "Guest registration removed."}
 
 
 @router.get("/events/{event_id}/verification-queue", response=PaymentQueueOut, auth=JWTAuth())
@@ -708,6 +765,7 @@ def get_verification_queue(
         has_event_permission(user, event, "payment.verify")
         or has_event_permission(user, event, "registration.approve")
         or has_event_permission(user, event, "event.edit")
+        or has_event_permission(user, event, "event.view_manage")
     ):
         raise HttpError(403, "Missing permission to access the Payments & Waitlist queue.")
 
@@ -853,6 +911,26 @@ def review_registration(
 
     reg.refresh_from_db()
     invalidate_public_events_cache()
+    review_audit_map = {
+        "verify_payment": "payment.verify",
+        "reject_payment": "payment.reject",
+        "approve_waitlist": "guest.approve",
+        "reject_waitlist": "guest.reject",
+    }
+    log_activity(
+        actor=user,
+        action=review_audit_map.get(action, f"registration.{action}"),
+        target_type="registration",
+        target_id=reg.id,
+        target_label=f"{reg.student.email} @ {event.title}",
+        metadata={
+            "event_id": str(event.id),
+            "student_email": reg.student.email,
+            "review_action": action,
+            "new_status": reg.status,
+            "utr_number": reg.utr_number,
+        },
+    )
     return _serialize_registration(reg, include_qr=True)
 
 
@@ -869,6 +947,7 @@ def get_event_templates(request, event_id: UUID):
         has_event_permission(user, event, "ticket.customize")
         or has_event_permission(user, event, "certificate.manage")
         or has_event_permission(user, event, "event.edit")
+        or has_event_permission(user, event, "event.view_manage")
     ):
         raise HttpError(403, "Missing permission to view templates.")
     return EventTemplatesOut(
@@ -902,6 +981,14 @@ def update_event_templates(request, event_id: UUID, payload: TemplateConfigUpdat
         event.cert_config_json = data["cert_config_json"]
     event.save()
     invalidate_public_events_cache()
+    log_activity(
+        actor=user,
+        action="template.update",
+        target_type="event",
+        target_id=event.id,
+        target_label=event.title,
+        metadata={"fields": sorted(data.keys())},
+    )
 
     return EventTemplatesOut(
         event_id=event.id,
@@ -944,6 +1031,14 @@ def upload_template_background(
         event.cert_template_url = url
         event.save(update_fields=["cert_template_url", "updated_at"])
     invalidate_public_events_cache()
+    log_activity(
+        actor=user,
+        action="template.update",
+        target_type="event",
+        target_id=event.id,
+        target_label=event.title,
+        metadata={"kind": kind, "uploaded_background": True},
+    )
     return UploadResultOut(url=url, storage_backend=backend)
 
 

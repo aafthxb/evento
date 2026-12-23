@@ -483,10 +483,19 @@ class EventoBackendTests(TestCase):
         emails = [p["email"] for p in res.json()]
         self.assertEqual(emails, [self.student_a.email])
 
-        # Non-organizer teacher blocked on non-past event created by someone else
+        # Non-organizer teacher gets read-only access (event.view_manage) on other dept events, 403 on mutation
         self.assertEqual(
             self.client.get(
                 f"/api/events/{self.event_commerce.id}/participants",
+                HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{self.event_commerce.id}",
+                data=json.dumps({"title": "Blocked Teacher Edit"}),
+                content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
             ).status_code,
             403,
@@ -1580,30 +1589,65 @@ class EventoBackendTests(TestCase):
                 403,
             )
 
-        # 3. HOD (rank 50, BCA-scoped) can assign & remove Teacher (30), Lead (20), Student (10) in BCA
-        for target_role in (teacher_role, lead_role, student_role):
-            assign_res = self.client.post(
+        # 3. HOD (rank 50, BCA-scoped) can assign & remove ONLY Teacher (30) in BCA
+        assign_res = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(teacher_role.id),
+                    "user_email": self.teacher.email,
+                    "scope_type": "community",
+                    "scope_id": str(self.bca.id),
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(assign_res.status_code, 201, assign_res.content)
+        assignment_id = assign_res.json()["id"]
+        self.assertEqual(assign_res.json()["role_rank"], teacher_role.rank)
+
+        del_res = self.client.delete(
+            f"/api/roles/assignments/{assignment_id}",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(del_res.status_code, 200, del_res.content)
+
+        # HOD cannot assign Lead, Student, HOD, Admin, global scope, another dept, or user from another dept
+        for non_teacher_role in (lead_role, student_role):
+            self.assertEqual(
+                self.client.post(
+                    "/api/roles/assignments",
+                    data=json.dumps(
+                        {
+                            "role_id": str(non_teacher_role.id),
+                            "user_email": self.teacher.email,
+                            "scope_type": "community",
+                            "scope_id": str(self.bca.id),
+                        }
+                    ),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+                ).status_code,
+                403,
+            )
+
+        self.assertEqual(
+            self.client.post(
                 "/api/roles/assignments",
                 data=json.dumps(
                     {
-                        "role_id": str(target_role.id),
-                        "user_email": self.teacher.email,
+                        "role_id": str(teacher_role.id),
+                        "user_email": self.student_b.email,  # Commerce student
                         "scope_type": "community",
                         "scope_id": str(self.bca.id),
                     }
                 ),
                 content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {hod_token}",
-            )
-            self.assertEqual(assign_res.status_code, 201, assign_res.content)
-            assignment_id = assign_res.json()["id"]
-            self.assertEqual(assign_res.json()["role_rank"], target_role.rank)
-
-            del_res = self.client.delete(
-                f"/api/roles/assignments/{assignment_id}",
-                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
-            )
-            self.assertEqual(del_res.status_code, 200, del_res.content)
+            ).status_code,
+            403,
+        )
 
         # 4. HOD gets 403 removing Principal (80), assigning HOD (50) / Admin (100), global scope, or another dept
         self.assertEqual(
@@ -2520,3 +2564,703 @@ class EventoBackendTests(TestCase):
         )
         self.assertEqual(dup_signup.status_code, 409, dup_signup.content)
         self.assertIn("already exists", dup_signup.json()["detail"].lower())
+
+    def test_event_view_manage_read_only_role(self):
+        # 1. Permission key is exposed to role management checklist
+        admin_token = self._login("admin@example.com")
+        perms_res = self.client.get(
+            "/api/roles/permissions",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(perms_res.status_code, 200, perms_res.content)
+        self.assertIn("event.view_manage", perms_res.json())
+
+        # Create a custom role with ONLY event.view_manage
+        auditor_role = Role.objects.create(
+            name="Faculty Auditor",
+            slug="faculty_auditor",
+            rank=15,
+            is_custom=True,
+            permissions_json={"event.view_manage": True},
+        )
+        auditor = Profile.objects.create_user(
+            email="auditor@example.com",
+            password="StrongPassword123!",
+            full_name="Faculty Auditor",
+            base_role=BaseRole.STUDENT,
+            department=None,
+            department_name="",
+        )
+        UserRole.objects.create(
+            user=auditor,
+            role=auditor_role,
+            scope_type=ScopeType.GLOBAL,
+            scope_id=None,
+        )
+        auditor_token = self._login("auditor@example.com")
+        auth_hdr = {"HTTP_AUTHORIZATION": f"Bearer {auditor_token}"}
+
+        # /auth/me surfaces event.view_manage
+        me_res = self.client.get("/api/auth/me", **auth_hdr)
+        self.assertEqual(me_res.status_code, 200)
+        self.assertIn("event.view_manage", me_res.json()["permissions"])
+
+        # Prepare a draft event in Commerce & a registration on event_bca
+        now = timezone.now()
+        draft_ev = Event.objects.create(
+            slug="commerce-draft-audit",
+            title="Commerce Draft For Audit",
+            community=self.commerce,
+            start_at=now + timedelta(days=5),
+            end_at=now + timedelta(days=5, hours=2),
+            status=EventStatus.DRAFT,
+            created_by=self.teacher,
+        )
+        reg = Registration.objects.create(
+            event=self.event_bca,
+            student=self.student_a,
+            status=RegistrationStatus.REGISTERED,
+            qr_token="EV-AUDIT-1234",
+        )
+
+        # 2. All READ endpoints return 200 for global event.view_manage
+        managed_res = self.client.get("/api/events/managed", **auth_hdr)
+        self.assertEqual(managed_res.status_code, 200, managed_res.content)
+        managed_ids = {item["id"] for item in managed_res.json()}
+        self.assertIn(str(self.event_bca.id), managed_ids)
+        self.assertIn(str(draft_ev.id), managed_ids)
+        self.assertTrue(all(item["can_approve"] is False for item in managed_res.json()))
+
+        # Must NOT appear in approvable_only queue
+        approvable_res = self.client.get("/api/events/managed?approvable_only=true", **auth_hdr)
+        self.assertEqual(approvable_res.status_code, 200)
+        self.assertEqual(approvable_res.json(), [])
+
+        # Draft & published event detail show can_view_manage=True and all write flags False
+        for target_ev in (draft_ev, self.event_bca):
+            det_res = self.client.get(f"/api/events/by-slug/{target_ev.slug}", **auth_hdr)
+            self.assertEqual(det_res.status_code, 200, det_res.content)
+            det = det_res.json()
+            self.assertTrue(det["can_view_manage"])
+            for flag in (
+                "can_edit",
+                "can_delete",
+                "can_approve",
+                "can_manage_collaborators",
+                "can_customize_templates",
+                "can_scan",
+                "can_verify",
+                "can_manage_certificates",
+                "can_generate_od",
+                "can_create_report",
+            ):
+                self.assertFalse(det[flag], f"Expected {flag}=False for read-only role")
+
+        read_urls = [
+            f"/api/events/{self.event_bca.id}/collaborators",
+            f"/api/events/{self.event_bca.id}/participants",
+            f"/api/events/{self.event_bca.id}/tickets?include_inactive=true",
+            f"/api/events/{self.event_bca.id}/upi-accounts",
+            f"/api/events/{self.event_bca.id}/verification-queue",
+            f"/api/events/{self.event_bca.id}/templates",
+            f"/api/events/{self.event_bca.id}/attendance/roster",
+            f"/api/events/{self.event_bca.id}/certificates/status",
+            f"/api/events/{self.event_bca.id}/od-letters/preview",
+            f"/api/events/{self.event_bca.id}/report",
+        ]
+        for url in read_urls:
+            res = self.client.get(url, **auth_hdr)
+            self.assertEqual(res.status_code, 200, f"GET {url} failed: {res.status_code} {res.content}")
+
+        # 3. All MUTATING endpoints (and PDF exports/lookups) return 403
+        mutations = [
+            ("PATCH", f"/api/events/{self.event_bca.id}", {"title": "Hacked Title"}),
+            ("POST", f"/api/events/{draft_ev.id}/status", {"action": "approve"}),
+            ("POST", f"/api/events/{draft_ev.id}/status", {"action": "publish"}),
+            ("DELETE", f"/api/events/{self.event_bca.id}", None),
+            (
+                "POST",
+                f"/api/events/{self.event_bca.id}/collaborators",
+                {"email": "student.b@example.com", "event_role": "editor"},
+            ),
+            (
+                "POST",
+                f"/api/events/{self.event_bca.id}/tickets",
+                {"name": "Hack Tier", "price": 100, "team_size": 1},
+            ),
+            (
+                "POST",
+                f"/api/events/{self.event_bca.id}/upi-accounts",
+                {"label": "Hack UPI", "upi_id": "hack@okaxis", "daily_limit": 10},
+            ),
+            (
+                "POST",
+                f"/api/events/{self.event_bca.id}/registrations/manual",
+                {"email": "walkin@example.com", "full_name": "Walkin Test", "status": "registered"},
+            ),
+            (
+                "POST",
+                f"/api/events/{self.event_bca.id}/registrations/{reg.id}/review",
+                {"action": "verify_payment"},
+            ),
+            (
+                "PATCH",
+                f"/api/events/{self.event_bca.id}/templates",
+                {"ticket_config_json": {"preset": "minimal", "width": 640, "height": 360, "fields": []}},
+            ),
+            (
+                "POST",
+                f"/api/events/{self.event_bca.id}/templates/preview",
+                {"kind": "ticket", "send_test_email": True},
+            ),
+            (
+                "POST",
+                f"/api/events/{self.event_bca.id}/attendance/scan",
+                {"qr_token": "EV-AUDIT-1234", "source": "manual"},
+            ),
+            (
+                "POST",
+                f"/api/events/{self.event_bca.id}/certificates/send-batch",
+                {"batch_size": 10},
+            ),
+            ("GET", f"/api/events/{self.event_bca.id}/od-letters/pdf", None),
+            (
+                "PUT",
+                f"/api/events/{self.event_bca.id}/report",
+                {"answers_json": {"summary": "blocked"}, "photo_urls": []},
+            ),
+            ("GET", f"/api/events/{self.event_bca.id}/report/pdf", None),
+            ("GET", f"/api/events/{self.event_bca.id}/guests/lookup?email=student.a@example.com", None),
+        ]
+        for method, url, body in mutations:
+            kwargs = dict(auth_hdr)
+            if body is not None:
+                kwargs["data"] = json.dumps(body)
+                kwargs["content_type"] = "application/json"
+            res = getattr(self.client, method.lower())(url, **kwargs)
+            self.assertEqual(res.status_code, 403, f"{method} {url} returned {res.status_code}: {res.content}")
+
+        # 4. Community-scoped event.view_manage grants read strictly within that community
+        scoped_user = Profile.objects.create_user(
+            email="scoped.auditor@example.com",
+            password="StrongPassword123!",
+            full_name="Scoped Auditor",
+            base_role=BaseRole.STUDENT,
+            department=None,
+            department_name="",
+        )
+        UserRole.objects.create(
+            user=scoped_user,
+            role=auditor_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.commerce.id,
+        )
+        scoped_token = self._login("scoped.auditor@example.com")
+        scoped_hdr = {"HTTP_AUTHORIZATION": f"Bearer {scoped_token}"}
+
+        s_managed = self.client.get("/api/events/managed", **scoped_hdr)
+        self.assertEqual(s_managed.status_code, 200)
+        s_ids = {item["id"] for item in s_managed.json()}
+        self.assertIn(str(draft_ev.id), s_ids)
+        self.assertNotIn(str(self.event_bca.id), s_ids)
+
+        self.assertEqual(
+            self.client.get(f"/api/events/{draft_ev.id}/verification-queue", **scoped_hdr).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/events/{self.event_bca.id}/verification-queue", **scoped_hdr).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{draft_ev.id}",
+                data=json.dumps({"title": "Nope"}),
+                content_type="application/json",
+                **scoped_hdr,
+            ).status_code,
+            403,
+        )
+
+    def test_admin_rename_and_legacy_super_admin_compat(self):
+        from config.permissions import is_admin
+
+        admin_role = Role.objects.get(slug="admin")
+        self.assertEqual(admin_role.name, "Admin")
+        self.assertEqual(Role.objects.get(slug="community_lead").name, "Community Lead")
+
+        # Legacy super_admin slug is recognized for full access
+        legacy_role = Role.objects.create(
+            name="Legacy Super Admin",
+            slug="super_admin",
+            rank=100,
+            is_custom=False,
+            permissions_json={},
+        )
+        legacy_user = Profile.objects.create_user(
+            email="legacy.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Legacy Admin",
+            base_role=BaseRole.STUDENT,
+        )
+        UserRole.objects.create(
+            user=legacy_user,
+            role=legacy_role,
+            scope_type=ScopeType.GLOBAL,
+        )
+        self.assertTrue(is_admin(legacy_user))
+        self.assertTrue(has_permission(legacy_user, "communities.manage"))
+        legacy_token = self._login("legacy.admin@example.com")
+        self.assertEqual(
+            self.client.get(
+                "/api/admin/logs",
+                HTTP_AUTHORIZATION=f"Bearer {legacy_token}",
+            ).status_code,
+            200,
+        )
+
+        # seed_builtin_roles cleanly migrates legacy super_admin assignment to admin
+        seed_builtin_roles()
+        self.assertFalse(Role.objects.filter(slug="super_admin").exists())
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=legacy_user,
+                role__slug="admin",
+                scope_type=ScopeType.GLOBAL,
+            ).exists()
+        )
+
+    def test_stacked_student_and_community_lead_club_only_proposals(self):
+        lead_role = Role.objects.get(slug="community_lead")
+        admin_token = self._login("admin@example.com")
+        stu_token = self._login("student.a@example.com")
+        now = timezone.now()
+
+        # Cannot assign community_lead globally or to a department
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/assignments",
+                data=json.dumps(
+                    {
+                        "role_id": str(lead_role.id),
+                        "user_email": self.student_a.email,
+                        "scope_type": "global",
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/assignments",
+                data=json.dumps(
+                    {
+                        "role_id": str(lead_role.id),
+                        "user_email": self.student_a.email,
+                        "scope_type": "community",
+                        "scope_id": str(self.bca.id),
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+            ).status_code,
+            400,
+        )
+
+        # Assign community_lead stacked with Student on club (mulearn)
+        assign_club_lead = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(lead_role.id),
+                    "user_email": self.student_a.email,
+                    "scope_type": "community",
+                    "scope_id": str(self.mulearn.id),
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(assign_club_lead.status_code, 201, assign_club_lead.content)
+
+        # Eligible communities include own department (BCA) + assigned club (mulearn), NOT Commerce
+        eligible_ids = {
+            c["id"]
+            for c in self.client.get(
+                "/api/events/eligible-communities",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            ).json()
+        }
+        self.assertIn(str(self.bca.id), eligible_ids)
+        self.assertIn(str(self.mulearn.id), eligible_ids)
+        self.assertNotIn(str(self.commerce.id), eligible_ids)
+
+        # Club proposal with publish=True routes to pending_approval and cannot be self-approved or edited after submission
+        club_prop = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "MuLearn Stacked Lead Summit",
+                    "community_id": str(self.mulearn.id),
+                    "start_at": (now + timedelta(days=6)).isoformat(),
+                    "end_at": (now + timedelta(days=6, hours=2)).isoformat(),
+                    "publish": True,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+        )
+        self.assertEqual(club_prop.status_code, 201, club_prop.content)
+        ev_id = club_prop.json()["id"]
+        self.assertEqual(club_prop.json()["status"], "pending_approval")
+        self.assertFalse(club_prop.json()["can_approve"])
+        self.assertFalse(club_prop.json()["can_edit"])
+        self.assertTrue(club_prop.json()["can_view_manage"])
+
+        # Editing or self-approving after submission returns 403
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"title": "Post-Submit Edit"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/status",
+                data=json.dumps({"action": "approve"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            ).status_code,
+            403,
+        )
+
+    def test_teacher_edit_scoped_to_approver_and_read_only_elsewhere(self):
+        teacher_role = Role.objects.get(slug="teacher")
+        bca_teacher_1 = Profile.objects.create_user(
+            email="bca.t1@example.com",
+            password="StrongPassword123!",
+            full_name="BCA Teacher One",
+            base_role=BaseRole.TEACHER,
+            department=self.bca,
+        )
+        bca_teacher_2 = Profile.objects.create_user(
+            email="bca.t2@example.com",
+            password="StrongPassword123!",
+            full_name="BCA Teacher Two",
+            base_role=BaseRole.TEACHER,
+            department=self.bca,
+        )
+        UserRole.objects.create(
+            user=bca_teacher_1,
+            role=teacher_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.bca.id,
+        )
+        UserRole.objects.create(
+            user=bca_teacher_2,
+            role=teacher_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.bca.id,
+        )
+        principal = Profile.objects.create_user(
+            email="principal.edit@example.com",
+            password="StrongPassword123!",
+            full_name="Campus Principal",
+            base_role=BaseRole.PRINCIPAL,
+        )
+
+        stu_token = self._login("student.a@example.com")
+        t1_token = self._login("bca.t1@example.com")
+        t2_token = self._login("bca.t2@example.com")
+        hod_token = self._login("hod.bca@example.com")
+        principal_token = self._login("principal.edit@example.com")
+
+        now = timezone.now()
+        prop_res = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "BCA Proposal For Teacher Approval",
+                    "community_id": str(self.bca.id),
+                    "start_at": (now + timedelta(days=8)).isoformat(),
+                    "end_at": (now + timedelta(days=8, hours=2)).isoformat(),
+                    "publish": True,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+        )
+        self.assertEqual(prop_res.status_code, 201, prop_res.content)
+        ev_id = prop_res.json()["id"]
+        ev_slug = prop_res.json()["slug"]
+
+        # BCA Teacher 1 approves the event -> approved_by_id is set to t1
+        app_res = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "approve", "approval_notes": "Approved by T1"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {t1_token}",
+        )
+        self.assertEqual(app_res.status_code, 200, app_res.content)
+        self.assertEqual(app_res.json()["approved_by_id"], str(bca_teacher_1.id))
+        self.assertTrue(app_res.json()["can_edit"])
+
+        # Approving Teacher (T1) CAN edit
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"venue": "Main Lab"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {t1_token}",
+            ).status_code,
+            200,
+        )
+
+        # Second teacher (T2) in SAME department gets read-only view_manage, 403 on edit
+        t2_detail = self.client.get(
+            f"/api/events/by-slug/{ev_slug}",
+            HTTP_AUTHORIZATION=f"Bearer {t2_token}",
+        ).json()
+        self.assertTrue(t2_detail["can_view_manage"])
+        self.assertFalse(t2_detail["can_edit"])
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"venue": "Blocked T2 Edit"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {t2_token}",
+            ).status_code,
+            403,
+        )
+
+        # T1 gets read-only access on Commerce event (200 on read, 403 on edit)
+        self.assertEqual(
+            self.client.get(
+                f"/api/events/{self.event_commerce.id}/verification-queue",
+                HTTP_AUTHORIZATION=f"Bearer {t1_token}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{self.event_commerce.id}",
+                data=json.dumps({"title": "Blocked Cross-Dept Edit"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {t1_token}",
+            ).status_code,
+            403,
+        )
+
+        # HOD can edit any event in own dept (BCA), not Commerce
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"venue": "HOD Updated Lab"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{self.event_commerce.id}",
+                data=json.dumps({"venue": "HOD Cross-Dept Blocked"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            ).status_code,
+            403,
+        )
+
+        # Principal can edit ANY event across the college
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{self.event_commerce.id}",
+                data=json.dumps({"venue": "Principal Updated Hall"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+            ).status_code,
+            200,
+        )
+
+    def test_admin_only_audit_logs_and_mutations(self):
+        from core.models import AuditLog
+
+        principal = Profile.objects.create_user(
+            email="principal.audit@example.com",
+            password="StrongPassword123!",
+            full_name="Audit Principal",
+            base_role=BaseRole.PRINCIPAL,
+        )
+        admin_token = self._login("admin@example.com")
+        principal_token = self._login("principal.audit@example.com")
+        hod_token = self._login("hod.bca@example.com")
+        teacher_token = self._login("teacher@example.com")
+        stu_token = self._login("student.a@example.com")
+
+        # 1. Strictly Admin-only: 401 anon, 403 for Principal/HOD/Teacher/Student
+        self.assertEqual(self.client.get("/api/admin/logs").status_code, 401)
+        for tok in (principal_token, hod_token, teacher_token, stu_token):
+            self.assertEqual(
+                self.client.get(
+                    "/api/admin/logs",
+                    HTTP_AUTHORIZATION=f"Bearer {tok}",
+                ).status_code,
+                403,
+            )
+
+        # 2. Trigger mutating actions and verify AuditLog entries are written
+        teacher_role = Role.objects.get(slug="teacher")
+        assign = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(teacher_role.id),
+                    "user_email": self.student_a.email,
+                    "scope_type": "community",
+                    "scope_id": str(self.bca.id),
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(assign.status_code, 201)
+        self.client.delete(
+            f"/api/roles/assignments/{assign.json()['id']}",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+
+        # Event create / edit / approve / reject / delete
+        now = timezone.now()
+        ev = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "Audit Logged Summit",
+                    "community_id": str(self.bca.id),
+                    "start_at": (now + timedelta(days=9)).isoformat(),
+                    "end_at": (now + timedelta(days=9, hours=2)).isoformat(),
+                    "publish": False,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(ev.status_code, 201)
+        ev_id = ev.json()["id"]
+        self.client.patch(
+            f"/api/events/{ev_id}",
+            data=json.dumps({"venue": "Audit Auditorium"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "approve"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.client.patch(
+            f"/api/events/{ev_id}/templates",
+            data=json.dumps({"ticket_config_json": {"preset": "minimal", "width": 640, "height": 360, "fields": []}}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        # Community handover
+        self.client.post(
+            f"/api/communities/{self.mulearn.id}/leadership",
+            data=json.dumps({"coordinator_email": self.teacher.email, "lead_emails": [self.student_a.email]}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        # Guest add, check-in, and remove
+        add_g = self.client.post(
+            f"/api/events/{ev_id}/registrations/manual",
+            data=json.dumps({"email": self.student_b.email, "status": "registered"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(add_g.status_code, 201)
+        reg_id = add_g.json()["id"]
+        self.client.post(
+            f"/api/events/{ev_id}/attendance/scan",
+            data=json.dumps({"registration_id": reg_id, "source": "manual"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        del_g = self.client.delete(
+            f"/api/events/{ev_id}/registrations/{reg_id}",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(del_g.status_code, 200)
+        # Payment verify
+        pay_reg = Registration.objects.create(
+            event_id=ev_id,
+            student=self.student_a,
+            status=RegistrationStatus.PAYMENT_PENDING,
+            utr_number="998877665544",
+        )
+        self.client.post(
+            f"/api/events/{ev_id}/registrations/{pay_reg.id}/review",
+            data=json.dumps({"action": "verify_payment"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        # Event delete
+        self.client.delete(
+            f"/api/events/{ev_id}",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+
+        recorded_actions = set(AuditLog.objects.values_list("action", flat=True))
+        for expected in (
+            "role.assign",
+            "role.remove",
+            "event.create",
+            "event.edit",
+            "event.approve",
+            "event.delete",
+            "template.update",
+            "community.handover",
+            "guest.add",
+            "guest.checkin",
+            "guest.remove",
+            "payment.verify",
+        ):
+            self.assertIn(expected, recorded_actions, f"Missing audit log for {expected}")
+
+        # 3. Pagination & filtering via GET /api/admin/logs
+        res_all = self.client.get(
+            "/api/admin/logs?page=1&page_size=5",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(res_all.status_code, 200, res_all.content)
+        self.assertEqual(res_all.headers.get("Cache-Control"), "private, no-store")
+        body = res_all.json()
+        self.assertEqual(len(body["items"]), 5)
+        self.assertGreaterEqual(body["total"], 12)
+        self.assertGreaterEqual(body["total_pages"], 3)
+
+        filtered_action = self.client.get(
+            "/api/admin/logs?action=payment.verify",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        ).json()
+        self.assertTrue(len(filtered_action["items"]) >= 1)
+        self.assertTrue(all(i["action"] == "payment.verify" for i in filtered_action["items"]))
+
+        filtered_actor = self.client.get(
+            f"/api/admin/logs?actor={self.hod_bca.email}",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        ).json()
+        self.assertTrue(len(filtered_actor["items"]) >= 2)
+        self.assertTrue(all(i["actor_email"] == self.hod_bca.email for i in filtered_actor["items"]))
+
+        filtered_search = self.client.get(
+            "/api/admin/logs?search=Audit%20Logged%20Summit",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        ).json()
+        self.assertTrue(len(filtered_search["items"]) >= 1)

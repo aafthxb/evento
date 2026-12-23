@@ -23,6 +23,7 @@ from core.schemas import (
     MessageOut,
     UserDirectoryOut,
 )
+from core.services.audit import log_activity
 from core.services.cache import (
     PUBLIC_COMMUNITIES_CACHE_CONTROL,
     PUBLIC_COMMUNITIES_NAMESPACE,
@@ -237,6 +238,14 @@ def create_community(request, payload: CommunityCreateIn):
         return 409, {"detail": "A community with this name or slug already exists."}
 
     invalidate_public_communities_cache()
+    log_activity(
+        actor=request.auth,
+        action="community.create",
+        target_type="community",
+        target_id=comm.id,
+        target_label=comm.name,
+        metadata={"kind": comm.kind, "slug": comm.slug},
+    )
     return 201, _serialize_community(comm)
 
 
@@ -312,6 +321,14 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
         return 409, {"detail": "A community with this name or slug already exists."}
 
     invalidate_public_communities_cache()
+    log_activity(
+        actor=request.auth,
+        action="community.update",
+        target_type="community",
+        target_id=comm.id,
+        target_label=comm.name,
+        metadata={"fields": sorted(data.keys()), "kind": comm.kind},
+    )
     return 200, _serialize_community(comm)
 
 
@@ -361,4 +378,16 @@ def assign_leadership(request, community_id: UUID, payload: CommunityLeadershipI
         _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
 
     invalidate_public_communities_cache()
+    log_activity(
+        actor=request.auth,
+        action="community.handover",
+        target_type="community",
+        target_id=comm.id,
+        target_label=comm.name,
+        metadata={
+            "kind": comm.kind,
+            "coordinator_email": coordinator.email if coordinator else None,
+            "lead_count": len(lead_ids),
+        },
+    )
     return 200, _serialize_community(comm)

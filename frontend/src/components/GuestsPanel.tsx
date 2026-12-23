@@ -359,9 +359,10 @@ function formatTime(iso: string | null): string {
 
 export interface GuestsPanelProps {
   event?: EventDetail;
+  readOnly?: boolean;
 }
 
-export function GuestsPanel({ event }: GuestsPanelProps) {
+export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
   const isEventScoped = Boolean(event);
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -822,6 +823,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
   };
 
   const handleApprove = async (guest: GuestRecord) => {
+    if (readOnly) return;
     const action = guest.status === "payment_pending" ? "verify_payment" : "approve_waitlist";
     if (!guest.is_mock && getAccessToken()) {
       try {
@@ -845,6 +847,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
   };
 
   const handleRejectPayment = async (guest: GuestRecord) => {
+    if (readOnly) return;
     if (!guest.is_mock && getAccessToken()) {
       try {
         const updated = await registrationsApi.review(
@@ -865,13 +868,25 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
   };
 
   const handleMoveToWaitlist = (guest: GuestRecord) => {
+    if (readOnly) return;
     // TODO(backend): Wire dedicated move-to-waitlist endpoint when available on Django Ninja.
     updateGuestLocal(guest.id, { status: "waitlisted" });
     showToast("info", `${guest.student_name} moved to waitlist.`);
   };
 
-  const handleRemoveGuest = (guest: GuestRecord) => {
-    // TODO(backend): Wire DELETE /events/{id}/registrations/{reg_id} when available.
+  const handleRemoveGuest = async (guest: GuestRecord) => {
+    if (readOnly) return;
+    if (!guest.is_mock && getAccessToken()) {
+      try {
+        await registrationsApi.remove(guest.event_id, guest.id);
+      } catch (err) {
+        showToast(
+          "error",
+          err instanceof ApiError ? err.message : "Could not remove guest."
+        );
+        return;
+      }
+    }
     setGuests((prev) => prev.filter((g) => g.id !== guest.id));
     if (activeGuest?.id === guest.id) setActiveGuest(null);
     showToast("info", `${guest.student_name} removed from list.`);
@@ -881,6 +896,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
     guest: GuestRecord,
     session: "auto" | "morning" | "afternoon" = "auto"
   ) => {
+    if (readOnly) return;
     const nowIso = new Date().toISOString();
 
     if (!guest.is_mock && getAccessToken()) {
@@ -945,6 +961,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
   };
 
   const handleSendTicket = (guest: GuestRecord) => {
+    if (readOnly) return;
     // TODO(backend): Wire single-recipient ticket/certificate resend endpoint.
     showToast("success", `Ticket & pass queued for ${guest.student_email}.`);
   };
@@ -1158,14 +1175,16 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
       {/* Mobile Compact Action Bar (when nested in Event Management Hub) */}
       {isEventScoped && (
         <div className="md:hidden flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setAddOpen(true)}
-            className="min-h-[38px] px-3.5 rounded-full bg-primary text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap active:scale-95 transition-transform"
-          >
-            <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Add Guest</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="min-h-[38px] px-3.5 rounded-full bg-primary text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap active:scale-95 transition-transform"
+            >
+              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Add Guest</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportCsv}
@@ -1216,14 +1235,16 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
             </select>
           )}
 
-          <button
-            type="button"
-            onClick={() => setAddOpen(true)}
-            className="h-10 px-3.5 rounded-md bg-primary text-on-primary border border-white/20 shadow-[0_4px_14px_rgba(29,78,216,0.22),inset_0_1px_0_rgba(255,255,255,0.25)] hover:bg-primary-hover hover:-translate-y-px active:scale-[0.98] transition-all duration-300 ease-out font-label text-label-md inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <UserPlus className="w-4 h-4" aria-hidden="true" />
-            <span>Add Guest</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="h-10 px-3.5 rounded-md bg-primary text-on-primary border border-white/20 shadow-[0_4px_14px_rgba(29,78,216,0.22),inset_0_1px_0_rgba(255,255,255,0.25)] hover:bg-primary-hover hover:-translate-y-px active:scale-[0.98] transition-all duration-300 ease-out font-label text-label-md inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <UserPlus className="w-4 h-4" aria-hidden="true" />
+              <span>Add Guest</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1416,13 +1437,15 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                 Reset Filters
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setAddOpen(true)}
-              className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-all duration-300 ease-out"
-            >
-              Add Guest
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => setAddOpen(true)}
+                className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-all duration-300 ease-out"
+              >
+                Add Guest
+              </button>
+            )}
           </div>
         </section>
       ) : (
@@ -1439,7 +1462,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                     <th className="py-3.5 px-4">Status</th>
                     <th className="py-3.5 px-4">Payment / UPI</th>
                     <th className="py-3.5 px-4">Check-In</th>
-                    <th className="py-3.5 px-4 text-right">Actions</th>
+                    {!readOnly && <th className="py-3.5 px-4 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/35">
@@ -1524,8 +1547,9 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
+                                disabled={readOnly}
                                 onClick={() => handleToggleCheckIn(guest, "morning")}
-                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 ${
+                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
                                   guest.morning_scanned_at
                                     ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                     : "glass-input border-slate-200/80 text-on-surface-muted hover:text-primary hover:border-blue-200/70"
@@ -1536,8 +1560,9 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                               </button>
                               <button
                                 type="button"
+                                disabled={readOnly}
                                 onClick={() => handleToggleCheckIn(guest, "afternoon")}
-                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 ${
+                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
                                   guest.afternoon_scanned_at
                                     ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                     : "glass-input border-slate-200/80 text-on-surface-muted hover:text-primary hover:border-blue-200/70"
@@ -1550,8 +1575,9 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                           ) : (
                             <button
                               type="button"
+                              disabled={readOnly}
                               onClick={() => handleToggleCheckIn(guest, "auto")}
-                              className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 ${
+                              className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
                                 guest.status === "attended"
                                   ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                   : "glass-input border-slate-200/80 text-on-surface-secondary hover:text-primary hover:border-blue-200/70"
@@ -1562,12 +1588,15 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                                   <span>Checked In</span>
                                   <Check className="w-3 h-3 shrink-0" />
                                 </>
+                              ) : readOnly ? (
+                                "Pending"
                               ) : (
                                 "Mark In"
                               )}
                             </button>
                           )}
                         </td>
+                        {!readOnly && (
                         <td
                           className="py-3.5 px-4 text-right"
                           onClick={(e) => e.stopPropagation()}
@@ -1612,6 +1641,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                             </button>
                           </div>
                         </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -1695,8 +1725,9 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                         <>
                           <button
                             type="button"
+                            disabled={readOnly}
                             onClick={() => handleToggleCheckIn(guest, "morning")}
-                            className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                            className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors disabled:cursor-default ${
                               guest.morning_scanned_at
                                 ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
                                 : "bg-white/90 text-on-surface-muted border-slate-200"
@@ -1706,8 +1737,9 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                           </button>
                           <button
                             type="button"
+                            disabled={readOnly}
                             onClick={() => handleToggleCheckIn(guest, "afternoon")}
-                            className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                            className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors disabled:cursor-default ${
                               guest.afternoon_scanned_at
                                 ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
                                 : "bg-white/90 text-on-surface-muted border-slate-200"
@@ -1719,14 +1751,19 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                       ) : (
                         <button
                           type="button"
+                          disabled={readOnly}
                           onClick={() => handleToggleCheckIn(guest, "auto")}
-                          className={`min-h-[32px] px-3 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                          className={`min-h-[32px] px-3 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors disabled:cursor-default ${
                             guest.status === "attended"
                               ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
                               : "bg-white/90 text-primary border-slate-200"
                           }`}
                         >
-                          {guest.status === "attended" ? "Checked In ✓" : "Mark In"}
+                          {guest.status === "attended"
+                            ? "Checked In ✓"
+                            : readOnly
+                              ? "Pending"
+                              : "Mark In"}
                         </button>
                       )}
                     </div>
@@ -1865,7 +1902,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                       Open Payment Screenshot
                     </button>
                   )}
-                  {activeGuest.status === "payment_pending" && (
+                  {!readOnly && activeGuest.status === "payment_pending" && (
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
                         type="button"
@@ -1910,6 +1947,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
               </div>
 
               {/* Drawer Actions */}
+              {!readOnly && (
               <div className="mt-auto pt-3 border-t border-white/40 flex flex-col gap-2">
                 <button
                   type="button"
@@ -1937,6 +1975,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
                   </button>
                 </div>
               </div>
+              )}
             </aside>
           </div>,
           document.body

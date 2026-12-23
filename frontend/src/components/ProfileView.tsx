@@ -37,7 +37,11 @@ import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
-import { canManageCommunities, canManageRoles } from "@/lib/permissions";
+import {
+  canManageCommunities,
+  canManageRoles,
+  isAdmin,
+} from "@/lib/permissions";
 import { deferDuringTabGlide } from "@/lib/navTransition";
 import {
   BRAND,
@@ -479,20 +483,28 @@ export function ProfileView() {
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#1D4ED8]/10 md:bg-primary-container text-primary border border-[#1D4ED8]/15 md:border-transparent text-[11px] font-semibold whitespace-nowrap">
                 {academicSummary}
               </span>
-              {user.is_superuser && (
+              {isAdmin(user) && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0F172A] text-white text-[11px] md:text-xs font-semibold whitespace-nowrap">
-                  Super Admin
+                  Admin
                 </span>
               )}
-              {user.roles?.map((role) => (
-                <span
-                  key={role.id}
-                  className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/90 md:bg-surface-subtle border border-slate-200/80 md:border-border-subtle text-on-surface-secondary text-[11px] md:text-xs font-medium whitespace-nowrap"
-                >
-                  {role.role_name}
-                  {role.scope_type === "community" ? " (Community)" : ""}
-                </span>
-              ))}
+              {user.roles
+                ?.filter(
+                  (role) =>
+                    !(
+                      isAdmin(user) &&
+                      (role.role_slug === "admin" || role.role_slug === "super_admin")
+                    )
+                )
+                .map((role) => (
+                  <span
+                    key={role.id}
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/90 md:bg-surface-subtle border border-slate-200/80 md:border-border-subtle text-on-surface-secondary text-[11px] md:text-xs font-medium whitespace-nowrap"
+                  >
+                    {role.role_name === "Super Admin" ? "Admin" : role.role_name}
+                    {role.scope_type === "community" ? " (Community)" : ""}
+                  </span>
+                ))}
             </div>
           </div>
         </section>

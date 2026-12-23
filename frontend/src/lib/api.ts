@@ -617,6 +617,8 @@ export interface EventDetail extends EventSummary {
   social_links_json: Record<string, string>;
   approver_id: string | null;
   approver_name: string | null;
+  approved_by_id?: string | null;
+  approved_by_name?: string | null;
   approval_notes: string;
   attendance_mode: AttendanceMode;
   media_links_json: MediaLinkItem[];
@@ -1274,6 +1276,19 @@ export const registrationsApi = {
     invalidateMemoryCache("/events");
     return res;
   },
+
+  async remove(
+    eventId: string,
+    registrationId: string
+  ): Promise<{ detail: string }> {
+    const res = await apiRequest<{ detail: string }>(
+      `/events/${encodeURIComponent(eventId)}/registrations/${encodeURIComponent(registrationId)}`,
+      { method: "DELETE", auth: true }
+    );
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/events");
+    return res;
+  },
 };
 
 export const templatesApi = {
@@ -1710,5 +1725,50 @@ export const eventReportsApi = {
       `/events/${encodeURIComponent(eventId)}/report/pdf`
     );
     triggerBlobDownload(blob, `event-report-${eventSlug}.pdf`);
+  },
+};
+
+export interface AuditLogEntry {
+  id: string;
+  actor_id: string | null;
+  actor_name: string;
+  actor_email: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  target_label: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogEntry[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  available_actions: string[];
+}
+
+export const adminLogsApi = {
+  async list(params?: {
+    page?: number;
+    pageSize?: number;
+    action?: string;
+    actor?: string;
+    search?: string;
+  }): Promise<AuditLogListResponse> {
+    const query = new URLSearchParams();
+    if (params?.page) query.set("page", String(params.page));
+    if (params?.pageSize) query.set("page_size", String(params.pageSize));
+    if (params?.action) query.set("action", params.action);
+    if (params?.actor) query.set("actor", params.actor);
+    if (params?.search) query.set("search", params.search);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return apiRequest<AuditLogListResponse>(`/admin/logs${suffix}`, {
+      method: "GET",
+      auth: true,
+      cache: "no-store",
+    });
   },
 };

@@ -23,9 +23,13 @@ const STATUS_BADGE: Record<string, string> = {
 
 interface PaymentsWaitlistPanelProps {
   eventId: string;
+  readOnly?: boolean;
 }
 
-export function PaymentsWaitlistPanel({ eventId }: PaymentsWaitlistPanelProps) {
+export function PaymentsWaitlistPanel({
+  eventId,
+  readOnly = false,
+}: PaymentsWaitlistPanelProps) {
   const [queue, setQueue] = useState<PaymentQueueResponse | null>(null);
   const [tiers, setTiers] = useState<EventTicket[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState("");
@@ -339,7 +343,7 @@ export function PaymentsWaitlistPanel({ eventId }: PaymentsWaitlistPanelProps) {
                 </div>
               )}
 
-              {selectedReg.status === "waitlisted" && (
+              {!readOnly && selectedReg.status === "waitlisted" && (
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <button
                     type="button"
@@ -362,7 +366,7 @@ export function PaymentsWaitlistPanel({ eventId }: PaymentsWaitlistPanelProps) {
                 </div>
               )}
 
-              {selectedReg.status === "payment_pending" && (
+              {!readOnly && selectedReg.status === "payment_pending" && (
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <button
                     type="button"

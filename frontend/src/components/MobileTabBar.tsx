@@ -28,6 +28,7 @@ import {
   canAccessCommunitiesAndRoles,
   canManageCommunities,
   canManageRoles,
+  canViewManagedEvents,
 } from "@/lib/permissions";
 
 export { canAccessCommunitiesAndRoles, canManageCommunities, canManageRoles };
@@ -95,6 +96,9 @@ function getMobileRouteTitle(pathname: string): string {
   }
   if (pathname === "/admin/roles" || pathname.startsWith("/admin/roles/")) {
     return "Roles & Access";
+  }
+  if (pathname === "/admin/logs" || pathname.startsWith("/admin/logs/")) {
+    return "Audit Logs";
   }
   if (pathname === "/communities" || pathname.startsWith("/communities/")) {
     return "Communities";
@@ -172,7 +176,7 @@ function MobileTabBarInner() {
     { href: "/dashboard", label: "Home", icon: Home, active: matchesPath("/dashboard") },
     { href: "/", label: "Explore", icon: Compass, active: matchesPath("/") },
     { href: "/tickets", label: "Tickets", icon: Ticket, active: matchesPath("/tickets") },
-    ...(user
+    ...(user || canViewManagedEvents(user)
       ? [
           {
             href: "/manage",
@@ -181,7 +185,8 @@ function MobileTabBarInner() {
             active:
               matchesPath("/manage") ||
               matchesPath("/admin/communities") ||
-              matchesPath("/admin/roles"),
+              matchesPath("/admin/roles") ||
+              matchesPath("/admin/logs"),
           },
         ]
       : []),

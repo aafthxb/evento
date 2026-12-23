@@ -55,7 +55,10 @@ def _can_access_od_or_report(user: Profile, event: Event, perm: str) -> bool:
 def preview_od_letters(request, event_id: UUID, department: str | None = None):
     user: Profile = request.auth
     event = get_object_or_404(Event.objects.select_related("community", "created_by"), id=event_id)
-    if not _can_access_od_or_report(user, event, "od_letter.generate"):
+    if not (
+        _can_access_od_or_report(user, event, "od_letter.generate")
+        or has_event_permission(user, event, "event.view_manage")
+    ):
         raise HttpError(403, "Missing permission to preview OD letters.")
 
     groups = group_attendees_for_od(event, department=department)
@@ -121,7 +124,10 @@ def download_od_letters_pdf(request, event_id: UUID, department: str | None = No
 def get_event_report(request, event_id: UUID):
     user: Profile = request.auth
     event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
-    if not _can_access_od_or_report(user, event, "report.create"):
+    if not (
+        _can_access_od_or_report(user, event, "report.create")
+        or has_event_permission(user, event, "event.view_manage")
+    ):
         raise HttpError(403, "Missing permission to view event report.")
 
     report = EventReport.objects.filter(event_id=event.id).first()

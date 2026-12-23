@@ -184,6 +184,7 @@ def serialize_event_detail(
         community_id=event.community_id,
         status=event.status,
         approver_id=event.approver_id,
+        approved_by_id=event.approved_by_id,
         approval_notes=event.approval_notes,
         enable_waitlist=event.enable_waitlist,
         is_paid=event.is_paid,
@@ -204,6 +205,7 @@ def serialize_event_detail(
         community_kind=event.community.kind,
         created_by_name=event.created_by.full_name if event.created_by_id else "",
         approver_name=event.approver.full_name if event.approver_id else None,
+        approved_by_name=event.approved_by.full_name if event.approved_by_id else None,
         registered_count=count_confirmed_registrations(event),
         timeline_bucket=compute_timeline_bucket(event, now=now),
         can_edit=has_event_permission(user, event, "event.edit") if is_authed else False,
@@ -211,6 +213,18 @@ def serialize_event_detail(
         can_approve=can_approve_event(user, event) if is_authed else False,
         can_manage_collaborators=(
             has_event_permission(user, event, "event.manage_collaborators") if is_authed else False
+        ),
+        can_view_manage=(
+            has_event_permission(user, event, "event.view_manage") if is_authed else False
+        ),
+        can_customize_templates=(
+            (
+                has_event_permission(user, event, "ticket.customize")
+                or has_event_permission(user, event, "certificate.manage")
+                or has_event_permission(user, event, "event.edit")
+            )
+            if is_authed
+            else False
         ),
         can_scan=has_event_permission(user, event, "attendance.scan") if is_authed else False,
         can_verify=(

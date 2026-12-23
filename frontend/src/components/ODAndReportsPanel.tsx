@@ -32,9 +32,13 @@ type SubTab = "od" | "report" | "certificates";
 
 interface ODAndReportsPanelProps {
   event: EventDetail;
+  readOnly?: boolean;
 }
 
-export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
+export function ODAndReportsPanel({
+  event,
+  readOnly = false,
+}: ODAndReportsPanelProps) {
   const [subTab, setSubTab] = useState<SubTab>("od");
 
   // OD Letters State
@@ -279,6 +283,7 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                 Grouped automatically by Department, Program Level (UG/PG), and Year of Study for verified attendees only.
               </p>
             </div>
+            {!readOnly && event.can_generate_od && (
             <button
               type="button"
               disabled={!odData || odData.total_attendees === 0 || downloadingKey === "__all__"}
@@ -292,6 +297,7 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                   : `Download All (${odData?.departments.length ?? 0} Depts)`}
               </span>
             </button>
+            )}
           </section>
 
           {odError && (
@@ -323,6 +329,7 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                         {dept.cohorts.map((c) => c.cohort_label).join(", ")}
                       </p>
                     </div>
+                    {!readOnly && event.can_generate_od && (
                     <button
                       type="button"
                       disabled={downloadingKey === dept.department_name}
@@ -334,6 +341,7 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                         {downloadingKey === dept.department_name ? "Generating..." : "Download PDF"}
                       </span>
                     </button>
+                    )}
                   </div>
 
                   <div className="p-4 flex flex-col gap-3">
@@ -430,10 +438,11 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                   </label>
                   <textarea
                     rows={4}
+                    disabled={readOnly || !event.can_create_report}
                     value={answers.objectives || ""}
                     onChange={(e) => setAnswers((p) => ({ ...p, objectives: e.target.value }))}
                     placeholder="What were the core academic or community goals of this event?"
-                    className="w-full p-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="w-full p-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-70"
                   />
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -443,10 +452,11 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                     </label>
                     <input
                       type="text"
+                      disabled={readOnly || !event.can_create_report}
                       value={answers.resource_person || ""}
                       onChange={(e) => setAnswers((p) => ({ ...p, resource_person: e.target.value }))}
                       placeholder="e.g., Dr. Ananya Nair"
-                      className="h-10 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                      className="h-10 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-70"
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
@@ -455,12 +465,13 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                     </label>
                     <input
                       type="text"
+                      disabled={readOnly || !event.can_create_report}
                       value={answers.resource_person_designation || ""}
                       onChange={(e) =>
                         setAnswers((p) => ({ ...p, resource_person_designation: e.target.value }))
                       }
                       placeholder="e.g., Senior Engineer, KSUM"
-                      className="h-10 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                      className="h-10 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -475,10 +486,11 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                   </label>
                   <textarea
                     rows={5}
+                    disabled={readOnly || !event.can_create_report}
                     value={answers.session_summary || ""}
                     onChange={(e) => setAnswers((p) => ({ ...p, session_summary: e.target.value }))}
                     placeholder="Summarize the agenda, keynote highlights, workshops, or competitions held."
-                    className="w-full p-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="w-full p-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-70"
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -487,10 +499,11 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                   </label>
                   <textarea
                     rows={3}
+                    disabled={readOnly || !event.can_create_report}
                     value={answers.outcomes || ""}
                     onChange={(e) => setAnswers((p) => ({ ...p, outcomes: e.target.value }))}
                     placeholder="Skills gained, winners, student feedback, or deliverables."
-                    className="w-full p-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="w-full p-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-70"
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -499,10 +512,11 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                   </label>
                   <textarea
                     rows={2}
+                    disabled={readOnly || !event.can_create_report}
                     value={answers.follow_up_notes || ""}
                     onChange={(e) => setAnswers((p) => ({ ...p, follow_up_notes: e.target.value }))}
                     placeholder="Action items for future editions or department archives."
-                    className="w-full p-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="w-full p-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-70"
                   />
                 </div>
               </>
@@ -519,23 +533,27 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                       Upload 2–6 photos. Images are automatically compressed in the browser before upload.
                     </p>
                   </div>
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => handleUploadPhotos(e.target.files)}
-                  />
-                  <button
-                    type="button"
-                    disabled={reportBusy || photoUrls.length >= 6}
-                    onClick={() => photoInputRef.current?.click()}
-                    className="px-3.5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-50 font-label text-label-sm inline-flex items-center gap-1.5"
-                  >
-                    <ImagePlus className="w-4 h-4" aria-hidden="true" />
-                    <span>{reportBusy ? "Uploading..." : "Upload Photos"}</span>
-                  </button>
+                  {!readOnly && event.can_create_report && (
+                    <>
+                      <input
+                        ref={photoInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => handleUploadPhotos(e.target.files)}
+                      />
+                      <button
+                        type="button"
+                        disabled={reportBusy || photoUrls.length >= 6}
+                        onClick={() => photoInputRef.current?.click()}
+                        className="px-3.5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-50 font-label text-label-sm inline-flex items-center gap-1.5"
+                      >
+                        <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                        <span>{reportBusy ? "Uploading..." : "Upload Photos"}</span>
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 {photoUrls.length === 0 ? (
@@ -555,14 +573,16 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                           alt={`Report photo ${idx + 1}`}
                           className="w-full h-40 object-cover"
                         />
-                        <button
-                          type="button"
-                          aria-label={`Remove photo ${idx + 1}`}
-                          onClick={() => setPhotoUrls((prev) => prev.filter((_, i) => i !== idx))}
-                          className="absolute top-2 right-2 w-8 h-8 rounded-full bg-surface/90 text-status-danger flex items-center justify-center shadow"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {!readOnly && event.can_create_report && (
+                          <button
+                            type="button"
+                            aria-label={`Remove photo ${idx + 1}`}
+                            onClick={() => setPhotoUrls((prev) => prev.filter((_, i) => i !== idx))}
+                            className="absolute top-2 right-2 w-8 h-8 rounded-full bg-surface/90 text-status-danger flex items-center justify-center shadow"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -664,26 +684,28 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {event.can_create_report && (
-                  <button
-                    type="button"
-                    disabled={reportBusy}
-                    onClick={handleSaveReport}
-                    className="min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface inline-flex items-center gap-1.5"
-                  >
-                    <Save className="w-4 h-4" aria-hidden="true" />
-                    <span>Save Draft</span>
-                  </button>
+                {!readOnly && event.can_create_report && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={reportBusy}
+                      onClick={handleSaveReport}
+                      className="min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface inline-flex items-center gap-1.5"
+                    >
+                      <Save className="w-4 h-4" aria-hidden="true" />
+                      <span>Save Draft</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reportBusy}
+                      onClick={handleExportReportPdf}
+                      className="min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-sm inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-4 h-4" aria-hidden="true" />
+                      <span>{reportBusy ? "Exporting..." : "Export Report PDF"}</span>
+                    </button>
+                  </>
                 )}
-                <button
-                  type="button"
-                  disabled={reportBusy}
-                  onClick={handleExportReportPdf}
-                  className="min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-sm inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-4 h-4" aria-hidden="true" />
-                  <span>{reportBusy ? "Exporting..." : "Export Report PDF"}</span>
-                </button>
               </div>
             </div>
           </section>
@@ -706,21 +728,22 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={batchSize}
+                  disabled={readOnly || !event.can_manage_certificates}
                   onChange={(e) => setBatchSize(Number(e.target.value) as 10 | 15 | 20)}
                   aria-label="Certificate email batch size"
-                  className="h-10 px-3 rounded glass-input font-label text-label-sm text-on-surface"
+                  className="h-10 px-3 rounded glass-input font-label text-label-sm text-on-surface disabled:opacity-60"
                 >
                   <option value={10}>10 per batch</option>
                   <option value={15}>15 per batch</option>
                   <option value={20}>20 per batch</option>
                 </select>
+                {!readOnly && event.can_manage_certificates && (
                 <button
                   type="button"
                   disabled={
                     sendingBatch ||
                     !certStatus ||
-                    certStatus.remaining_unsent === 0 ||
-                    !event.can_manage_certificates
+                    certStatus.remaining_unsent === 0
                   }
                   onClick={handleSendCertBatch}
                   className="h-10 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-50 font-label text-label-sm inline-flex items-center gap-2"
@@ -730,6 +753,7 @@ export function ODAndReportsPanel({ event }: ODAndReportsPanelProps) {
                     {sendingBatch ? "Sending Batch..." : "Send Next Batch"}
                   </span>
                 </button>
+                )}
               </div>
             </div>
 

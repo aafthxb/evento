@@ -1,8 +1,9 @@
 """Idempotent seed helpers for built-in roles and starter campus communities."""
+from django.db import transaction
 from django.utils.text import slugify
 
 from config.permissions import ALL_PERMISSIONS, BUILTIN_ROLES
-from core.models import Community, CommunityKind, Role
+from core.models import Community, CommunityKind, Role, ScopeType, UserRole
 
 STARTER_DEPARTMENTS: list[dict[str, str]] = [
     {"name": "BCA", "slug": "bca", "description": "Department of Computer Applications"},
@@ -20,20 +21,49 @@ STARTER_CLUBS: list[dict[str, str]] = [
 
 
 def seed_builtin_roles() -> list[Role]:
-    """Create or sync the 7 built-in RBAC roles with rank and explicit permission flag maps."""
+    """Create or sync the 7 built-in RBAC roles with rank and explicit permission flag maps.
+
+    Automatically migrates any legacy `super_admin` Role record to canonical `admin` ("Admin").
+    """
     roles: list[Role] = []
-    for slug, meta in BUILTIN_ROLES.items():
-        flags = {perm: (perm in meta["permissions"]) for perm in sorted(ALL_PERMISSIONS)}
-        role, _ = Role.objects.update_or_create(
-            slug=slug,
-            defaults={
-                "name": meta["name"],
-                "rank": meta["rank"],
-                "is_custom": False,
-                "permissions_json": flags,
-            },
-        )
-        roles.append(role)
+    with transaction.atomic():
+        legacy_super = Role.objects.filter(slug="super_admin").first()
+        canonical_admin = Role.objects.filter(slug="admin").first()
+        if legacy_super is not None:
+            if canonical_admin is not None:
+                for assignment in UserRole.objects.filter(role=legacy_super):
+                    exists = UserRole.objects.filter(
+                        user_id=assignment.user_id,
+                        role=canonical_admin,
+                        scope_type=assignment.scope_type,
+                        scope_id=assignment.scope_id,
+                    ).exists()
+                    if not exists:
+                        UserRole.objects.create(
+                            user_id=assignment.user_id,
+                            role=canonical_admin,
+                            scope_type=assignment.scope_type,
+                            scope_id=assignment.scope_id,
+                        )
+                    assignment.delete()
+                legacy_super.delete()
+            else:
+                legacy_super.slug = "admin"
+                legacy_super.name = BUILTIN_ROLES["admin"]["name"]
+                legacy_super.save(update_fields=["slug", "name", "updated_at"])
+
+        for slug, meta in BUILTIN_ROLES.items():
+            flags = {perm: (perm in meta["permissions"]) for perm in sorted(ALL_PERMISSIONS)}
+            role, _ = Role.objects.update_or_create(
+                slug=slug,
+                defaults={
+                    "name": meta["name"],
+                    "rank": meta["rank"],
+                    "is_custom": False,
+                    "permissions_json": flags,
+                },
+            )
+            roles.append(role)
     return roles
 
 

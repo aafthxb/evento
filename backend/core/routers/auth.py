@@ -23,6 +23,8 @@ from config.permissions import (
     get_effective_permissions,
     get_role_management_scope,
     get_user_max_role_rank,
+    get_viewable_manage_community_ids,
+    has_global_event_view_manage_access,
 )
 from core.models import (
     BaseRole,
@@ -90,7 +92,11 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
     max_rank = get_user_max_role_rank(user)
     effective_perms = get_effective_permissions(user, community_id=user.department_id)
     if role_scope["can_manage_roles"]:
-        effective_perms = effective_perms | get_actor_grantable_permissions(user)
+        effective_perms = effective_perms | {"roles.manage"}
+        if role_scope["is_global"]:
+            effective_perms = effective_perms | get_actor_grantable_permissions(user)
+    if has_global_event_view_manage_access(user) or get_viewable_manage_community_ids(user):
+        effective_perms = effective_perms | {"event.view_manage"}
     return ProfileOut(
         id=user.id,
         full_name=user.full_name,

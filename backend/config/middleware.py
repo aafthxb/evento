@@ -3,6 +3,7 @@ from django.utils.cache import patch_vary_headers
 
 # Endpoints that must NEVER be cached by shared caches, CDNs, or browsers.
 _SENSITIVE_PREFIXES = (
+    "/api/admin/",
     "/api/auth/",
     "/api/roles/",
     "/api/registrations/",

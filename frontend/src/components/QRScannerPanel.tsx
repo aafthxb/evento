@@ -30,6 +30,7 @@ import {
 interface QRScannerPanelProps {
   event: EventDetail;
   onEventUpdated: (updated: EventDetail) => void;
+  readOnly?: boolean;
 }
 
 interface FeedbackState {
@@ -51,7 +52,11 @@ function formatTime(iso: string | null): string {
   }
 }
 
-export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
+export function QRScannerPanel({
+  event,
+  onEventUpdated,
+  readOnly = false,
+}: QRScannerPanelProps) {
   const scannerRegionId = `evento-qr-reader-${event.id}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scannerRef = useRef<any>(null);
@@ -393,26 +398,27 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
                 Camera QR Scanner
               </h2>
             </div>
-            {cameraActive ? (
-              <button
-                type="button"
-                onClick={stopCamera}
-                className="min-h-[38px] px-3.5 py-1.5 rounded bg-status-danger-bg text-status-danger font-label text-label-sm inline-flex items-center gap-1.5"
-              >
-                <CameraOff className="w-4 h-4" aria-hidden="true" />
-                <span>Stop Camera</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={cameraBusy}
-                onClick={startCamera}
-                className="min-h-[38px] px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-sm inline-flex items-center gap-1.5"
-              >
-                <Camera className="w-4 h-4" aria-hidden="true" />
-                <span>{cameraBusy ? "Starting..." : "Start Rear Camera"}</span>
-              </button>
-            )}
+            {!readOnly &&
+              (cameraActive ? (
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded bg-status-danger-bg text-status-danger font-label text-label-sm inline-flex items-center gap-1.5"
+                >
+                  <CameraOff className="w-4 h-4" aria-hidden="true" />
+                  <span>Stop Camera</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={cameraBusy}
+                  onClick={startCamera}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-sm inline-flex items-center gap-1.5"
+                >
+                  <Camera className="w-4 h-4" aria-hidden="true" />
+                  <span>{cameraBusy ? "Starting..." : "Start Rear Camera"}</span>
+                </button>
+              ))}
           </div>
 
           <div
@@ -423,7 +429,13 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-white/80 gap-2 pointer-events-none">
                 <QrCode className="w-10 h-10 text-blue-300" aria-hidden="true" />
                 <p className="font-body text-body-sm max-w-xs">
-                  Tap <strong>Start Rear Camera</strong> to scan student QR passes, or enter a token manually below.
+                  {readOnly ? (
+                    "Read-only view — camera scanning and manual check-ins are disabled."
+                  ) : (
+                    <>
+                      Tap <strong>Start Rear Camera</strong> to scan student QR passes, or enter a token manually below.
+                    </>
+                  )}
                 </p>
               </div>
             )}
@@ -436,6 +448,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
           )}
 
           {/* Direct QR Token Fallback */}
+          {!readOnly && (
           <form onSubmit={handleTokenSubmit} className="flex items-center gap-2">
             <input
               type="text"
@@ -452,6 +465,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
               Check In
             </button>
           </form>
+          )}
         </section>
 
         {/* Live Result & Recent Scans */}
@@ -604,7 +618,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
                   <th className="py-2.5 px-3">Tier</th>
                   <th className="py-2.5 px-3">Status</th>
                   {isDual && <th className="py-2.5 px-3">AM / PM</th>}
-                  <th className="py-2.5 px-4 text-right">Action</th>
+                  {!readOnly && <th className="py-2.5 px-4 text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-footer font-body text-body-sm">
@@ -648,6 +662,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
                         PM: {formatTime(entry.afternoon_scanned_at)}
                       </td>
                     )}
+                    {!readOnly && (
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
                       {isDual ? (
                         <div className="inline-flex items-center gap-1.5">
@@ -694,6 +709,7 @@ export function QRScannerPanel({ event, onEventUpdated }: QRScannerPanelProps) {
                         </button>
                       )}
                     </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
