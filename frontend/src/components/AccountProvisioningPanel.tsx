@@ -20,7 +20,6 @@ import {
   ShieldAlert,
   Upload,
   User,
-  UserPlus,
 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
@@ -472,38 +471,15 @@ export function AccountProvisioningPanel() {
     triggerBlobDownload(blob, "evento-bulk-import-report.csv");
   };
 
-  const roleScopeSummary = allowedRoles
-    .map((r) => ROLE_LABELS[r] || r)
-    .join(", ");
-  const deptScopeSummary = isDepartmentLocked
-    ? `${scopedDepartments[0].name} department only`
-    : isDepartmentScoped
-      ? scopedDepartments.map((d) => d.name).join(", ")
-      : "Any department";
-
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <h1 className="font-headline text-headline-lg text-on-surface">
-              Create Account
-            </h1>
-            <p className="font-body text-body-md text-on-surface-secondary">
-              Provision student and staff accounts individually or upload a CSV batch.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-container/80 border border-primary/20 text-primary font-label text-label-sm">
-              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Can create: {roleScopeSummary}</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-subtle border border-border-subtle text-on-surface-secondary font-label text-label-sm">
-              {isDepartmentScoped && <Lock className="w-3.5 h-3.5" aria-hidden="true" />}
-              <span>{deptScopeSummary}</span>
-            </span>
-          </div>
-        </div>
+    <div className="flex flex-col gap-6 w-full">
+      <header className="flex flex-col gap-1">
+        <h1 className="font-headline text-headline-lg text-on-surface">
+          Create Account
+        </h1>
+        <p className="font-body text-body-md text-on-surface-secondary">
+          Provision student and staff accounts individually or upload a CSV batch.
+        </p>
       </header>
 
       <SlidingTabs
@@ -515,7 +491,7 @@ export function AccountProvisioningPanel() {
           setBulkError(null);
         }}
         className="self-start"
-        buttonClassName="px-4 py-2 min-h-[40px] font-label text-label-md"
+        buttonClassName="px-3.5 py-1.5 min-h-[36px] font-label text-label-md shrink-0 whitespace-nowrap"
         options={[
           { value: "single", label: "Single Account" },
           { value: "bulk", label: "Bulk Import (CSV)" },
@@ -523,7 +499,7 @@ export function AccountProvisioningPanel() {
       />
 
       {tab === "single" ? (
-        <section className="glass-panel rounded-md p-6 flex flex-col gap-5 max-w-2xl">
+        <section className="glass-panel rounded-md p-6 flex flex-col gap-5 w-full">
           {createdResult && (
             <div
               role="status"
@@ -621,47 +597,109 @@ export function AccountProvisioningPanel() {
           </div>
 
           <form className="flex flex-col gap-4" onSubmit={handleSingleSubmit}>
-            <div className="flex flex-col gap-1.5">
-              <span className="font-label text-label-md text-on-surface">
-                Account Type <span className="text-status-danger">*</span>
-              </span>
-              <SlidingTabs
-                role="radiogroup"
-                ariaLabel="Account Type"
-                fullWidth
-                value={accountType}
-                onChange={(nextType) => {
-                  setAccountType(nextType);
-                  setError(null);
-                }}
-                className="h-11 bg-slate-200/60 border border-slate-300/60 p-1 !rounded-xl"
-                buttonClassName="h-full font-label text-label-md !rounded-lg"
-                pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-lg"
-                activeTextClassName="text-[#1D4ED8] font-semibold"
-                inactiveTextClassName="text-slate-600 hover:text-slate-900"
-                options={[
-                  { value: "student", label: "Student" },
-                  { value: "staff", label: "Staff" },
-                ]}
-              />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-on-surface">
+                  Account Type <span className="text-status-danger">*</span>
+                </span>
+                <SlidingTabs
+                  role="radiogroup"
+                  ariaLabel="Account Type"
+                  fullWidth
+                  value={accountType}
+                  onChange={(nextType) => {
+                    setAccountType(nextType);
+                    setError(null);
+                  }}
+                  className="h-11 bg-slate-200/60 border border-slate-300/60 p-1 !rounded-xl"
+                  buttonClassName="h-full font-label text-label-md !rounded-lg"
+                  pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-lg"
+                  activeTextClassName="text-[#1D4ED8] font-semibold"
+                  inactiveTextClassName="text-slate-600 hover:text-slate-900"
+                  options={[
+                    { value: "student", label: "Student" },
+                    { value: "staff", label: "Staff" },
+                  ]}
+                />
+              </div>
+
+              {accountType === "student" ? (
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Program Level <span className="text-status-danger">*</span>
+                  </span>
+                  <SlidingTabs
+                    role="radiogroup"
+                    ariaLabel="Program Level"
+                    fullWidth
+                    value={programLevel}
+                    onChange={handleProgramLevelChange}
+                    className="h-11 bg-slate-200/60 border border-slate-300/60 p-1 !rounded-xl"
+                    buttonClassName="h-full font-label text-label-md !rounded-lg"
+                    pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-lg"
+                    activeTextClassName="text-[#1D4ED8] font-semibold"
+                    inactiveTextClassName="text-slate-600 hover:text-slate-900"
+                    options={PROGRAM_LEVELS.map((level) => ({
+                      value: level,
+                      label: level,
+                    }))}
+                  />
+                </div>
+              ) : (
+                <div className="hidden md:block" aria-hidden="true" />
+              )}
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="provision-full-name" className="font-label text-label-md text-on-surface">
-                Full Name <span className="text-status-danger">*</span>
-              </label>
-              <input
-                id="provision-full-name"
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Enter full name"
-                className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-              />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="provision-full-name" className="font-label text-label-md text-on-surface">
+                  Full Name <span className="text-status-danger">*</span>
+                </label>
+                <input
+                  id="provision-full-name"
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Enter full name"
+                  className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                />
+              </div>
+
+              {accountType === "student" ? (
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="provision-register-no" className="font-label text-label-md text-on-surface">
+                    Roll Number <span className="text-status-danger">*</span>
+                  </label>
+                  <input
+                    id="provision-register-no"
+                    type="text"
+                    required
+                    value={registerNo}
+                    onChange={(e) => setRegisterNo(e.target.value.toUpperCase())}
+                    placeholder="e.g. BCA202607"
+                    className="h-11 px-3 rounded glass-input font-mono text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="provision-staff-id" className="font-label text-label-md text-on-surface">
+                    Staff ID{" "}
+                    <span className="text-on-surface-muted font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    id="provision-staff-id"
+                    type="text"
+                    value={staffId}
+                    onChange={(e) => setStaffId(e.target.value.toUpperCase())}
+                    placeholder="Optional, e.g. EMP-042"
+                    className="h-11 px-3 rounded glass-input font-mono text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  />
+                </div>
+              )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="provision-email" className="font-label text-label-md text-on-surface">
                   Email Address <span className="text-status-danger">*</span>
@@ -692,210 +730,156 @@ export function AccountProvisioningPanel() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="provision-password" className="font-label text-label-md text-on-surface">
-                Password{" "}
-                <span className="text-on-surface-muted font-normal">
-                  (Optional — leave blank to auto-generate)
-                </span>
-              </label>
-              <input
-                id="provision-password"
-                type="password"
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 8 characters, or blank for temp password"
-                className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-              />
-            </div>
-
             {accountType === "student" ? (
-              <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="flex flex-col gap-1.5">
-                  <span className="font-label text-label-md text-on-surface">
-                    Program Level <span className="text-status-danger">*</span>
-                  </span>
-                  <SlidingTabs
-                    role="radiogroup"
-                    ariaLabel="Program Level"
-                    fullWidth
-                    value={programLevel}
-                    onChange={handleProgramLevelChange}
-                    className="h-11 bg-slate-200/60 border border-slate-300/60 p-1 !rounded-xl"
-                    buttonClassName="h-full font-label text-label-md !rounded-lg"
-                    pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-lg"
-                    activeTextClassName="text-[#1D4ED8] font-semibold"
-                    inactiveTextClassName="text-slate-600 hover:text-slate-900"
-                    options={PROGRAM_LEVELS.map((level) => ({
-                      value: level,
-                      label: level,
-                    }))}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="provision-department"
-                      className="font-label text-label-md text-on-surface inline-flex items-center gap-1"
-                    >
-                      <span>Department</span>
-                      <span className="text-status-danger">*</span>
-                      {isDepartmentLocked && (
-                        <Lock
-                          className="w-3.5 h-3.5 text-on-surface-muted"
-                          aria-label="Locked to your department"
-                        />
-                      )}
-                    </label>
-                    <select
-                      id="provision-department"
-                      required
-                      disabled={isDepartmentLocked}
-                      value={department}
-                      onChange={(e) => setDepartment(e.target.value)}
-                      className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface disabled:opacity-75 disabled:cursor-not-allowed focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                    >
-                      {scopedDepartments.map((dept) => (
-                        <option key={dept.slug} value={dept.name}>
-                          {dept.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="provision-year"
-                      className="font-label text-label-md text-on-surface"
-                    >
-                      Year of Study <span className="text-status-danger">*</span>
-                    </label>
-                    <select
-                      id="provision-year"
-                      required
-                      value={yearOfStudy}
-                      onChange={(e) => setYearOfStudy(Number(e.target.value))}
-                      className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                    >
-                      {yearOptions.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="provision-register-no" className="font-label text-label-md text-on-surface">
-                    Roll Number <span className="text-status-danger">*</span>
+                  <label
+                    htmlFor="provision-department"
+                    className="font-label text-label-md text-on-surface inline-flex items-center gap-1"
+                  >
+                    <span>Department</span>
+                    <span className="text-status-danger">*</span>
+                    {isDepartmentLocked && (
+                      <Lock
+                        className="w-3.5 h-3.5 text-on-surface-muted"
+                        aria-label="Locked to your department"
+                      />
+                    )}
                   </label>
-                  <input
-                    id="provision-register-no"
-                    type="text"
+                  <select
+                    id="provision-department"
                     required
-                    value={registerNo}
-                    onChange={(e) => setRegisterNo(e.target.value.toUpperCase())}
-                    placeholder="e.g. BCA202607"
-                    className="h-11 px-3 rounded glass-input font-mono text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                  />
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="provision-designation"
-                      className="font-label text-label-md text-on-surface"
-                    >
-                      Designation <span className="text-status-danger">*</span>
-                    </label>
-                    <select
-                      id="provision-designation"
-                      required
-                      value={designation}
-                      onChange={(e) =>
-                        setDesignation(e.target.value as StaffDesignation)
-                      }
-                      className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                    >
-                      {allowedStaffDesignations.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="provision-staff-department"
-                      className="font-label text-label-md text-on-surface inline-flex items-center gap-1"
-                    >
-                      <span>Department</span>
-                      {designation !== "principal" && (
-                        <span className="text-status-danger">*</span>
-                      )}
-                      {isDepartmentLocked && (
-                        <Lock
-                          className="w-3.5 h-3.5 text-on-surface-muted"
-                          aria-label="Locked to your department"
-                        />
-                      )}
-                    </label>
-                    <select
-                      id="provision-staff-department"
-                      required={designation !== "principal"}
-                      disabled={isDepartmentLocked}
-                      value={department}
-                      onChange={(e) => setDepartment(e.target.value)}
-                      className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface disabled:opacity-75 disabled:cursor-not-allowed focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                    >
-                      {designation === "principal" && !isDepartmentScoped && (
-                        <option value="">All Departments (Optional)</option>
-                      )}
-                      {scopedDepartments.map((dept) => (
-                        <option key={dept.slug} value={dept.name}>
-                          {dept.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                    disabled={isDepartmentLocked}
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface disabled:opacity-75 disabled:cursor-not-allowed focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  >
+                    {scopedDepartments.map((dept) => (
+                      <option key={dept.slug} value={dept.name}>
+                        {dept.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label htmlFor="provision-staff-id" className="font-label text-label-md text-on-surface">
-                    Staff ID{" "}
-                    <span className="text-on-surface-muted font-normal">(Optional)</span>
+                  <label
+                    htmlFor="provision-year"
+                    className="font-label text-label-md text-on-surface"
+                  >
+                    Year of Study <span className="text-status-danger">*</span>
                   </label>
-                  <input
-                    id="provision-staff-id"
-                    type="text"
-                    value={staffId}
-                    onChange={(e) => setStaffId(e.target.value.toUpperCase())}
-                    placeholder="Optional, e.g. EMP-042"
-                    className="h-11 px-3 rounded glass-input font-mono text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                  />
+                  <select
+                    id="provision-year"
+                    required
+                    value={yearOfStudy}
+                    onChange={(e) => setYearOfStudy(Number(e.target.value))}
+                    className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  >
+                    {yearOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              </>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="provision-designation"
+                    className="font-label text-label-md text-on-surface"
+                  >
+                    Designation <span className="text-status-danger">*</span>
+                  </label>
+                  <select
+                    id="provision-designation"
+                    required
+                    value={designation}
+                    onChange={(e) =>
+                      setDesignation(e.target.value as StaffDesignation)
+                    }
+                    className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  >
+                    {allowedStaffDesignations.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="provision-staff-department"
+                    className="font-label text-label-md text-on-surface inline-flex items-center gap-1"
+                  >
+                    <span>Department</span>
+                    {designation !== "principal" && (
+                      <span className="text-status-danger">*</span>
+                    )}
+                    {isDepartmentLocked && (
+                      <Lock
+                        className="w-3.5 h-3.5 text-on-surface-muted"
+                        aria-label="Locked to your department"
+                      />
+                    )}
+                  </label>
+                  <select
+                    id="provision-staff-department"
+                    required={designation !== "principal"}
+                    disabled={isDepartmentLocked}
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface disabled:opacity-75 disabled:cursor-not-allowed focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  >
+                    {designation === "principal" && !isDepartmentScoped && (
+                      <option value="">All Departments (Optional)</option>
+                    )}
+                    {scopedDepartments.map((dept) => (
+                      <option key={dept.slug} value={dept.name}>
+                        {dept.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             )}
 
-            <div className="pt-2">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-lg transition-colors"
-              >
-                {submitting ? "Creating account..." : "Create Account"}
-              </button>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end pt-1">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="provision-password" className="font-label text-label-md text-on-surface">
+                  Password{" "}
+                  <span className="text-on-surface-muted font-normal">
+                    (Optional — leave blank to auto-generate)
+                  </span>
+                </label>
+                <input
+                  id="provision-password"
+                  type="password"
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 8 characters, or blank for temp password"
+                  className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                />
+              </div>
+
+              <div className="flex md:justify-end">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-lg transition-colors"
+                >
+                  {submitting ? "Creating account..." : "Create Account"}
+                </button>
+              </div>
             </div>
           </form>
         </section>
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-6 w-full">
           {/* Example format table + download */}
           <section className="glass-panel rounded-md overflow-hidden">
             <div className="px-5 py-4 border-b border-border-subtle flex flex-wrap items-center justify-between gap-3">
@@ -957,8 +941,7 @@ export function AccountProvisioningPanel() {
                 Upload CSV File
               </h2>
               <p className="font-body text-body-sm text-on-surface-muted">
-                Every row is checked independently against your role permissions and department
-                scope. Invalid rows are skipped and reported without stopping valid rows.
+                Invalid rows are skipped and reported without stopping valid rows.
               </p>
             </div>
 
