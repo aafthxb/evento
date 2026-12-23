@@ -2340,6 +2340,29 @@ class EventoBackendTests(TestCase):
         ).json()
         self.assertEqual([e["id"] for e in hod_bca_queue], [str(pending_bca.id)])
         self.assertTrue(hod_bca_queue[0]["can_approve"])
+        self.assertEqual(
+            hod_bca_queue[0]["created_by"],
+            {
+                "id": str(self.student_a.id),
+                "full_name": self.student_a.full_name,
+                "email": self.student_a.email,
+                "role": self.student_a.base_role,
+            },
+        )
+        hod_bca_detail = self.client.get(
+            f"/api/events/by-slug/{pending_bca.slug}",
+            HTTP_AUTHORIZATION=f"Bearer {hod_bca_token}",
+        )
+        self.assertEqual(hod_bca_detail.status_code, 200)
+        self.assertEqual(
+            hod_bca_detail.json()["created_by"],
+            {
+                "id": str(self.student_a.id),
+                "full_name": self.student_a.full_name,
+                "email": self.student_a.email,
+                "role": self.student_a.base_role,
+            },
+        )
 
         hod_bca_managed = self.client.get(
             "/api/events/managed",
@@ -2412,6 +2435,14 @@ class EventoBackendTests(TestCase):
         )
         self.assertEqual(approve_res.status_code, 200, approve_res.content)
         self.assertEqual(approve_res.json()["status"], "published")
+
+        # Public endpoints must not leak creator email/summary object
+        public_list = self.client.get("/api/events/").json()
+        public_bca = next(e for e in public_list if e["id"] == str(pending_bca.id))
+        self.assertIsNone(public_bca["created_by"])
+        public_detail = self.client.get(f"/api/events/by-slug/{pending_bca.slug}")
+        self.assertEqual(public_detail.status_code, 200)
+        self.assertIsNone(public_detail.json()["created_by"])
 
         reject_res = self.client.post(
             f"/api/events/{pending_mulearn.id}/status",

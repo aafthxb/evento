@@ -17,7 +17,12 @@ from core.models import (
     ScopeType,
     UserRole,
 )
-from core.schemas import EventDetailOut, EventSummaryOut, EventTicketPublicOut
+from core.schemas import (
+    EventCreatorSummaryOut,
+    EventDetailOut,
+    EventSummaryOut,
+    EventTicketPublicOut,
+)
 
 DEFAULT_LOCAL_TZ = ZoneInfo("Asia/Kolkata")
 
@@ -81,10 +86,25 @@ def count_confirmed_registrations(event: Event) -> int:
     return event.registrations.filter(status__in=COUNTED_REGISTRATION_STATUSES).count()
 
 
+def _serialize_creator(event: Event) -> EventCreatorSummaryOut | None:
+    if not event.created_by_id:
+        return None
+    creator = event.created_by
+    if creator is None:
+        return None
+    return EventCreatorSummaryOut(
+        id=creator.id,
+        full_name=creator.full_name,
+        email=creator.email,
+        role=creator.base_role,
+    )
+
+
 def serialize_event_summary(
     event: Event,
     now: datetime | None = None,
     can_approve: bool = False,
+    include_creator: bool = False,
 ) -> EventSummaryOut:
     return EventSummaryOut(
         id=event.id,
@@ -114,6 +134,7 @@ def serialize_event_summary(
         registered_count=count_confirmed_registrations(event),
         timeline_bucket=compute_timeline_bucket(event, now=now),
         can_approve=can_approve,
+        created_by=_serialize_creator(event) if include_creator else None,
     )
 
 
@@ -163,6 +184,33 @@ def serialize_event_detail(
     now: datetime | None = None,
 ) -> EventDetailOut:
     is_authed = bool(user and getattr(user, "is_authenticated", False))
+    can_edit = has_event_permission(user, event, "event.edit") if is_authed else False
+    can_delete = has_event_permission(user, event, "event.delete") if is_authed else False
+    can_approve = can_approve_event(user, event) if is_authed else False
+    can_manage_collaborators = (
+        has_event_permission(user, event, "event.manage_collaborators") if is_authed else False
+    )
+    can_view_manage = (
+        has_event_permission(user, event, "event.view_manage") if is_authed else False
+    )
+    can_scan = has_event_permission(user, event, "attendance.scan") if is_authed else False
+    can_verify = (
+        (
+            has_event_permission(user, event, "payment.verify")
+            or has_event_permission(user, event, "registration.approve")
+        )
+        if is_authed
+        else False
+    )
+    include_creator_details = is_authed and (
+        event.created_by_id == user.id
+        or can_approve
+        or can_edit
+        or can_view_manage
+        or can_manage_collaborators
+        or can_scan
+        or can_verify
+    )
     return EventDetailOut(
         id=event.id,
         slug=event.slug,
@@ -204,37 +252,27 @@ def serialize_event_detail(
         community_slug=event.community.slug,
         community_kind=event.community.kind,
         created_by_name=event.created_by.full_name if event.created_by_id else "",
+        created_by=_serialize_creator(event) if include_creator_details else None,
         approver_name=event.approver.full_name if event.approver_id else None,
         approved_by_name=event.approved_by.full_name if event.approved_by_id else None,
         registered_count=count_confirmed_registrations(event),
         timeline_bucket=compute_timeline_bucket(event, now=now),
-        can_edit=has_event_permission(user, event, "event.edit") if is_authed else False,
-        can_delete=has_event_permission(user, event, "event.delete") if is_authed else False,
-        can_approve=can_approve_event(user, event) if is_authed else False,
-        can_manage_collaborators=(
-            has_event_permission(user, event, "event.manage_collaborators") if is_authed else False
-        ),
-        can_view_manage=(
-            has_event_permission(user, event, "event.view_manage") if is_authed else False
-        ),
+        can_edit=can_edit,
+        can_delete=can_delete,
+        can_approve=can_approve,
+        can_manage_collaborators=can_manage_collaborators,
+        can_view_manage=can_view_manage,
         can_customize_templates=(
             (
                 has_event_permission(user, event, "ticket.customize")
                 or has_event_permission(user, event, "certificate.manage")
-                or has_event_permission(user, event, "event.edit")
+                or can_edit
             )
             if is_authed
             else False
         ),
-        can_scan=has_event_permission(user, event, "attendance.scan") if is_authed else False,
-        can_verify=(
-            (
-                has_event_permission(user, event, "payment.verify")
-                or has_event_permission(user, event, "registration.approve")
-            )
-            if is_authed
-            else False
-        ),
+        can_scan=can_scan,
+        can_verify=can_verify,
         can_manage_certificates=(
             has_event_permission(user, event, "certificate.manage") if is_authed else False
         ),

@@ -8,11 +8,21 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Loader2,
+  User,
   XCircle,
 } from "lucide-react";
 
 import { formatEventStatusLabel } from "@/config/brand";
 import type { EventSummary } from "@/lib/api";
+
+function formatCreatorRole(role: string): string {
+  const normalized = role.trim().toLowerCase();
+  if (!normalized) return "";
+  if (normalized === "hod") return "HOD";
+  return normalized
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 const MAX_DASHBOARD_APPROVALS = 5;
 
@@ -153,6 +163,32 @@ export function DashboardPendingApprovals({
                       })}
                     </span>
                   </div>
+                  {ev.created_by?.full_name && (
+                    <div
+                      className="relative z-10 w-fit max-w-full inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] md:text-[12px] text-on-surface-muted min-w-0"
+                      title={[ev.created_by.email, formatCreatorRole(ev.created_by.role)]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    >
+                      <User className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        Requested by{" "}
+                        <span className="font-medium text-on-surface-secondary">
+                          {ev.created_by.full_name}
+                        </span>
+                      </span>
+                      {ev.created_by.role && (
+                        <span className="text-on-surface-muted">
+                          ({formatCreatorRole(ev.created_by.role)})
+                        </span>
+                      )}
+                      {ev.created_by.email && (
+                        <span className="hidden sm:inline truncate text-on-surface-muted/85">
+                          · {ev.created_by.email}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div

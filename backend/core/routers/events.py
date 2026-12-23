@@ -200,7 +200,7 @@ def list_managed_events(
     has_global_approval = has_global_event_approval_access(user)
     if _is_admin(user) or has_global_approval:
         return [
-            serialize_event_summary(ev, now=now, can_approve=True)
+            serialize_event_summary(ev, now=now, can_approve=True, include_creator=True)
             for ev in qs.order_by("-updated_at")
         ]
 
@@ -211,7 +211,7 @@ def list_managed_events(
             approval_filter |= Q(community_id__in=approvable_comm_ids)
         qs = qs.filter(approval_filter).distinct()
         return [
-            serialize_event_summary(ev, now=now, can_approve=True)
+            serialize_event_summary(ev, now=now, can_approve=True, include_creator=True)
             for ev in qs.order_by("-updated_at")
         ]
 
@@ -221,6 +221,7 @@ def list_managed_events(
                 ev,
                 now=now,
                 can_approve=(ev.approver_id == user.id or ev.community_id in approvable_comm_ids),
+                include_creator=True,
             )
             for ev in qs.order_by("-updated_at")
         ]
@@ -257,6 +258,7 @@ def list_managed_events(
             ev,
             now=now,
             can_approve=(ev.approver_id == user.id or ev.community_id in approvable_comm_ids),
+            include_creator=True,
         )
         for ev in qs.order_by("-updated_at")
     ]

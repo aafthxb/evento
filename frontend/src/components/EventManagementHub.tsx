@@ -14,6 +14,7 @@ import {
   Loader2,
   MapPin,
   Share2,
+  User,
   XCircle,
 } from "lucide-react";
 
@@ -54,6 +55,15 @@ const MOBILE_STATUS_BADGE: Record<string, string> = {
   rejected: "bg-rose-500/15 text-rose-700",
   draft: "bg-slate-200/80 text-on-surface-secondary",
 };
+
+function formatCreatorRole(role: string): string {
+  const normalized = role.trim().toLowerCase();
+  if (!normalized) return "";
+  if (normalized === "hod") return "HOD";
+  return normalized
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 interface EventManagementHubProps {
   slug: string;
@@ -498,6 +508,35 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   {event.event_mode === "online" ? "Online" : event.venue || "Campus venue"}
                 </span>
               </div>
+              {(event.created_by?.full_name || event.created_by_name) && (
+                <div
+                  className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+                  title={[
+                    event.created_by?.email,
+                    event.created_by?.role ? formatCreatorRole(event.created_by.role) : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                >
+                  <User className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>
+                    Created by{" "}
+                    <span className="font-medium text-on-surface">
+                      {event.created_by?.full_name || event.created_by_name}
+                    </span>
+                  </span>
+                  {event.created_by?.role && (
+                    <span className="text-on-surface-muted">
+                      ({formatCreatorRole(event.created_by.role)})
+                    </span>
+                  )}
+                  {event.created_by?.email && (
+                    <span className="text-on-surface-muted break-all">
+                      · {event.created_by.email}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-stretch gap-2.5 w-full md:w-auto">

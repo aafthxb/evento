@@ -625,6 +625,13 @@ export interface MediaLinkItem {
   type?: string;
 }
 
+export interface EventCreatorSummary {
+  id: string;
+  full_name: string;
+  email: string;
+  role: string;
+}
+
 export interface EventSummary {
   id: string;
   slug: string;
@@ -653,6 +660,7 @@ export interface EventSummary {
   registered_count: number;
   timeline_bucket: TimelineBucket;
   can_approve?: boolean;
+  created_by?: EventCreatorSummary | null;
 }
 
 export interface EventDetail extends EventSummary {

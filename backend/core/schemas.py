@@ -530,6 +530,13 @@ EventStatusLiteral = Literal["draft", "pending_approval", "published", "complete
 CollaboratorRoleLiteral = Literal["editor", "scanner", "verifier", "co_organizer"]
 
 
+class EventCreatorSummaryOut(Schema):
+    id: UUID
+    full_name: str
+    email: str = ""
+    role: str = ""
+
+
 class EventSummaryOut(Schema):
     id: UUID
     slug: str
@@ -558,6 +565,7 @@ class EventSummaryOut(Schema):
     registered_count: int = 0
     timeline_bucket: TimelineBucket
     can_approve: bool = False
+    created_by: EventCreatorSummaryOut | None = None
 
 
 class EventDetailOut(EventOut):
@@ -565,6 +573,7 @@ class EventDetailOut(EventOut):
     community_slug: str
     community_kind: Literal["department", "club"]
     created_by_name: str = ""
+    created_by: EventCreatorSummaryOut | None = None
     approver_name: str | None = None
     approved_by_name: str | None = None
     registered_count: int = 0
