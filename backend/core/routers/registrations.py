@@ -44,6 +44,7 @@ from core.schemas import (
     UpiSubtotalOut,
     VerifyRegistrationIn,
 )
+from core.services.cache import invalidate_public_events_cache
 from core.services.events import compute_timeline_bucket, serialize_event_tickets
 from core.services.storage import upload_media_file
 from core.services.ticketing import (
@@ -428,6 +429,7 @@ def register_for_event(request, event_id: UUID, payload: RegisterEventIn):
             "event", "event__community", "ticket", "student", "assigned_upi"
         )
     )
+    invalidate_public_events_cache()
     return 201, [_serialize_registration(r, include_qr=True, now=now) for r in refreshed]
 
 
@@ -654,6 +656,7 @@ def review_registration(
                 ).update(status=RegistrationStatus.REJECTED)
 
     reg.refresh_from_db()
+    invalidate_public_events_cache()
     return _serialize_registration(reg, include_qr=True)
 
 

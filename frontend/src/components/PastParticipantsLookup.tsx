@@ -3,13 +3,11 @@
 import { useEffect, useState } from "react";
 import { Lock, Search, Users } from "lucide-react";
 
+import { useAuth } from "@/components/AuthProvider";
 import {
   ApiError,
-  authApi,
   eventsApi,
-  getAccessToken,
   type PastParticipant,
-  type Profile,
 } from "@/lib/api";
 
 interface PastParticipantsLookupProps {
@@ -18,7 +16,7 @@ interface PastParticipantsLookupProps {
 }
 
 export function PastParticipantsLookup({ eventId, isPast }: PastParticipantsLookupProps) {
-  const [user, setUser] = useState<Profile | null>(null);
+  const { user } = useAuth();
   const [participants, setParticipants] = useState<PastParticipant[]>([]);
   const [search, setSearch] = useState("");
   const [programLevel, setProgramLevel] = useState<"" | "UG" | "PG">("");
@@ -26,22 +24,6 @@ export function PastParticipantsLookup({ eventId, isPast }: PastParticipantsLook
   const [loading, setLoading] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    if (!getAccessToken()) return;
-    authApi
-      .me()
-      .then((profile) => {
-        if (active) setUser(profile);
-      })
-      .catch(() => {
-        if (active) setUser(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const canRead = Boolean(
     user &&

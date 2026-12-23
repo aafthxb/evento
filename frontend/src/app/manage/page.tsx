@@ -12,11 +12,11 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { CAMPUS_VENUES } from "@/config/brand";
 import {
   ApiError,
-  authApi,
   communitiesApi,
   eventsApi,
   getAccessToken,
@@ -79,9 +79,9 @@ function ManageEventsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
+  const { user: currentUser, authLoading } = useAuth();
   const [events, setEvents] = useState<EventSummary[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
-  const [currentUser, setCurrentUser] = useState<Profile | null>(null);
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
@@ -140,25 +140,25 @@ function ManageEventsContent() {
   );
 
   const load = async () => {
-    if (!getAccessToken()) {
+    if (authLoading) return;
+    if (!currentUser || !getAccessToken()) {
       setSignedOut(true);
       setLoading(false);
       return;
     }
+    setSignedOut(false);
     setLoading(true);
     setError(null);
     try {
-      const [evList, commList, me] = await Promise.all([
+      const [evList, commList] = await Promise.all([
         eventsApi.listManaged(statusFilter || undefined),
         communitiesApi.list(),
-        authApi.me(),
       ]);
       setEvents(evList);
       setCommunities(commList);
-      setCurrentUser(me);
-      const eligible = commList.filter((c) => canCreateInCommunity(me, c));
+      const eligible = commList.filter((c) => canCreateInCommunity(currentUser, c));
       const preferred =
-        eligible.find((c) => c.id === me.department_id) ?? eligible[0];
+        eligible.find((c) => c.id === currentUser.department_id) ?? eligible[0];
       setCommunityId((prev) =>
         prev && eligible.some((c) => c.id === prev) ? prev : preferred?.id || ""
       );
@@ -172,7 +172,7 @@ function ManageEventsContent() {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter]);
+  }, [statusFilter, authLoading, currentUser]);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();

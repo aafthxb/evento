@@ -1271,3 +1271,129 @@ class EventoBackendTests(TestCase):
         user.refresh_from_db()
         self.assertTrue(user.check_password("InitialSuperPassword123!"))
         self.assertFalse(user.check_password("DifferentPassword999!"))
+
+    def test_private_and_sensitive_endpoints_return_no_store_headers(self):
+        admin_token = self._login("admin@example.com")
+        student_token = self._login("student.a@example.com")
+
+        # Login POST response must be private, no-store
+        login_res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": "student.a@example.com", "password": "StrongPassword123!"}),
+            content_type="application/json",
+        )
+        self.assertEqual(login_res.status_code, 200)
+        self.assertEqual(login_res.headers.get("Cache-Control"), "private, no-store")
+        login_vary = login_res.headers.get("Vary", "")
+        self.assertIn("Authorization", login_vary)
+        self.assertIn("Cookie", login_vary)
+
+        sensitive_gets = [
+            ("/api/auth/me", student_token),
+            ("/api/registrations/me", student_token),
+            ("/api/certificates/me", student_token),
+            ("/api/events/managed", admin_token),
+            ("/api/roles/", admin_token),
+            ("/api/communities/directory/users", admin_token),
+            (f"/api/events/by-slug/{self.event_bca.slug}", None),
+            (f"/api/events/by-slug/{self.event_bca.slug}", admin_token),
+        ]
+        for path, token in sensitive_gets:
+            headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"} if token else {}
+            res = self.client.get(path, **headers)
+            self.assertEqual(res.status_code, 200, f"{path} failed: {res.content}")
+            self.assertEqual(
+                res.headers.get("Cache-Control"),
+                "private, no-store",
+                f"Expected private, no-store for {path}",
+            )
+            vary = res.headers.get("Vary", "")
+            self.assertIn("Authorization", vary, f"Missing Authorization in Vary for {path}")
+            self.assertIn("Cookie", vary, f"Missing Cookie in Vary for {path}")
+
+    def test_public_catalog_cache_headers_and_auth_separation(self):
+        admin_token = self._login("admin@example.com")
+
+        for path in ("/api/events/", "/api/communities/"):
+            anon_res = self.client.get(path)
+            self.assertEqual(anon_res.status_code, 200)
+            anon_cc = anon_res.headers.get("Cache-Control", "")
+            self.assertIn("public", anon_cc, f"Expected public Cache-Control on anonymous {path}")
+            self.assertIn("max-age=", anon_cc)
+            self.assertIn("Authorization", anon_res.headers.get("Vary", ""))
+
+            authed_res = self.client.get(path, HTTP_AUTHORIZATION=f"Bearer {admin_token}")
+            self.assertEqual(authed_res.status_code, 200)
+            self.assertEqual(
+                authed_res.headers.get("Cache-Control"),
+                "private, no-store",
+                f"Expected private, no-store on authenticated {path}",
+            )
+            vary = authed_res.headers.get("Vary", "")
+            self.assertIn("Authorization", vary)
+            self.assertIn("Cookie", vary)
+
+    def test_public_catalog_cache_invalidates_on_writes(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        admin_token = self._login("admin@example.com")
+
+        # Warm events cache
+        res_before = self.client.get("/api/events/")
+        self.assertEqual(res_before.status_code, 200)
+        titles_before = {e["title"] for e in res_before.json()}
+        self.assertNotIn("Cache Invalidation Summit", titles_before)
+
+        # Create a published event via API
+        now = timezone.now()
+        create_ev = self.client.post(
+            "/api/events/",
+            data=json.dumps({
+                "title": "Cache Invalidation Summit",
+                "community_id": str(self.bca.id),
+                "venue": "Main Hall",
+                "start_at": (now + timedelta(days=3)).isoformat(),
+                "end_at": (now + timedelta(days=3, hours=2)).isoformat(),
+                "publish": True,
+            }),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(create_ev.status_code, 201, create_ev.content)
+        ev_id = create_ev.json()["id"]
+
+        res_after_create = self.client.get("/api/events/")
+        self.assertEqual(res_after_create.status_code, 200)
+        self.assertIn("Cache Invalidation Summit", {e["title"] for e in res_after_create.json()})
+
+        # Delete via API and confirm immediate invalidation
+        del_ev = self.client.delete(
+            f"/api/events/{ev_id}",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(del_ev.status_code, 200)
+        res_after_delete = self.client.get("/api/events/")
+        self.assertNotIn("Cache Invalidation Summit", {e["title"] for e in res_after_delete.json()})
+
+        # Warm communities cache and verify create invalidates immediately
+        comm_before = self.client.get("/api/communities/")
+        self.assertEqual(comm_before.status_code, 200)
+        self.assertNotIn("Robotics Club Test", {c["name"] for c in comm_before.json()})
+
+        create_comm = self.client.post(
+            "/api/communities/",
+            data=json.dumps({
+                "name": "Robotics Club Test",
+                "slug": "robotics-club-test",
+                "kind": "club",
+                "description": "Robotics club",
+                "is_active": True,
+            }),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(create_comm.status_code, 201, create_comm.content)
+
+        comm_after = self.client.get("/api/communities/")
+        self.assertIn("Robotics Club Test", {c["name"] for c in comm_after.json()})

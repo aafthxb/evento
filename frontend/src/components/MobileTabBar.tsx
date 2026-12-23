@@ -27,7 +27,7 @@ const MORE_DRAWER_LINKS = [
   { href: "/manage", label: "Managed Events", icon: CalendarCheck },
   { href: "/certificates", label: "Certificates", icon: Award },
   { href: "/admin/communities", label: "Communities & Roles", icon: Users },
-  { href: "/register", label: "Profile & Account", icon: User },
+  { href: "/profile", label: "Profile & Account", icon: User },
 ];
 
 export function MobileTopBar() {

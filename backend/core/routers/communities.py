@@ -2,8 +2,10 @@
 from typing import Literal
 from uuid import UUID
 
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from ninja import Router
@@ -19,6 +21,13 @@ from core.schemas import (
     CommunityUpdateIn,
     MessageOut,
     UserDirectoryOut,
+)
+from core.services.cache import (
+    PUBLIC_COMMUNITIES_CACHE_CONTROL,
+    PUBLIC_COMMUNITIES_NAMESPACE,
+    PUBLIC_COMMUNITIES_TTL,
+    invalidate_public_communities_cache,
+    make_catalog_key,
 )
 
 router = Router(tags=["Communities"])
@@ -79,10 +88,24 @@ def _sync_leadership_roles(comm: Community, coordinator_id: UUID | None, lead_id
 @router.get("/", response=list[CommunityOut])
 def list_communities(
     request,
+    response: HttpResponse,
     kind: Literal["department", "club"] | None = None,
     active_only: bool = True,
     search: str | None = None,
 ):
+    normalized_search = (search or "").strip().lower()
+    cache_key = make_catalog_key(
+        PUBLIC_COMMUNITIES_NAMESPACE,
+        op="list",
+        kind=kind,
+        active_only=active_only,
+        search=normalized_search,
+    )
+    cached = cache.get(cache_key)
+    if cached is not None:
+        response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
+        return cached
+
     qs = Community.objects.select_related("coordinator").all()
     if kind:
         qs = qs.filter(kind=kind)
@@ -91,7 +114,10 @@ def list_communities(
     if search:
         term = search.strip()
         qs = qs.filter(Q(name__icontains=term) | Q(slug__icontains=term) | Q(description__icontains=term))
-    return [_serialize_community(c) for c in qs]
+    result = [_serialize_community(c).model_dump() for c in qs]
+    cache.set(cache_key, result, timeout=PUBLIC_COMMUNITIES_TTL)
+    response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
+    return result
 
 
 @router.get("/directory/users", response=list[UserDirectoryOut], auth=JWTAuth())
@@ -115,7 +141,17 @@ def list_directory_users(request, search: str | None = None):
 
 
 @router.get("/{slug_or_id}", response={200: CommunityOut, 404: MessageOut})
-def get_community(request, slug_or_id: str):
+def get_community(request, response: HttpResponse, slug_or_id: str):
+    cache_key = make_catalog_key(
+        PUBLIC_COMMUNITIES_NAMESPACE,
+        op="detail",
+        slug_or_id=slug_or_id.strip().lower(),
+    )
+    cached = cache.get(cache_key)
+    if cached is not None:
+        response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
+        return 200, cached
+
     qs = Community.objects.select_related("coordinator")
     comm = None
     try:
@@ -127,7 +163,10 @@ def get_community(request, slug_or_id: str):
         comm = qs.filter(slug=slug_or_id).first()
     if comm is None:
         return 404, {"detail": "Community not found."}
-    return 200, _serialize_community(comm)
+    payload = _serialize_community(comm).model_dump()
+    cache.set(cache_key, payload, timeout=PUBLIC_COMMUNITIES_TTL)
+    response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
+    return 200, payload
 
 
 @router.post("/", response={201: CommunityOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
@@ -168,6 +207,7 @@ def create_community(request, payload: CommunityCreateIn):
         )
         _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
 
+    invalidate_public_communities_cache()
     return 201, _serialize_community(comm)
 
 
@@ -197,6 +237,7 @@ def update_community(request, community_id: UUID, payload: CommunityUpdateIn):
         comm.is_active = data["is_active"]
 
     comm.save()
+    invalidate_public_communities_cache()
     return 200, _serialize_community(comm)
 
 
@@ -244,4 +285,5 @@ def assign_leadership(request, community_id: UUID, payload: CommunityLeadershipI
         comm.save(update_fields=["coordinator", "lead_user_ids", "updated_at"])
         _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
 
+    invalidate_public_communities_cache()
     return 200, _serialize_community(comm)

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import type { CSSProperties, ReactNode } from "react";
 
+import { AuthProvider } from "@/components/AuthProvider";
 import { BRAND } from "@/config/brand";
 import "./globals.css";
 
@@ -61,7 +62,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       style={brandVars}
       className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="font-body text-on-surface antialiased">{children}</body>
+      <body className="font-body text-on-surface antialiased">
+        <AuthProvider>{children}</AuthProvider>
+      </body>
     </html>
   );
 }

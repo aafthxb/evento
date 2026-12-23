@@ -18,22 +18,21 @@ import {
 } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
   ApiError,
-  authApi,
   certificatesApi,
   eventsApi,
   getAccessToken,
   registrationsApi,
   type EventSummary,
   type MyCertificateItem,
-  type Profile,
   type StudentRegistration,
 } from "@/lib/api";
 
 export default function DashboardPage() {
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const { user: profile, authLoading } = useAuth();
   const [tickets, setTickets] = useState<StudentRegistration[]>([]);
   const [certificates, setCertificates] = useState<MyCertificateItem[]>([]);
   const [managedEvents, setManagedEvents] = useState<EventSummary[]>([]);
@@ -42,27 +41,26 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
+
     let active = true;
 
-    if (!getAccessToken()) {
+    if (!profile || !getAccessToken()) {
       setSignedOut(true);
       setLoading(false);
       return;
     }
 
+    setSignedOut(false);
+    setLoading(true);
+
     Promise.all([
-      authApi.me().catch(() => null),
       registrationsApi.myTickets(),
       certificatesApi.myCertificates(),
       eventsApi.listManaged().catch(() => [] as EventSummary[]),
     ])
-      .then(([me, myTickets, myCerts, managed]) => {
+      .then(([myTickets, myCerts, managed]) => {
         if (!active) return;
-        if (!me && myTickets.length === 0 && myCerts.length === 0 && !getAccessToken()) {
-          setSignedOut(true);
-          return;
-        }
-        setProfile(me);
         setTickets(myTickets);
         setCertificates(myCerts);
         setManagedEvents(managed);
@@ -82,7 +80,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, profile]);
 
   const confirmedCount = useMemo(
     () =>

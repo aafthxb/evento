@@ -5,6 +5,7 @@ import {
   CacheFirst,
   ExpirationPlugin,
   NetworkFirst,
+  NetworkOnly,
   Serwist,
   type PrecacheEntry,
   type SerwistGlobalConfig,
@@ -18,12 +19,29 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
+const PRIVATE_API_PREFIXES = [
+  "/api/auth/",
+  "/api/roles/",
+  "/api/registrations/",
+  "/api/certificates/",
+  "/api/events/managed",
+  "/api/communities/directory/",
+];
+
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching: [
+    // Never cache authenticated or private API responses in the Service Worker.
+    // Offline QR passes persist in IndexedDB (cleared immediately on sign-out).
+    {
+      matcher: ({ url, request }) =>
+        request.headers.has("authorization") ||
+        PRIVATE_API_PREFIXES.some((prefix) => url.pathname.includes(prefix)),
+      handler: new NetworkOnly(),
+    },
     // Keep /tickets and /certificates usable offline
     {
       matcher: ({ url, request }) =>
@@ -35,21 +53,6 @@ const serwist = new Serwist({
         plugins: [
           new ExpirationPlugin({
             maxEntries: 8,
-            maxAgeSeconds: 7 * 24 * 60 * 60,
-          }),
-        ],
-      }),
-    },
-    // Cache student registrations API response for offline QR fallback
-    {
-      matcher: ({ url, request }) =>
-        request.method === "GET" && url.pathname.endsWith("/registrations/me"),
-      handler: new NetworkFirst({
-        cacheName: "evento-api-tickets",
-        networkTimeoutSeconds: 4,
-        plugins: [
-          new ExpirationPlugin({
-            maxEntries: 4,
             maxAgeSeconds: 7 * 24 * 60 * 60,
           }),
         ],

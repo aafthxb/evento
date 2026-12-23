@@ -7,7 +7,8 @@ const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api"
 ).replace(/\/+$/, "");
 
-const ACCESS_TOKEN_KEY = "evento_access_token";
+export const ACCESS_TOKEN_KEY = "evento_access_token";
+export const AUTH_CLEARED_EVENT = "evento:auth-cleared";
 const REFRESH_TOKEN_KEY = "evento_refresh_token";
 
 export interface UserRoleInfo {
@@ -125,6 +126,7 @@ export function clearTokens(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(ACCESS_TOKEN_KEY);
   window.localStorage.removeItem(REFRESH_TOKEN_KEY);
+  window.dispatchEvent(new Event(AUTH_CLEARED_EVENT));
 }
 
 let inFlightRefresh: Promise<string | null> | null = null;
@@ -139,6 +141,7 @@ async function refreshAccessToken(): Promise<string | null> {
     try {
       const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh }),
       });
@@ -196,6 +199,8 @@ export async function apiRequest<T>(
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...rest,
+    cache:
+      rest.cache ?? (auth || path.startsWith("/auth/") ? "no-store" : undefined),
     headers: requestHeaders,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
@@ -286,6 +291,9 @@ export const authApi = {
       import("@/lib/offline-qr")
         .then((mod) => mod.clearOfflineTickets())
         .catch(() => undefined);
+      if ("caches" in window) {
+        window.caches.delete("evento-api-tickets").catch(() => undefined);
+      }
     }
   },
 };
@@ -1151,6 +1159,7 @@ export async function apiDownloadBlob(
   }
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
+    cache: "no-store",
     headers,
   });
   if (response.status === 401 && retryOnUnauthorized) {

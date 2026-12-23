@@ -14,15 +14,14 @@ import {
   X,
 } from "lucide-react";
 
+import { useAuth } from "@/components/AuthProvider";
 import {
   ApiError,
-  authApi,
   certificatesApi,
   getAccessToken,
   registrationsApi,
   type EventDetail,
   type EventTicket,
-  type Profile,
   type StudentRegistration,
 } from "@/lib/api";
 import { compressImageFile } from "@/lib/imageCompression";
@@ -36,7 +35,7 @@ interface EventRegistrationPanelProps {
 export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [user, setUser] = useState<Profile | null>(null);
+  const { user, authLoading } = useAuth();
   const [myRegs, setMyRegs] = useState<StudentRegistration[]>([]);
   const [selectedTierIds, setSelectedTierIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,19 +53,15 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
   const tickets: EventTicket[] = useMemo(() => event.tickets || [], [event.tickets]);
 
   const loadState = async () => {
-    if (!getAccessToken()) {
-      setUser(null);
+    if (authLoading) return;
+    if (!user || !getAccessToken()) {
       setMyRegs([]);
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
-      const [profile, regs] = await Promise.all([
-        authApi.me(),
-        registrationsApi.myTickets(event.id),
-      ]);
-      setUser(profile);
+      const regs = await registrationsApi.myTickets(event.id);
       setMyRegs(regs);
       // Keep global offline QR pass store fresh when confirmed passes exist
       registrationsApi
@@ -74,7 +69,6 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
         .then((all) => saveOfflineTickets(all))
         .catch(() => undefined);
     } catch {
-      setUser(null);
       setMyRegs([]);
     } finally {
       setLoading(false);
@@ -84,7 +78,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
   useEffect(() => {
     loadState();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [event.id]);
+  }, [event.id, authLoading, user]);
 
   const pendingPaymentRegs = myRegs.filter((r) => r.status === "payment_pending");
   const primaryPending = pendingPaymentRegs[0] || null;

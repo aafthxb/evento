@@ -64,6 +64,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
+    "config.middleware.ApiCacheControlMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -103,6 +104,8 @@ if DATABASE_URL:
     )
     # Required when running behind Supabase PgBouncer transaction pooling on Vercel
     db_config["DISABLE_SERVER_SIDE_CURSORS"] = True
+    # Validate persistent connections when DB_CONN_MAX_AGE > 0 (e.g., Render + Session pooler)
+    db_config["CONN_HEALTH_CHECKS"] = DB_CONN_MAX_AGE > 0
     DATABASES = {"default": db_config}
 else:
     DATABASES = {
@@ -111,6 +114,15 @@ else:
             "NAME": BASE_DIR / "db.sqlite3",
         }
     }
+
+# Thread-safe in-process cache used only for short-TTL public read-only catalog responses.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "evento-public-catalog",
+        "TIMEOUT": 60,
+    }
+}
 
 # Custom User Model
 AUTH_USER_MODEL = "core.Profile"

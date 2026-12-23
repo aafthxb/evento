@@ -2,7 +2,9 @@
 from typing import Literal
 from uuid import UUID
 
+from django.core.cache import cache
 from django.db.models import Count, Q
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.text import slugify
@@ -38,6 +40,13 @@ from core.schemas import (
     EventUpdateIn,
     MessageOut,
     PastParticipantOut,
+)
+from core.services.cache import (
+    PUBLIC_EVENTS_CACHE_CONTROL,
+    PUBLIC_EVENTS_NAMESPACE,
+    PUBLIC_EVENTS_TTL,
+    invalidate_public_events_cache,
+    make_catalog_key,
 )
 from core.services.events import (
     COUNTED_REGISTRATION_STATUSES,
@@ -104,12 +113,25 @@ def _serialize_collaborator(collab: EventCollaborator) -> CollaboratorOut:
 @router.get("/", response=list[EventSummaryOut])
 def list_public_events(
     request,
+    response: HttpResponse,
     timeline: Literal["all", "ongoing", "upcoming", "past"] = "all",
     community: str | None = None,
     free_only: bool = False,
     search: str | None = None,
 ):
     """Public discovery list of published and completed events."""
+    cache_key = make_catalog_key(
+        PUBLIC_EVENTS_NAMESPACE,
+        timeline=timeline,
+        community=(community or "").strip().lower(),
+        free_only=free_only,
+        search=(search or "").strip().lower(),
+    )
+    cached = cache.get(cache_key)
+    if cached is not None:
+        response["Cache-Control"] = PUBLIC_EVENTS_CACHE_CONTROL
+        return cached
+
     now = timezone.now()
     qs = _base_event_queryset().filter(status__in=_PUBLIC_STATUSES)
 
@@ -139,7 +161,10 @@ def list_public_events(
     if timeline != "all":
         summaries = [item for item in summaries if item.timeline_bucket == timeline]
 
-    return summaries
+    result = [item.model_dump() for item in summaries]
+    cache.set(cache_key, result, timeout=PUBLIC_EVENTS_TTL)
+    response["Cache-Control"] = PUBLIC_EVENTS_CACHE_CONTROL
+    return result
 
 
 @router.get("/managed", response=list[EventSummaryOut], auth=JWTAuth())
@@ -272,6 +297,7 @@ def create_event(request, payload: EventCreateIn):
         created_by=user,
     )
     event = _base_event_queryset().get(id=event.id)
+    invalidate_public_events_cache()
     return 201, serialize_event_detail(event, user=user)
 
 
@@ -336,6 +362,7 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
         event.registration_fee = 0
 
     event.save()
+    invalidate_public_events_cache()
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
 
@@ -399,6 +426,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
             event.approval_notes = notes
 
     event.save()
+    invalidate_public_events_cache()
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
 
@@ -409,6 +437,7 @@ def delete_event(request, event_id: UUID):
     """Permanently delete an event (editors are explicitly blocked by permissions.py)."""
     event = get_object_or_404(Event, id=event_id)
     event.delete()
+    invalidate_public_events_cache()
     return 200, {"detail": "Event deleted."}
 
 

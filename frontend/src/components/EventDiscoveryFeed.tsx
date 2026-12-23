@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Calendar, LayoutDashboard, LogIn, Search } from "lucide-react";
 
+import { useAuth } from "@/components/AuthProvider";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { BRAND } from "@/config/brand";
-import { authApi, getAccessToken, type Community, type EventSummary, type TimelineBucket } from "@/lib/api";
+import type { Community, EventSummary, TimelineBucket } from "@/lib/api";
 
 const TIMELINE_TABS: { id: TimelineBucket; label: string }[] = [
   { id: "ongoing", label: "Ongoing" },
@@ -47,23 +48,8 @@ export function EventDiscoveryFeed({
   const [selectedCommunity, setSelectedCommunity] = useState("all");
   const [freeOnly, setFreeOnly] = useState(false);
   const [search, setSearch] = useState("");
-  const [isSignedIn, setIsSignedIn] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    if (!getAccessToken()) return;
-    authApi
-      .me()
-      .then(() => {
-        if (active) setIsSignedIn(true);
-      })
-      .catch(() => {
-        if (active) setIsSignedIn(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { user } = useAuth();
+  const isSignedIn = Boolean(user);
 
   const filteredEvents = useMemo(() => {
     const term = search.trim().toLowerCase();

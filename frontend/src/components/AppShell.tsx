@@ -1,41 +1,18 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
+import { useAuth } from "@/components/AuthProvider";
 import { MobileTabBar, MobileTopBar } from "@/components/MobileTabBar";
 import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
 import { Sidebar } from "@/components/Sidebar";
-import { authApi, getAccessToken, type Profile } from "@/lib/api";
 
 interface AppShellProps {
   children: ReactNode;
 }
 
 export function AppShell({ children }: AppShellProps) {
-  const [user, setUser] = useState<Profile | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    if (!getAccessToken()) {
-      setAuthLoading(false);
-      return;
-    }
-    authApi
-      .me()
-      .then((profile) => {
-        if (active) setUser(profile);
-      })
-      .catch(() => {
-        if (active) setUser(null);
-      })
-      .finally(() => {
-        if (active) setAuthLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { user, authLoading } = useAuth();
 
   return (
     <div className="relative min-h-screen w-full flex flex-col md:flex-row">

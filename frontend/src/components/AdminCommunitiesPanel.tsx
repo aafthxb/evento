@@ -14,18 +14,17 @@ import {
   X,
 } from "lucide-react";
 
+import { useAuth } from "@/components/AuthProvider";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 
 import {
   ApiError,
-  authApi,
   communitiesApi,
   getAccessToken,
   rolesApi,
   type Community,
   type CommunityKind,
-  type Profile,
   type Role,
   type RoleAssignment,
 } from "@/lib/api";
@@ -56,11 +55,11 @@ export function AdminCommunitiesPanel() {
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>("communities");
 
+  const { user, authLoading } = useAuth();
   const [communities, setCommunities] = useState<Community[]>([]);
   const [kindFilter, setKindFilter] = useState<"all" | CommunityKind>("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [user, setUser] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -155,22 +154,10 @@ export function AdminCommunitiesPanel() {
   }, [kindFilter]);
 
   useEffect(() => {
-    if (!getAccessToken()) return;
-    authApi
-      .me()
-      .then((profile) => {
-        setUser(profile);
-        if (
-          profile.base_role === "admin" ||
-          profile.is_superuser ||
-          profile.permissions.includes("roles.manage") ||
-          profile.permissions.includes("communities.manage")
-        ) {
-          loadRolesData();
-        }
-      })
-      .catch(() => setUser(null));
-  }, []);
+    if (authLoading || !user || !canManage) return;
+    loadRolesData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, user, canManage]);
 
   const openCreateModal = () => {
     setEditing(null);
