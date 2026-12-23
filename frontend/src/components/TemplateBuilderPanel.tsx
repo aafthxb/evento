@@ -130,12 +130,13 @@ export function TemplateBuilderPanel({
   readOnly = false,
 }: TemplateBuilderPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
 
   const [kind, setKind] = useState<BuilderKind>("ticket");
   const [data, setData] = useState<EventTemplatesResponse | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string>("attendee_name");
+  const [selectedKey, setSelectedKey] = useState<string | null>("attendee_name");
   const [sampleId, setSampleId] = useState(SAMPLE_PROFILES[0].id);
   const [zoomMode, setZoomMode] = useState<"fit" | 0.5 | 0.75 | 1>(1);
   const [viewportWidth, setViewportWidth] = useState<number>(0);
@@ -264,10 +265,43 @@ export function TemplateBuilderPanel({
     signature_seal: "Principal · Event Coordinator",
   };
 
+  useEffect(() => {
+    if (selectedKey === null) return;
+
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target || !workspaceRef.current) return;
+      if (!workspaceRef.current.contains(target)) {
+        setSelectedKey(null);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedKey(null);
+      }
+    };
+
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [selectedKey]);
+
   const selectedField =
-    activeConfig?.fields.find((f) => f.key === selectedKey) ||
-    activeConfig?.fields[0] ||
-    null;
+    selectedKey !== null
+      ? activeConfig?.fields.find((f) => f.key === selectedKey) ?? null
+      : null;
+
+  const handleCanvasBackgroundPointerDown = (
+    e: ReactPointerEvent<HTMLDivElement>
+  ) => {
+    if (e.target === e.currentTarget) {
+      setSelectedKey(null);
+    }
+  };
 
   const handlePointerDown = (
     e: ReactPointerEvent<HTMLDivElement>,
@@ -657,11 +691,15 @@ export function TemplateBuilderPanel({
       )}
 
       {/* 65/35 Split Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-[65fr_35fr] gap-5 items-start">
+      <div
+        ref={workspaceRef}
+        className="grid grid-cols-1 lg:grid-cols-[65fr_35fr] gap-5 items-start"
+      >
         {/* Left: Live Dotted-Grid Canvas */}
         <div className="glass-panel rounded-md overflow-hidden flex flex-col">
           <div
             ref={canvasViewportRef}
+            onPointerDown={handleCanvasBackgroundPointerDown}
             className="p-4 sm:p-6 bg-surface-subtle/60 flex items-center overflow-x-auto min-h-[260px] sm:min-h-[440px]"
             style={{
               backgroundImage: "radial-gradient(#93C5FD 1px, transparent 1px)",
@@ -670,6 +708,7 @@ export function TemplateBuilderPanel({
           >
             <div
               ref={canvasRef}
+              onPointerDown={handleCanvasBackgroundPointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}

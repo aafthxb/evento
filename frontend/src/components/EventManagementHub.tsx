@@ -500,11 +500,11 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+            <div className="flex flex-wrap items-stretch gap-2.5 w-full md:w-auto">
               {statusNotice && (
                 <span
                   role="status"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm animate-fade-in-up"
+                  className="self-center inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm animate-fade-in-up"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{statusNotice}</span>
@@ -531,12 +531,12 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                     type="button"
                     disabled={actionBusy}
                     onClick={() => handleStatusAction("reject")}
-                    className="btn-glass-danger flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
+                    className="btn-glass-danger flex-1 min-w-0 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 py-2 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     {pendingAction === "reject" ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
                     ) : (
-                      <XCircle className="w-4 h-4" aria-hidden="true" />
+                      <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                     )}
                     <span>{pendingAction === "reject" ? "Rejecting..." : "Reject"}</span>
                   </button>
@@ -544,16 +544,21 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                     type="button"
                     disabled={actionBusy}
                     onClick={() => handleStatusAction("approve")}
-                    className="btn-glass-primary flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
+                    className="btn-glass-primary flex-1 min-w-0 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 py-2 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     {pendingAction === "approve" ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
                     ) : (
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                     )}
-                    <span>
-                      {pendingAction === "approve" ? "Approving..." : "Approve & Publish"}
-                    </span>
+                    {pendingAction === "approve" ? (
+                      <span>Approving...</span>
+                    ) : (
+                      <>
+                        <span className="sm:hidden">Approve</span>
+                        <span className="hidden sm:inline">Approve &amp; Publish</span>
+                      </>
+                    )}
                   </button>
                 </>
               )}
