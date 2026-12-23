@@ -210,6 +210,7 @@ SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_PUBLIC_BUCKET = os.getenv("SUPABASE_PUBLIC_BUCKET", "evento-public")
 SUPABASE_PRIVATE_BUCKET = os.getenv("SUPABASE_PRIVATE_BUCKET", "evento-private")
+SUPABASE_AVATAR_DB_FALLBACK = _get_bool("SUPABASE_AVATAR_DB_FALLBACK", default=True)
 
 # Email Delivery (PRD Section 29 Default: Resend free-tier placeholder + SMTP fallback)
 EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "resend").strip().lower()

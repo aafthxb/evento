@@ -3870,3 +3870,108 @@ class ImageUploadPolicyTests(TestCase):
             ).status_code,
             400,
         )
+
+    def test_supabase_avatar_error_logging_sanitization_and_fallback(self):
+        from io import BytesIO
+        import urllib.error
+        from unittest.mock import patch
+        from django.test import override_settings
+
+        from core.services.storage import SupabaseStorageError, persist_profile_avatar
+        from core.services.media_validation import validate_image_upload
+
+        secret_key = "super-secret-service-role-key-xyz"
+        fake_jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart"
+        webp_bytes = self._make_image_bytes("WEBP")
+        validated_webp = validate_image_upload(webp_bytes, content_type="image/webp", filename="me.webp")
+
+        def make_http_error(code: int, body: dict):
+            return urllib.error.HTTPError(
+                url="https://proj.supabase.co/storage/v1/object/evento-public/avatars/test.webp",
+                code=code,
+                msg="Error",
+                hdrs=None,
+                fp=BytesIO(json.dumps(body).encode("utf-8")),
+            )
+
+        base_settings = dict(
+            SUPABASE_URL="https://proj.supabase.co",
+            SUPABASE_SERVICE_ROLE_KEY=secret_key,
+            SUPABASE_PUBLIC_BUCKET="evento-public",
+        )
+
+        # 1. Fallback disabled + DEBUG=True on 400 InvalidMimeType (image/webp) logs sanitized error and raises hint
+        mime_err = make_http_error(
+            400,
+            {
+                "statusCode": "400",
+                "error": "InvalidMimeType",
+                "message": f"mime type image/webp is not supported (key={secret_key}, Bearer {fake_jwt})",
+            },
+        )
+        with (
+            override_settings(**base_settings, SUPABASE_AVATAR_DB_FALLBACK=False, DEBUG=True),
+            patch("urllib.request.urlopen", side_effect=mime_err),
+            self.assertLogs("core.services.storage", level="ERROR") as logs,
+        ):
+            with self.assertRaises(SupabaseStorageError) as ctx:
+                persist_profile_avatar(user_id=self.student.id, validated=validated_webp, filename="me.webp")
+            self.assertEqual(ctx.exception.status_code, 502)
+            self.assertEqual(ctx.exception.http_status, 400)
+            self.assertIn("image/webp", ctx.exception.message)
+            self.assertIn("evento-public", ctx.exception.message)
+            self.assertNotIn(secret_key, ctx.exception.message)
+            self.assertNotIn(fake_jwt, ctx.exception.message)
+            joined_logs = "\n".join(logs.output)
+            self.assertIn("status=400", joined_logs)
+            self.assertIn("bucket=evento-public", joined_logs)
+            self.assertIn("object_key=avatars/", joined_logs)
+            self.assertIn("image/webp", joined_logs)
+            self.assertNotIn(secret_key, joined_logs)
+            self.assertNotIn(fake_jwt, joined_logs)
+
+        # 2. Fallback disabled + DEBUG=False on 404 missing bucket returns controlled config hint
+        bucket_err = make_http_error(
+            404,
+            {"statusCode": "404", "error": "Bucket not found", "message": "Bucket not found"},
+        )
+        with (
+            override_settings(**base_settings, SUPABASE_AVATAR_DB_FALLBACK=False, DEBUG=False),
+            patch("urllib.request.urlopen", side_effect=bucket_err),
+        ):
+            with self.assertRaises(SupabaseStorageError) as ctx:
+                persist_profile_avatar(user_id=self.student.id, validated=validated_webp, filename="me.webp")
+            self.assertEqual(ctx.exception.status_code, 502)
+            self.assertIn("404", ctx.exception.message)
+            self.assertIn("evento-public", ctx.exception.message)
+
+        # 3. Fallback enabled on 400/404 bucket misconfig persists validated data URI and logs warning
+        stu_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.student_token}"}
+        for status_code, body in (
+            (400, {"error": "InvalidMimeType", "message": "mime type image/webp is not supported"}),
+            (404, {"error": "Bucket not found", "message": "Bucket not found"}),
+        ):
+            with (
+                override_settings(**base_settings, SUPABASE_AVATAR_DB_FALLBACK=True),
+                patch("urllib.request.urlopen", side_effect=make_http_error(status_code, body)),
+                self.assertLogs("core.services.storage", level="WARNING") as warn_logs,
+            ):
+                res = self.client.post(
+                    "/api/auth/me/avatar",
+                    {"file": self._make_uploaded_file("avatar.webp", webp_bytes, "image/webp")},
+                    **stu_hdr,
+                )
+                self.assertEqual(res.status_code, 200, res.content)
+                self.assertTrue(res.json()["avatar_url"].startswith("data:image/webp;base64,"))
+                self.assertTrue(any("falling back to database data URI" in line for line in warn_logs.output))
+
+        # 4. Non-bucket 500 error does NOT trigger fallback even when flag is enabled
+        server_err = make_http_error(500, {"error": "Internal", "message": "Unexpected storage failure"})
+        with (
+            override_settings(**base_settings, SUPABASE_AVATAR_DB_FALLBACK=True),
+            patch("urllib.request.urlopen", side_effect=server_err),
+        ):
+            with self.assertRaises(SupabaseStorageError) as ctx:
+                persist_profile_avatar(user_id=self.student.id, validated=validated_webp, filename="me.webp")
+            self.assertEqual(ctx.exception.status_code, 502)
+            self.assertEqual(ctx.exception.http_status, 500)

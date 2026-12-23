@@ -41,7 +41,11 @@ from core.services.media_validation import (
     validate_image_upload,
     validate_image_url,
 )
-from core.services.storage import persist_profile_avatar
+from core.services.storage import (
+    SupabaseStorageError,
+    is_supabase_storage_configured,
+    persist_profile_avatar,
+)
 from core.schemas import (
     AuthTokenOut,
     ForgotPasswordIn,
@@ -181,10 +185,27 @@ def signup(request, payload: SignupIn):
                 base_role=BaseRole.STUDENT,
             )
             if validated_avatar is not None:
-                persisted_url, _ = persist_profile_avatar(
-                    user_id=user.id,
-                    validated=validated_avatar,
-                )
+                try:
+                    persisted_url, storage_backend = persist_profile_avatar(
+                        user_id=user.id,
+                        validated=validated_avatar,
+                    )
+                except SupabaseStorageError as exc:
+                    logger.error(
+                        "Avatar upload failed during signup: user_id=%s status=%s bucket=%s object_key=%s detail=%s",
+                        user.id,
+                        exc.http_status,
+                        exc.bucket,
+                        exc.object_path,
+                        exc.error_detail,
+                    )
+                    raise
+                if storage_backend == "database" and is_supabase_storage_configured():
+                    logger.warning(
+                        "Signup avatar persisted via database fallback (user_id=%s content_type=%s)",
+                        user.id,
+                        validated_avatar.content_type,
+                    )
                 user.avatar_url = persisted_url
             else:
                 user.avatar_url = avatar_url
@@ -347,10 +368,27 @@ def update_me(request, payload: ProfileUpdateIn):
             max_bytes=AVATAR_IMAGE_MAX_BYTES,
         )
         if validated_avatar is not None:
-            persisted_url, _ = persist_profile_avatar(
-                user_id=user.id,
-                validated=validated_avatar,
-            )
+            try:
+                persisted_url, storage_backend = persist_profile_avatar(
+                    user_id=user.id,
+                    validated=validated_avatar,
+                )
+            except SupabaseStorageError as exc:
+                logger.error(
+                    "Avatar upload failed during profile update: user_id=%s status=%s bucket=%s object_key=%s detail=%s",
+                    user.id,
+                    exc.http_status,
+                    exc.bucket,
+                    exc.object_path,
+                    exc.error_detail,
+                )
+                raise
+            if storage_backend == "database" and is_supabase_storage_configured():
+                logger.warning(
+                    "Profile update avatar persisted via database fallback (user_id=%s content_type=%s)",
+                    user.id,
+                    validated_avatar.content_type,
+                )
             user.avatar_url = persisted_url
         else:
             user.avatar_url = avatar_url
@@ -404,11 +442,28 @@ def upload_my_avatar(request, file: UploadedFile = File(...)):
         max_bytes=AVATAR_IMAGE_MAX_BYTES,
         label="Profile photo",
     )
-    avatar_url, _ = persist_profile_avatar(
-        user_id=user.id,
-        validated=validated,
-        filename=file.name or "avatar",
-    )
+    try:
+        avatar_url, storage_backend = persist_profile_avatar(
+            user_id=user.id,
+            validated=validated,
+            filename=file.name or "avatar",
+        )
+    except SupabaseStorageError as exc:
+        logger.error(
+            "Avatar upload failed on /me/avatar: user_id=%s status=%s bucket=%s object_key=%s detail=%s",
+            user.id,
+            exc.http_status,
+            exc.bucket,
+            exc.object_path,
+            exc.error_detail,
+        )
+        raise
+    if storage_backend == "database" and is_supabase_storage_configured():
+        logger.warning(
+            "Multipart avatar persisted via database fallback (user_id=%s content_type=%s)",
+            user.id,
+            validated.content_type,
+        )
     user.avatar_url = avatar_url
     user.save(update_fields=["avatar_url", "updated_at"])
     return 200, serialize_profile(user)

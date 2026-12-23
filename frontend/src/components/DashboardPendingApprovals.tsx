@@ -88,26 +88,16 @@ export function DashboardPendingApprovals({
       aria-label="Pending Approvals"
       className="glass-panel rounded-[22px] md:rounded-md p-4 md:p-5 flex flex-col gap-3.5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-8 h-8 rounded-full md:rounded-md bg-amber-500/12 text-amber-700 flex items-center justify-center shrink-0">
-            <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
-          </span>
-          <h2 className="font-headline text-[15px] font-bold md:text-headline-sm md:font-semibold text-on-surface truncate">
-            Pending Approvals
-          </h2>
-          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 font-label text-[11px] font-semibold tabular-nums shrink-0">
-            {approvablePending.length}
-          </span>
-        </div>
-
-        <Link
-          href="/manage?status=pending_approval"
-          className="btn-glass-tint inline-flex items-center gap-1 min-h-[34px] md:min-h-[30px] px-3 rounded-xl md:rounded-full font-label text-[12px] font-semibold whitespace-nowrap shrink-0"
-        >
-          <span>Open in Manage Events</span>
-          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-        </Link>
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="w-8 h-8 rounded-full md:rounded-md bg-amber-500/12 text-amber-700 flex items-center justify-center shrink-0">
+          <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
+        </span>
+        <h2 className="font-headline text-[15px] font-bold md:text-headline-sm md:font-semibold text-on-surface truncate">
+          Pending Approvals
+        </h2>
+        <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 font-label text-[11px] font-semibold tabular-nums shrink-0">
+          {approvablePending.length}
+        </span>
       </div>
 
       {error && (
@@ -166,7 +156,7 @@ export function DashboardPendingApprovals({
                 </div>
 
                 <div
-                  className="relative z-10 grid grid-cols-3 sm:flex sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto shrink-0 pt-0.5 sm:pt-0"
+                  className="relative z-10 flex flex-wrap items-center gap-2 w-fit max-w-full shrink-0 pt-0.5 sm:pt-0"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
@@ -176,7 +166,7 @@ export function DashboardPendingApprovals({
                       e.stopPropagation();
                       void runDecision(ev, "approve");
                     }}
-                    className="btn-glass-primary inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
+                    className="btn-glass-primary w-fit inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 md:px-3.5 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     {isApproving ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
@@ -196,7 +186,7 @@ export function DashboardPendingApprovals({
                         openRejectPrompt(ev.id);
                       }
                     }}
-                    className="btn-glass-danger inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
+                    className="btn-glass-danger w-fit inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 md:px-3.5 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     {isRejectingBusy ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
@@ -208,7 +198,7 @@ export function DashboardPendingApprovals({
                   <Link
                     href={`/manage/${ev.slug}`}
                     onClick={(e) => e.stopPropagation()}
-                    className="btn-glass-secondary inline-flex items-center justify-center min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
+                    className="btn-glass-secondary w-fit inline-flex items-center justify-center min-h-[34px] md:min-h-[36px] px-2.5 md:px-3 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-medium whitespace-nowrap"
                   >
                     Review
                   </Link>
@@ -227,10 +217,10 @@ export function DashboardPendingApprovals({
                     onClick={(e) => e.stopPropagation()}
                     placeholder="Reason for rejection (optional)"
                     aria-label={`Rejection reason for ${ev.title}`}
-                    className="flex-1 min-w-0 min-h-[34px] px-3 rounded bg-white border border-border-subtle font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="flex-1 min-w-0 min-h-[36px] px-3 rounded bg-white border border-border-subtle font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                   />
                   <div
-                    className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0"
+                    className="flex flex-wrap items-center gap-2 w-fit max-w-full shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
@@ -240,7 +230,7 @@ export function DashboardPendingApprovals({
                         e.stopPropagation();
                         void confirmReject(ev);
                       }}
-                      className="btn-glass-danger-solid inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
+                      className="btn-glass-danger-solid w-fit inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 md:px-3.5 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-semibold whitespace-nowrap"
                     >
                       {isRejectingBusy && (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -254,7 +244,7 @@ export function DashboardPendingApprovals({
                         e.stopPropagation();
                         cancelReject();
                       }}
-                      className="btn-glass-secondary inline-flex items-center justify-center min-h-[40px] md:min-h-[36px] px-3.5 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
+                      className="btn-glass-secondary w-fit inline-flex items-center justify-center min-h-[36px] px-3 md:px-3.5 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-medium whitespace-nowrap"
                     >
                       Cancel
                     </button>
