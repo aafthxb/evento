@@ -315,7 +315,14 @@ def list_my_registrations(request, event_id: UUID | None = None):
     now = timezone.now()
     qs = (
         Registration.objects.filter(student_id=user.id)
-        .select_related("event", "event__community", "ticket", "student", "assigned_upi")
+        .select_related(
+            "event",
+            "event__community",
+            "ticket",
+            "student",
+            "student__department",
+            "assigned_upi",
+        )
         .order_by("-created_at")
     )
     if event_id:
@@ -524,7 +531,9 @@ def get_verification_queue(
     ):
         raise HttpError(403, "Missing permission to access the Payments & Waitlist queue.")
 
-    all_regs = Registration.objects.filter(event_id=event.id).select_related("ticket", "event")
+    all_regs = list(
+        Registration.objects.filter(event_id=event.id).select_related("ticket", "event")
+    )
     verified_total = Decimal("0")
     pending_total = Decimal("0")
     waitlisted_count = 0
@@ -543,7 +552,14 @@ def get_verification_queue(
 
     qs = (
         Registration.objects.filter(event_id=event.id)
-        .select_related("event", "event__community", "ticket", "student", "assigned_upi")
+        .select_related(
+            "event",
+            "event__community",
+            "ticket",
+            "student",
+            "student__department",
+            "assigned_upi",
+        )
         .order_by("-updated_at")
     )
     if ticket_id:
@@ -560,7 +576,7 @@ def get_verification_queue(
             | Q(qr_token__icontains=term)
         )
 
-    subtotals = [UpiSubtotalOut(**item) for item in compute_upi_subtotals(event)]
+    subtotals = [UpiSubtotalOut(**item) for item in compute_upi_subtotals(event, regs=all_regs)]
     return PaymentQueueOut(
         upi_subtotals=subtotals,
         verified_total=verified_total,

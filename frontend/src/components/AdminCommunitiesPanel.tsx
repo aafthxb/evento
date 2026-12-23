@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowRightLeft,
@@ -20,6 +20,7 @@ import { SlidingTabs } from "@/components/ui/SlidingTabs";
 
 import {
   ApiError,
+  CACHE_KEYS,
   communitiesApi,
   getAccessToken,
   rolesApi,
@@ -28,6 +29,7 @@ import {
   type Role,
   type RoleAssignment,
 } from "@/lib/api";
+import { readMemoryCache } from "@/lib/memoryCache";
 
 const FALLBACK_PERMISSIONS = [
   "attendance.scan",
@@ -90,6 +92,7 @@ export function AdminCommunitiesPanel() {
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [roleName, setRoleName] = useState("");
   const [roleSlug, setRoleSlug] = useState("");
+  const [roleRank, setRoleRank] = useState<number>(10);
   const [rolePermissions, setRolePermissions] = useState<Record<string, boolean>>({});
   const [savingRole, setSavingRole] = useState(false);
 
@@ -101,26 +104,62 @@ export function AdminCommunitiesPanel() {
   const [assignCommunityId, setAssignCommunityId] = useState("");
   const [savingAssign, setSavingAssign] = useState(false);
 
-  const canManage = Boolean(
-    user &&
-      (user.base_role === "admin" ||
-        user.is_superuser ||
-        user.permissions.includes("communities.manage") ||
-        user.permissions.includes("roles.manage"))
+  const isSuperAdmin = Boolean(user?.is_superuser);
+  const canManageRoles = Boolean(user && (user.is_superuser || user.can_manage_roles));
+  const canManageCommunities = Boolean(
+    user && (user.is_superuser || user.permissions.includes("communities.manage"))
   );
+  const canManageRolesGlobally = Boolean(
+    user && (user.is_superuser || user.can_manage_roles_globally)
+  );
+  const actorMaxRank = isSuperAdmin ? 100 : (user?.max_role_rank ?? 0);
+  const manageableCommunityIds = new Set(user?.manageable_role_community_ids ?? []);
+  const maxAssignableRank = isSuperAdmin ? 100 : Math.max(1, actorMaxRank - 1);
+
+  const canManageTargetRole = (role: Role) => isSuperAdmin || role.rank < actorMaxRank;
+  const assignableRoles = roles.filter((r) => isSuperAdmin || r.rank < actorMaxRank);
+  const grantablePermissions = isSuperAdmin
+    ? availablePermissions
+    : availablePermissions.filter((p) => Boolean(user?.permissions.includes(p)));
+  const scopedAssignCommunities = canManageRolesGlobally
+    ? communities
+    : communities.filter((c) =>
+        manageableCommunityIds.size > 0
+          ? manageableCommunityIds.has(c.id)
+          : user?.department_id === c.id
+      );
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const loadData = async () => {
-    setLoading(true);
+  useEffect(() => {
+    if (!canManageRoles && activeTab === "roles") {
+      setActiveTab("communities");
+    }
+  }, [canManageRoles, activeTab]);
+
+  const visibleCommunities = useMemo(
+    () =>
+      kindFilter === "all"
+        ? communities
+        : communities.filter((c) => c.kind === kindFilter),
+    [communities, kindFilter]
+  );
+
+  const loadData = async (force = false) => {
+    const cached = !force
+      ? readMemoryCache<Community[]>(CACHE_KEYS.communities("?active_only=false"))
+      : null;
+    if (cached) {
+      setCommunities(cached.data);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const list = await communitiesApi.list({
-        kind: kindFilter === "all" ? undefined : kindFilter,
-        activeOnly: false,
-      });
+      const list = await communitiesApi.list({ activeOnly: false }, { force });
       setCommunities(list);
     } catch {
       setError("Could not load communities. Verify the Django API is running.");
@@ -151,13 +190,13 @@ export function AdminCommunitiesPanel() {
   useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kindFilter]);
+  }, []);
 
   useEffect(() => {
-    if (authLoading || !user || !canManage) return;
+    if (authLoading || !user || !canManageRoles) return;
     loadRolesData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user, canManage]);
+  }, [authLoading, user, canManageRoles]);
 
   const openCreateModal = () => {
     setEditing(null);
@@ -183,6 +222,7 @@ export function AdminCommunitiesPanel() {
     setEditingRole(null);
     setRoleName("");
     setRoleSlug("");
+    setRoleRank(Math.min(10, maxAssignableRank));
     setRolePermissions({});
     setRoleModalOpen(true);
   };
@@ -191,15 +231,20 @@ export function AdminCommunitiesPanel() {
     setEditingRole(role);
     setRoleName(role.name);
     setRoleSlug(role.slug);
+    setRoleRank(role.rank);
     setRolePermissions({ ...(role.permissions_json || {}) });
     setRoleModalOpen(true);
   };
 
   const openAssignRoleModal = (presetRoleId?: string) => {
-    setAssignRoleId(presetRoleId || roles[0]?.id || "");
+    const allowedPreset =
+      presetRoleId && assignableRoles.some((r) => r.id === presetRoleId)
+        ? presetRoleId
+        : assignableRoles[0]?.id || "";
+    setAssignRoleId(allowedPreset);
     setAssignUserEmail("");
-    setAssignScopeType("global");
-    setAssignCommunityId(communities[0]?.id || "");
+    setAssignScopeType(canManageRolesGlobally ? "global" : "community");
+    setAssignCommunityId(scopedAssignCommunities[0]?.id || "");
     setAssignModalOpen(true);
   };
 
@@ -229,7 +274,7 @@ export function AdminCommunitiesPanel() {
         setNotice(`Created ${formName.trim()}.`);
       }
       setEditorOpen(false);
-      await loadData();
+      await loadData(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save community.");
     } finally {
@@ -256,7 +301,7 @@ export function AdminCommunitiesPanel() {
       setHandoverTarget(null);
       setCoordEmail("");
       setLeadEmailsText("");
-      await loadData();
+      await loadData(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to assign leadership.");
     } finally {
@@ -274,6 +319,7 @@ export function AdminCommunitiesPanel() {
         await rolesApi.update(editingRole.id, {
           name: roleName.trim(),
           slug: roleSlug.trim() || undefined,
+          rank: roleRank,
           permissions_json: rolePermissions,
         });
         setNotice(`Updated role ${roleName.trim()}.`);
@@ -281,6 +327,7 @@ export function AdminCommunitiesPanel() {
         await rolesApi.create({
           name: roleName.trim(),
           slug: roleSlug.trim() || undefined,
+          rank: roleRank,
           permissions_json: rolePermissions,
         });
         setNotice(`Created role ${roleName.trim()}.`);
@@ -367,15 +414,17 @@ export function AdminCommunitiesPanel() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <SlidingTabs
-            ariaLabel="Section switcher"
-            value={activeTab}
-            onChange={(nextTab) => setActiveTab(nextTab)}
-            options={[
-              { value: "communities", label: "Communities" },
-              { value: "roles", label: "Roles" },
-            ]}
-          />
+          {canManageRoles && (
+            <SlidingTabs
+              ariaLabel="Section switcher"
+              value={activeTab}
+              onChange={(nextTab) => setActiveTab(nextTab)}
+              options={[
+                { value: "communities", label: "Communities" },
+                { value: "roles", label: "Roles" },
+              ]}
+            />
+          )}
 
           {activeTab === "communities" && (
             <SlidingTabs
@@ -393,24 +442,28 @@ export function AdminCommunitiesPanel() {
             />
           )}
 
-          {canManage && (
+          {(canManageRoles || canManageCommunities) && (
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={openCreateRoleModal}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface hover:border-primary hover:text-primary transition-colors"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Add Role</span>
-              </button>
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Add Community</span>
-              </button>
+              {canManageRoles && (
+                <button
+                  type="button"
+                  onClick={openCreateRoleModal}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface hover:border-primary hover:text-primary transition-colors"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Add Role</span>
+                </button>
+              )}
+              {canManageCommunities && (
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Add Community</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -446,7 +499,7 @@ export function AdminCommunitiesPanel() {
                 loading ? "opacity-50" : "opacity-100"
               }`}
             >
-              {communities.length} communities
+              {visibleCommunities.length} communities
             </span>
           </div>
 
@@ -454,7 +507,7 @@ export function AdminCommunitiesPanel() {
             <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
               Loading communities...
             </div>
-          ) : communities.length === 0 ? (
+          ) : visibleCommunities.length === 0 ? (
             <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
               No communities found.
             </div>
@@ -469,20 +522,25 @@ export function AdminCommunitiesPanel() {
                       <th className="py-2.5 px-4 md:w-48">HOD / Coordinator</th>
                       <th className="py-2.5 px-4 md:w-20">Leads</th>
                       <th className="py-2.5 px-4 md:w-28">Status</th>
-                      {canManage && <th className="py-2.5 px-5 md:w-48 text-right">Actions</th>}
+                      {canManageCommunities && <th className="py-2.5 px-5 md:w-48 text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody
                     key={`${kindFilter}-${page}-${pageSize}`}
                     className="divide-y divide-border-footer font-body text-body-sm animate-backdrop-fade [animation-duration:180ms]"
                   >
-                    {communities
+                    {visibleCommunities
                       .slice(
-                        (Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize))) -
+                        (Math.min(
+                          page,
+                          Math.max(1, Math.ceil(visibleCommunities.length / pageSize))
+                        ) -
                           1) *
                           pageSize,
-                        Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize))) *
-                          pageSize
+                        Math.min(
+                          page,
+                          Math.max(1, Math.ceil(visibleCommunities.length / pageSize))
+                        ) * pageSize
                       )
                       .map((comm) => (
                         <tr key={comm.id}>
@@ -525,7 +583,7 @@ export function AdminCommunitiesPanel() {
                               {comm.is_active ? "Active" : "Archived"}
                             </span>
                           </td>
-                          {canManage && (
+                          {canManageCommunities && (
                             <td className="py-3 px-5 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-2">
                                 <button
@@ -557,9 +615,9 @@ export function AdminCommunitiesPanel() {
                 </table>
               </div>
               <PaginationBar
-                page={Math.min(page, Math.max(1, Math.ceil(communities.length / pageSize)))}
+                page={Math.min(page, Math.max(1, Math.ceil(visibleCommunities.length / pageSize)))}
                 pageSize={pageSize}
-                totalItems={communities.length}
+                totalItems={visibleCommunities.length}
                 onPageChange={setPage}
                 onPageSizeChange={(nextSize) => {
                   setPageSize(nextSize);
@@ -581,7 +639,7 @@ export function AdminCommunitiesPanel() {
                 <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
                   {roles.length} roles
                 </span>
-                {canManage && roles.length > 0 && (
+                {canManageRoles && assignableRoles.length > 0 && (
                   <button
                     type="button"
                     onClick={() => openAssignRoleModal()}
@@ -605,13 +663,14 @@ export function AdminCommunitiesPanel() {
               </div>
             ) : (
               <div className="overflow-x-auto [scrollbar-gutter:stable]">
-                <table className="w-full min-w-[640px] md:min-w-0 md:table-fixed text-left border-collapse">
+                <table className="w-full min-w-[680px] md:min-w-0 md:table-fixed text-left border-collapse">
                   <thead>
                     <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                       <th className="py-2.5 px-5">Role</th>
+                      <th className="py-2.5 px-4 md:w-20">Rank</th>
                       <th className="py-2.5 px-4 md:w-28">Type</th>
                       <th className="py-2.5 px-4 md:w-44">Enabled Permissions</th>
-                      {canManage && <th className="py-2.5 px-5 md:w-56 text-right">Actions</th>}
+                      {canManageRoles && <th className="py-2.5 px-5 md:w-56 text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-footer font-body text-body-sm">
@@ -619,6 +678,7 @@ export function AdminCommunitiesPanel() {
                       const enabledCount = Object.values(role.permissions_json || {}).filter(
                         Boolean
                       ).length;
+                      const editable = canManageTargetRole(role);
                       return (
                         <tr key={role.id}>
                           <td className="py-3 px-5">
@@ -636,6 +696,9 @@ export function AdminCommunitiesPanel() {
                               </div>
                             </div>
                           </td>
+                          <td className="py-3 px-4 font-mono text-mono-sm text-on-surface-secondary tabular-nums">
+                            {role.rank}
+                          </td>
                           <td className="py-3 px-4">
                             <span
                               className={`px-2 py-0.5 rounded-sm font-label text-label-sm ${
@@ -650,36 +713,42 @@ export function AdminCommunitiesPanel() {
                           <td className="py-3 px-4 text-on-surface-secondary tabular-nums">
                             {enabledCount} permissions
                           </td>
-                          {canManage && (
+                          {canManageRoles && (
                             <td className="py-3 px-5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => openAssignRoleModal(role.id)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
-                                >
-                                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Assign</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openEditRoleModal(role)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Edit</span>
-                                </button>
-                                {role.is_custom && (
+                              {editable ? (
+                                <div className="inline-flex items-center gap-2">
                                   <button
                                     type="button"
-                                    onClick={() => handleDeleteRole(role)}
-                                    aria-label={`Delete ${role.name}`}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40"
+                                    onClick={() => openAssignRoleModal(role.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Assign</span>
                                   </button>
-                                )}
-                              </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditRoleModal(role)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Edit</span>
+                                  </button>
+                                  {role.is_custom && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteRole(role)}
+                                      aria-label={`Delete ${role.name}`}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="font-label text-label-sm text-on-surface-muted">
+                                  Restricted
+                                </span>
+                              )}
                             </td>
                           )}
                         </tr>
@@ -714,42 +783,54 @@ export function AdminCommunitiesPanel() {
                       <th className="py-2.5 px-5">User</th>
                       <th className="py-2.5 px-4 md:w-44">Role</th>
                       <th className="py-2.5 px-4 md:w-48">Scope</th>
-                      {canManage && <th className="py-2.5 px-5 md:w-28 text-right">Actions</th>}
+                      {canManageRoles && <th className="py-2.5 px-5 md:w-28 text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-footer font-body text-body-sm">
-                    {assignments.map((a) => (
-                      <tr key={a.id}>
-                        <td className="py-3 px-5">
-                          <div className="font-medium text-on-surface truncate">
-                            {a.user_full_name}
-                          </div>
-                          <div className="font-mono text-[11px] text-on-surface-muted truncate">
-                            {a.user_email}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 font-medium text-on-surface-secondary">
-                          {a.role_name}
-                        </td>
-                        <td className="py-3 px-4 text-on-surface-secondary truncate">
-                          {a.scope_type === "community"
-                            ? a.community_name || "Community"
-                            : "Global"}
-                        </td>
-                        {canManage && (
-                          <td className="py-3 px-5 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => handleRevokeAssignment(a)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Remove</span>
-                            </button>
+                    {assignments.map((a) => {
+                      const canRemove = isSuperAdmin || a.role_rank < actorMaxRank;
+                      return (
+                        <tr key={a.id}>
+                          <td className="py-3 px-5">
+                            <div className="font-medium text-on-surface truncate">
+                              {a.user_full_name}
+                            </div>
+                            <div className="font-mono text-[11px] text-on-surface-muted truncate">
+                              {a.user_email}
+                            </div>
                           </td>
-                        )}
-                      </tr>
-                    ))}
+                          <td className="py-3 px-4 font-medium text-on-surface-secondary">
+                            <span>{a.role_name}</span>
+                            <span className="ml-1.5 font-mono text-[11px] text-on-surface-muted tabular-nums">
+                              (Rank {a.role_rank})
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-secondary truncate">
+                            {a.scope_type === "community"
+                              ? a.community_name || "Community"
+                              : "Global"}
+                          </td>
+                          {canManageRoles && (
+                            <td className="py-3 px-5 text-right whitespace-nowrap">
+                              {canRemove ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRevokeAssignment(a)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Remove</span>
+                                </button>
+                              ) : (
+                                <span className="font-label text-label-sm text-on-surface-muted">
+                                  Restricted
+                                </span>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -758,11 +839,12 @@ export function AdminCommunitiesPanel() {
         </div>
       )}
 
-      {!canManage && (
+      {!canManageCommunities && !canManageRoles && (
         <p className="font-body text-body-sm text-on-surface-muted">
-          Read-only view. Sign in as an Admin with{" "}
-          <code className="font-mono text-mono-sm">communities.manage</code> to create communities or
-          perform annual leadership handovers.
+          Read-only view. Sign in as an authorized administrator with{" "}
+          <code className="font-mono text-mono-sm">communities.manage</code> or{" "}
+          <code className="font-mono text-mono-sm">roles.manage</code> to manage communities or
+          roles.
         </p>
       )}
 
@@ -954,8 +1036,8 @@ export function AdminCommunitiesPanel() {
                 </button>
               </div>
               <form onSubmit={handleSaveRole} className="flex flex-col gap-3.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="flex flex-col gap-1">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex flex-col gap-1 sm:col-span-1">
                     <label className="font-label text-label-sm text-on-surface">Role Name</label>
                     <input
                       required
@@ -965,7 +1047,7 @@ export function AdminCommunitiesPanel() {
                       className="h-10 px-3 rounded glass-input font-body text-body-sm"
                     />
                   </div>
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1 sm:col-span-1">
                     <label className="font-label text-label-sm text-on-surface">Slug</label>
                     <input
                       value={roleSlug}
@@ -974,11 +1056,25 @@ export function AdminCommunitiesPanel() {
                       className="h-10 px-3 rounded glass-input font-mono text-mono-sm"
                     />
                   </div>
+                  <div className="flex flex-col gap-1 sm:col-span-1">
+                    <label className="font-label text-label-sm text-on-surface">
+                      Rank (1–{maxAssignableRank})
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min={1}
+                      max={maxAssignableRank}
+                      value={roleRank}
+                      onChange={(e) => setRoleRank(Number(e.target.value))}
+                      className="h-10 px-3 rounded glass-input font-mono text-mono-sm tabular-nums"
+                    />
+                  </div>
                 </div>
                 <div className="flex flex-col gap-2">
                   <span className="font-label text-label-sm text-on-surface">Permissions</span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto p-3 rounded glass-subtle border border-border-subtle">
-                    {availablePermissions.map((perm) => (
+                    {grantablePermissions.map((perm) => (
                       <label
                         key={perm}
                         className="inline-flex items-center gap-2 font-mono text-[12px] text-on-surface-secondary cursor-pointer"
@@ -1044,9 +1140,9 @@ export function AdminCommunitiesPanel() {
                     onChange={(e) => setAssignRoleId(e.target.value)}
                     className="h-10 px-3 rounded glass-input font-body text-body-sm"
                   >
-                    {roles.map((r) => (
+                    {assignableRoles.map((r) => (
                       <option key={r.id} value={r.id}>
-                        {r.name} ({r.slug})
+                        {r.name} (Rank {r.rank})
                       </option>
                     ))}
                   </select>
@@ -1067,12 +1163,13 @@ export function AdminCommunitiesPanel() {
                     <label className="font-label text-label-sm text-on-surface">Scope</label>
                     <select
                       value={assignScopeType}
+                      disabled={!canManageRolesGlobally}
                       onChange={(e) =>
                         setAssignScopeType(e.target.value as "global" | "community")
                       }
-                      className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                      className="h-10 px-3 rounded glass-input font-body text-body-sm disabled:opacity-70"
                     >
-                      <option value="global">Global</option>
+                      {canManageRolesGlobally && <option value="global">Global</option>}
                       <option value="community">Community-scoped</option>
                     </select>
                   </div>
@@ -1087,7 +1184,7 @@ export function AdminCommunitiesPanel() {
                         onChange={(e) => setAssignCommunityId(e.target.value)}
                         className="h-10 px-3 rounded glass-input font-body text-body-sm"
                       >
-                        {communities.map((c) => (
+                        {scopedAssignCommunities.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
                           </option>

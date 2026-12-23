@@ -1,0 +1,328 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Evento — Explore Events</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#2563EB',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1D4ED8',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1E40AF',
+        'surface-canvas': '#EEF4FF',
+        'surface': '#FFFFFF',
+        'surface-subtle': '#F1F5F9',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#334155',
+        'on-surface-muted': '#475569',
+        'border-subtle': '#CBD5E1',
+        'border-sidebar': '#E2E8F0',
+        'border-footer': '#E2E8F0',
+        'border-strong': '#94A3B8',
+        'status-live': '#065F46',
+        'status-live-bg': '#D1FAE5',
+        'status-warning': '#92400E',
+        'status-warning-bg': '#FEF3C7',
+        'status-danger': '#9F1239',
+        'status-danger-bg': '#FFE4E6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Plus+Jakarta+Sans:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    body {
+      background: linear-gradient(165deg, #EEF4FF 0%, #DCE9FF 100%);
+      background-image:
+        radial-gradient(at 12% 8%, rgba(59, 130, 246, 0.20) 0px, transparent 52%),
+        radial-gradient(at 92% 16%, rgba(56, 189, 248, 0.18) 0px, transparent 48%),
+        radial-gradient(at 80% 82%, rgba(37, 99, 235, 0.14) 0px, transparent 52%),
+        linear-gradient(165deg, #EEF4FF 0%, #DCE9FF 100%);
+      background-attachment: fixed;
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-bar {
+      background: rgba(234, 243, 255, 0.85);
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.80);
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.74);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.88);
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+    }
+    .glass-pill-btn {
+      background: rgba(255, 255, 255, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+    .floating-tab-bar {
+      background: rgba(255, 255, 255, 0.80);
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    }
+  </style>
+</head>
+<body class="font-body antialiased min-h-[884px] max-w-[390px] mx-auto relative overflow-x-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <!-- Sticky Frosted Top App Bar + Search + Swipeable Chips -->
+  <header class="glass-bar sticky top-0 z-30 pb-3 flex flex-col gap-2.5">
+    <div class="h-[56px] px-4 flex items-center justify-between gap-3">
+      <h1 class="font-headline text-[20px] font-semibold text-[#0F172A] tracking-tight leading-tight min-w-0 truncate">Explore Events</h1>
+      <button type="button" aria-label="Filter options" class="glass-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-[#0F172A] shrink-0 active:scale-95 transition-transform">
+        <i data-lucide="sliders-horizontal" class="w-[18px] h-[18px]"></i>
+      </button>
+    </div>
+
+    <!-- Native Search Bar Pill -->
+    <div class="px-4">
+      <div class="relative">
+        <i data-lucide="search" class="w-4 h-4 text-[#475569] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <input id="explore-search" type="search" placeholder="Search workshops, fests, clubs..." class="w-full min-h-[42px] pl-10 pr-4 rounded-full bg-white/90 border border-white text-[13.5px] text-[#0F172A] placeholder:text-[#64748B] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30">
+      </div>
+    </div>
+
+    <!-- Horizontal Swipeable Category Chips -->
+    <div class="no-scrollbar flex items-center gap-2 overflow-x-auto px-4" role="tablist" aria-label="Event categories">
+      <button type="button" data-cat="all" aria-selected="true" class="cat-chip min-h-[36px] px-4 rounded-full bg-[#1D4ED8] text-white text-[12.5px] font-semibold whitespace-nowrap shadow-sm shrink-0">All</button>
+      <button type="button" data-cat="Tech" aria-selected="false" class="cat-chip min-h-[36px] px-4 rounded-full bg-white/80 text-[#334155] border border-white text-[12.5px] font-medium whitespace-nowrap shrink-0">Tech</button>
+      <button type="button" data-cat="BCA" aria-selected="false" class="cat-chip min-h-[36px] px-4 rounded-full bg-white/80 text-[#334155] border border-white text-[12.5px] font-medium whitespace-nowrap shrink-0">BCA</button>
+      <button type="button" data-cat="IEDC" aria-selected="false" class="cat-chip min-h-[36px] px-4 rounded-full bg-white/80 text-[#334155] border border-white text-[12.5px] font-medium whitespace-nowrap shrink-0">IEDC</button>
+      <button type="button" data-cat="NSS" aria-selected="false" class="cat-chip min-h-[36px] px-4 rounded-full bg-white/80 text-[#334155] border border-white text-[12.5px] font-medium whitespace-nowrap shrink-0">NSS</button>
+      <button type="button" data-cat="µLearn" aria-selected="false" class="cat-chip min-h-[36px] px-4 rounded-full bg-white/80 text-[#334155] border border-white text-[12.5px] font-medium whitespace-nowrap shrink-0">µLearn</button>
+    </div>
+  </header>
+
+  <!-- Vertical Feed of Clean Event Cards -->
+  <main id="events-feed" class="px-4 pt-3 pb-28 flex flex-col gap-4">
+
+    <!-- Card 1 -->
+    <article data-cats="Tech,µLearn" data-title="TechFest 2026: Full-Stack &amp; AI Summit" class="event-card glass-card rounded-[22px] overflow-hidden">
+      <div class="relative h-40 w-full">
+        <img src="images/image_1.png" alt="TechFest 2026" class="w-full h-full object-cover">
+        <div class="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-transparent to-transparent"></div>
+        <div class="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md text-[11px] font-semibold text-[#0F172A] tabular-nums shadow-sm">
+          Dec 28 · 9:00 AM
+        </div>
+        <div class="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#1D4ED8] text-white text-[11px] font-semibold tabular-nums shadow-sm whitespace-nowrap">
+          ₹150
+        </div>
+        <div class="absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded-full bg-white/25 backdrop-blur-md border border-white/40 text-white text-[11px] font-medium">
+          µLearn WMO
+        </div>
+      </div>
+      <div class="p-4 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="font-headline text-[16px] font-bold text-[#0F172A] leading-snug truncate">TechFest 2026: Full-Stack &amp; AI Summit</h2>
+          <p class="text-[12.5px] text-[#64748B] mt-0.5 flex items-center gap-1 truncate">
+            <i data-lucide="map-pin" class="w-3.5 h-3.5 text-[#1D4ED8] shrink-0"></i>
+            <span>Main Auditorium · 72/100 going</span>
+          </p>
+        </div>
+        <button type="button" class="min-h-[40px] px-4 rounded-full bg-[#1D4ED8]/10 text-[#1D4ED8] font-semibold text-[12.5px] whitespace-nowrap shrink-0">Register</button>
+      </div>
+    </article>
+
+    <!-- Card 2 -->
+    <article data-cats="Tech,BCA" data-title="Prompt Engineering &amp; LLM Agents Lab" class="event-card glass-card rounded-[22px] overflow-hidden">
+      <div class="relative h-40 w-full">
+        <img src="images/image_2.png" alt="Prompt Engineering Lab" class="w-full h-full object-cover">
+        <div class="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-transparent to-transparent"></div>
+        <div class="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md text-[11px] font-semibold text-[#0F172A] tabular-nums shadow-sm">
+          Dec 21 · 2:00 PM
+        </div>
+        <div class="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-semibold shadow-sm whitespace-nowrap">
+          Free
+        </div>
+        <div class="absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded-full bg-white/25 backdrop-blur-md border border-white/40 text-white text-[11px] font-medium">
+          BCA Dept
+        </div>
+      </div>
+      <div class="p-4 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="font-headline text-[16px] font-bold text-[#0F172A] leading-snug truncate">Prompt Engineering &amp; LLM Agents Lab</h2>
+          <p class="text-[12.5px] text-[#64748B] mt-0.5 flex items-center gap-1 truncate">
+            <i data-lucide="map-pin" class="w-3.5 h-3.5 text-[#1D4ED8] shrink-0"></i>
+            <span>Computer Lab 2 · 34/40 going</span>
+          </p>
+        </div>
+        <button type="button" class="min-h-[40px] px-4 rounded-full bg-[#1D4ED8]/10 text-[#1D4ED8] font-semibold text-[12.5px] whitespace-nowrap shrink-0">Register</button>
+      </div>
+    </article>
+
+    <!-- Card 3 -->
+    <article data-cats="IEDC" data-title="Wayanad Campus Startup Ideathon 2026" class="event-card glass-card rounded-[22px] overflow-hidden">
+      <div class="relative h-40 w-full">
+        <img src="images/image_3.png" alt="Startup Ideathon" class="w-full h-full object-cover">
+        <div class="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-transparent to-transparent"></div>
+        <div class="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md text-[11px] font-semibold text-[#0F172A] tabular-nums shadow-sm">
+          Jan 4 · 10:00 AM
+        </div>
+        <div class="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-semibold shadow-sm whitespace-nowrap">
+          Free
+        </div>
+        <div class="absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded-full bg-white/25 backdrop-blur-md border border-white/40 text-white text-[11px] font-medium">
+          IEDC WMO
+        </div>
+      </div>
+      <div class="p-4 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="font-headline text-[16px] font-bold text-[#0F172A] leading-snug truncate">Wayanad Campus Startup Ideathon</h2>
+          <p class="text-[12.5px] text-[#64748B] mt-0.5 flex items-center gap-1 truncate">
+            <i data-lucide="map-pin" class="w-3.5 h-3.5 text-[#1D4ED8] shrink-0"></i>
+            <span>Seminar Hall · Open for teams</span>
+          </p>
+        </div>
+        <button type="button" class="min-h-[40px] px-4 rounded-full bg-[#1D4ED8]/10 text-[#1D4ED8] font-semibold text-[12.5px] whitespace-nowrap shrink-0">Register</button>
+      </div>
+    </article>
+
+    <!-- Card 4 -->
+    <article data-cats="NSS" data-title="Green Campus &amp; Zero-Waste Drive" class="event-card glass-card rounded-[22px] overflow-hidden">
+      <div class="relative h-40 w-full">
+        <img src="images/image_4.png" alt="Green Campus Drive" class="w-full h-full object-cover">
+        <div class="absolute inset-0 bg-gradient-to-t from-slate-950/55 via-transparent to-transparent"></div>
+        <div class="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md text-[11px] font-semibold text-[#0F172A] tabular-nums shadow-sm">
+          Jan 8 · 8:30 AM
+        </div>
+        <div class="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-semibold shadow-sm whitespace-nowrap">
+          Free
+        </div>
+        <div class="absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded-full bg-white/25 backdrop-blur-md border border-white/40 text-white text-[11px] font-medium">
+          NSS Unit
+        </div>
+      </div>
+      <div class="p-4 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="font-headline text-[16px] font-bold text-[#0F172A] leading-snug truncate">Green Campus &amp; Zero-Waste Drive</h2>
+          <p class="text-[12.5px] text-[#64748B] mt-0.5 flex items-center gap-1 truncate">
+            <i data-lucide="map-pin" class="w-3.5 h-3.5 text-[#1D4ED8] shrink-0"></i>
+            <span>College Quadrangle · 58/80 going</span>
+          </p>
+        </div>
+        <button type="button" class="min-h-[40px] px-4 rounded-full bg-[#1D4ED8]/10 text-[#1D4ED8] font-semibold text-[12.5px] whitespace-nowrap shrink-0">Register</button>
+      </div>
+    </article>
+  </main>
+
+  <!-- Floating Glass Bottom Tab Bar -->
+  <nav aria-label="Primary app navigation" class="floating-tab-bar fixed bottom-3 left-3 right-3 z-40 max-w-[366px] mx-auto rounded-[28px] px-1.5 py-1.5 grid grid-cols-5 items-center">
+    <a href="#home" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="home" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Home</span>
+    </a>
+    <a href="#explore" aria-current="page" class="min-h-[44px] rounded-[22px] bg-[#1D4ED8]/12 text-[#1D4ED8] border border-[#1D4ED8]/15 flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="compass" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-semibold leading-none">Explore</span>
+    </a>
+    <a href="#tickets" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="ticket" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Tickets</span>
+    </a>
+    <a href="#manage" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="calendar-check" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Manage</span>
+    </a>
+    <a href="#profile" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="user" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Profile</span>
+    </a>
+  </nav>
+
+  <script>
+    lucide.createIcons();
+    const chips = document.querySelectorAll('.cat-chip');
+    const cards = document.querySelectorAll('.event-card');
+    const searchInput = document.getElementById('explore-search');
+    let activeCat = 'all';
+
+    function filterFeed() {
+      const q = searchInput.value.trim().toLowerCase();
+      cards.forEach(card => {
+        const cats = card.dataset.cats.split(',');
+        const title = card.dataset.title.toLowerCase();
+        const catMatch = activeCat === 'all' || cats.includes(activeCat);
+        const qMatch = !q || title.includes(q);
+        card.hidden = !(catMatch && qMatch);
+      });
+    }
+
+    chips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        activeCat = chip.dataset.cat;
+        chips.forEach(c => {
+          const active = c === chip;
+          c.setAttribute('aria-selected', String(active));
+          c.className = active
+            ? 'cat-chip min-h-[36px] px-4 rounded-full bg-[#1D4ED8] text-white text-[12.5px] font-semibold whitespace-nowrap shadow-sm shrink-0'
+            : 'cat-chip min-h-[36px] px-4 rounded-full bg-white/80 text-[#334155] border border-white text-[12.5px] font-medium whitespace-nowrap shrink-0';
+        });
+        filterFeed();
+      });
+    });
+    searchInput.addEventListener('input', filterFeed);
+  </script>
+
+
+</body></html>

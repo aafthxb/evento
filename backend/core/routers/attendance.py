@@ -1,7 +1,7 @@
 """Phase 4 & 5 router: Attendance QR scanning, manual override, certificates, and batch emailing."""
 from uuid import UUID
 
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -68,12 +68,20 @@ def get_attendance_roster(
     if ticket_id:
         base_qs = base_qs.filter(ticket_id=ticket_id)
 
-    total_confirmed = base_qs.count()
-    attended_count = base_qs.filter(status=RegistrationStatus.ATTENDED).count()
-    partial_count = base_qs.filter(status=RegistrationStatus.PARTIAL).count()
-    pending_scan_count = base_qs.filter(status=RegistrationStatus.REGISTERED).count()
-    morning_count = base_qs.filter(morning_scanned_at__isnull=False).count()
-    afternoon_count = base_qs.filter(afternoon_scanned_at__isnull=False).count()
+    counts = base_qs.aggregate(
+        total_confirmed=Count("id"),
+        attended_count=Count("id", filter=Q(status=RegistrationStatus.ATTENDED)),
+        partial_count=Count("id", filter=Q(status=RegistrationStatus.PARTIAL)),
+        pending_scan_count=Count("id", filter=Q(status=RegistrationStatus.REGISTERED)),
+        morning_count=Count("id", filter=Q(morning_scanned_at__isnull=False)),
+        afternoon_count=Count("id", filter=Q(afternoon_scanned_at__isnull=False)),
+    )
+    total_confirmed = int(counts["total_confirmed"] or 0)
+    attended_count = int(counts["attended_count"] or 0)
+    partial_count = int(counts["partial_count"] or 0)
+    pending_scan_count = int(counts["pending_scan_count"] or 0)
+    morning_count = int(counts["morning_count"] or 0)
+    afternoon_count = int(counts["afternoon_count"] or 0)
 
     qs = base_qs
     if status:

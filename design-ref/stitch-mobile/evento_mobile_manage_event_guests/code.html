@@ -1,0 +1,374 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Evento — Manage Event · Guests</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#2563EB',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1D4ED8',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1E40AF',
+        'surface-canvas': '#EEF4FF',
+        'surface': '#FFFFFF',
+        'surface-subtle': '#F1F5F9',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#334155',
+        'on-surface-muted': '#475569',
+        'border-subtle': '#CBD5E1',
+        'border-sidebar': '#E2E8F0',
+        'border-footer': '#E2E8F0',
+        'border-strong': '#94A3B8',
+        'status-live': '#065F46',
+        'status-live-bg': '#D1FAE5',
+        'status-warning': '#92400E',
+        'status-warning-bg': '#FEF3C7',
+        'status-danger': '#9F1239',
+        'status-danger-bg': '#FFE4E6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Plus+Jakarta+Sans:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    body {
+      background: linear-gradient(165deg, #EEF4FF 0%, #DCE9FF 100%);
+      background-image:
+        radial-gradient(at 12% 8%, rgba(59, 130, 246, 0.20) 0px, transparent 52%),
+        radial-gradient(at 92% 16%, rgba(56, 189, 248, 0.18) 0px, transparent 48%),
+        radial-gradient(at 80% 82%, rgba(37, 99, 235, 0.14) 0px, transparent 52%),
+        linear-gradient(165deg, #EEF4FF 0%, #DCE9FF 100%);
+      background-attachment: fixed;
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-bar {
+      background: rgba(234, 243, 255, 0.85);
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.80);
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.74);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.88);
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+    }
+    .glass-pill-btn {
+      background: rgba(255, 255, 255, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+    .floating-tab-bar {
+      background: rgba(255, 255, 255, 0.80);
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    }
+  </style>
+</head>
+<body class="font-body antialiased min-h-[884px] max-w-[390px] mx-auto relative overflow-x-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <!-- Native Top Bar with Back Chevron, Truncated Event Title & Share Icon -->
+  <header class="glass-bar sticky top-0 z-30 pb-2.5 flex flex-col gap-1.5">
+    <div class="h-[56px] px-4 flex items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+        <a href="#manage" aria-label="Back to Managed Events" class="glass-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-[#0F172A] shrink-0 active:scale-95 transition-transform">
+          <i data-lucide="chevron-left" class="w-5 h-5"></i>
+        </a>
+        <h1 class="font-headline text-[18px] font-semibold text-[#0F172A] tracking-tight leading-tight min-w-0 truncate">TechFest 2026: Full-Stack &amp; AI Summit</h1>
+      </div>
+      <button type="button" aria-label="Share public event link" class="glass-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-[#2563EB] shrink-0 active:scale-95 transition-transform">
+        <i data-lucide="share-2" class="w-[18px] h-[18px]"></i>
+      </button>
+    </div>
+
+    <!-- Horizontal Scrollable Pill Tab Bar with Subtle Left/Right Arrow Indicators -->
+    <div class="relative flex items-center px-2">
+      <span class="w-6 h-8 flex items-center justify-center text-[#475569] shrink-0" aria-hidden="true">
+        <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+      </span>
+      <nav aria-label="Event management sections" class="no-scrollbar flex items-center gap-1.5 overflow-x-auto py-0.5 flex-1">
+        <a href="#overview" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Overview</a>
+        <a href="#edit" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Edit Event</a>
+        <a href="#guests" aria-current="page" class="min-h-[34px] px-3.5 rounded-full bg-[#1D4ED8] text-white text-[12px] font-semibold whitespace-nowrap flex items-center shadow-sm shrink-0">Guests</a>
+        <a href="#insights" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Insights</a>
+        <a href="#payments" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Payments</a>
+        <a href="#team" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Team</a>
+        <a href="#builder" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Builder</a>
+        <a href="#qr-scan" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">QR Scan</a>
+        <a href="#reports" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Reports</a>
+      </nav>
+      <span class="w-6 h-8 flex items-center justify-center text-[#475569] shrink-0" aria-hidden="true">
+        <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+      </span>
+    </div>
+  </header>
+
+  <main class="px-4 pt-3 pb-28 flex flex-col gap-3">
+    <!-- Metadata Strip directly below SlidingTabs -->
+    <div class="flex items-center justify-between gap-2 px-0.5">
+      <span class="font-mono text-[11.5px] text-[#475569] truncate">/manage/techfest-2026</span>
+      <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 text-[11px] font-semibold whitespace-nowrap shrink-0">Published</span>
+    </div>
+
+    <!-- 2x2 Compact Stat Strip -->
+    <section aria-label="Guest stats" class="grid grid-cols-2 gap-2.5">
+      <div class="glass-card rounded-[16px] p-3 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium text-[#64748B]">Confirmed</p>
+          <p class="font-headline text-[20px] font-bold text-[#0F172A] tabular-nums leading-tight mt-0.5">64</p>
+        </div>
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+      </div>
+      <div class="glass-card rounded-[16px] p-3 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium text-[#64748B]">Checked In</p>
+          <p class="font-headline text-[20px] font-bold text-[#0F172A] tabular-nums leading-tight mt-0.5">48</p>
+        </div>
+        <span class="w-2.5 h-2.5 rounded-full bg-[#1D4ED8]"></span>
+      </div>
+      <div class="glass-card rounded-[16px] p-3 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium text-[#64748B]">Pending UPI</p>
+          <p class="font-headline text-[20px] font-bold text-[#0F172A] tabular-nums leading-tight mt-0.5">5</p>
+        </div>
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+      </div>
+      <div class="glass-card rounded-[16px] p-3 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium text-[#64748B]">Waitlisted</p>
+          <p class="font-headline text-[20px] font-bold text-[#0F172A] tabular-nums leading-tight mt-0.5">3</p>
+        </div>
+        <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+      </div>
+    </section>
+
+    <!-- Search Bar + Swipeable Status Filter Chips -->
+    <div class="flex flex-col gap-2.5">
+      <div class="relative">
+        <i data-lucide="search" class="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <input id="guest-search" type="search" placeholder="Search name, dept, or reg no..." class="w-full min-h-[44px] pl-10 pr-4 rounded-full bg-white/90 border border-white text-[13px] text-[#0F172A] placeholder:text-[#64748B] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30">
+      </div>
+
+      <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto -mx-4 px-4">
+        <button type="button" data-status="all" class="status-chip min-h-[34px] px-3.5 rounded-full bg-[#1D4ED8] text-white text-[12px] font-semibold whitespace-nowrap shrink-0">All</button>
+        <button type="button" data-status="Confirmed" class="status-chip min-h-[34px] px-3.5 rounded-full bg-white/80 text-[#334155] border border-white text-[12px] font-medium whitespace-nowrap shrink-0">Confirmed</button>
+        <button type="button" data-status="Checked In" class="status-chip min-h-[34px] px-3.5 rounded-full bg-white/80 text-[#334155] border border-white text-[12px] font-medium whitespace-nowrap shrink-0">Checked In</button>
+        <button type="button" data-status="Waitlisted" class="status-chip min-h-[34px] px-3.5 rounded-full bg-white/80 text-[#334155] border border-white text-[12px] font-medium whitespace-nowrap shrink-0">Waitlisted</button>
+        <button type="button" data-status="Pending" class="status-chip min-h-[34px] px-3.5 rounded-full bg-white/80 text-[#334155] border border-white text-[12px] font-medium whitespace-nowrap shrink-0">Pending</button>
+        <button type="button" data-status="Cancelled" class="status-chip min-h-[34px] px-3.5 rounded-full bg-white/80 text-[#334155] border border-white text-[12px] font-medium whitespace-nowrap shrink-0">Cancelled</button>
+      </div>
+    </div>
+
+    <!-- Stacked Mobile Guest Cards -->
+    <section aria-label="Guest list" class="flex flex-col gap-2.5">
+
+      <!-- Guest Card 1 -->
+      <article data-name="Neha Mariyam" data-status="Checked In" class="guest-card glass-card rounded-[18px] p-3.5 flex flex-col gap-2.5 cursor-pointer active:scale-[0.99] transition-transform">
+        <div class="flex items-start justify-between gap-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-10 h-10 rounded-full bg-[#1D4ED8]/12 text-[#1D4ED8] font-headline font-bold text-[13px] flex items-center justify-center shrink-0">NM</span>
+            <div class="min-w-0">
+              <p class="text-[14px] font-bold text-[#0F172A] truncate">Neha Mariyam</p>
+              <p class="text-[12px] text-[#64748B] truncate">UG · BCA · 3rd Year</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 text-[11px] font-semibold whitespace-nowrap shrink-0">Checked In</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/75">
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-[#334155] text-[11px] font-medium whitespace-nowrap">
+            <i data-lucide="receipt" class="w-3 h-3 text-[#1D4ED8]"></i>
+            UPI Proof
+          </span>
+          <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+            <button type="button" onclick="toggleSession(this)" class="min-h-[32px] px-2.5 rounded-full bg-[#1D4ED8] text-white text-[11px] font-semibold whitespace-nowrap">AM ✓</button>
+            <button type="button" onclick="toggleSession(this)" class="min-h-[32px] px-2.5 rounded-full bg-[#1D4ED8] text-white text-[11px] font-semibold whitespace-nowrap">PM ✓</button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Guest Card 2 -->
+      <article data-name="Roshan Mathew" data-status="Pending" class="guest-card glass-card rounded-[18px] p-3.5 flex flex-col gap-2.5 cursor-pointer active:scale-[0.99] transition-transform">
+        <div class="flex items-start justify-between gap-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-10 h-10 rounded-full bg-amber-500/15 text-amber-800 font-headline font-bold text-[13px] flex items-center justify-center shrink-0">RM</span>
+            <div class="min-w-0">
+              <p class="text-[14px] font-bold text-[#0F172A] truncate">Roshan Mathew</p>
+              <p class="text-[12px] text-[#64748B] truncate">UG · BSc CS · 2nd Year</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-800 text-[11px] font-semibold whitespace-nowrap shrink-0">Pending</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/75">
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 text-[11px] font-medium whitespace-nowrap">
+            <i data-lucide="receipt" class="w-3 h-3"></i>
+            UPI Proof
+          </span>
+          <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+            <button type="button" onclick="toggleSession(this)" class="min-h-[32px] px-2.5 rounded-full bg-white/90 text-[#64748B] border border-slate-200 text-[11px] font-semibold whitespace-nowrap">AM</button>
+            <button type="button" onclick="toggleSession(this)" class="min-h-[32px] px-2.5 rounded-full bg-white/90 text-[#64748B] border border-slate-200 text-[11px] font-semibold whitespace-nowrap">PM</button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Guest Card 3 -->
+      <article data-name="Fathima Nidha" data-status="Confirmed" class="guest-card glass-card rounded-[18px] p-3.5 flex flex-col gap-2.5 cursor-pointer active:scale-[0.99] transition-transform">
+        <div class="flex items-start justify-between gap-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-10 h-10 rounded-full bg-emerald-500/15 text-emerald-700 font-headline font-bold text-[13px] flex items-center justify-center shrink-0">FN</span>
+            <div class="min-w-0">
+              <p class="text-[14px] font-bold text-[#0F172A] truncate">Fathima Nidha</p>
+              <p class="text-[12px] text-[#64748B] truncate">PG · MSc CS · 1st Year</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-0.5 rounded-full bg-blue-500/15 text-[#1D4ED8] text-[11px] font-semibold whitespace-nowrap shrink-0">Confirmed</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/75">
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-[#334155] text-[11px] font-medium whitespace-nowrap">
+            <i data-lucide="receipt" class="w-3 h-3 text-[#1D4ED8]"></i>
+            UPI Proof
+          </span>
+          <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+            <button type="button" onclick="toggleSession(this)" class="min-h-[32px] px-2.5 rounded-full bg-[#1D4ED8] text-white text-[11px] font-semibold whitespace-nowrap">AM ✓</button>
+            <button type="button" onclick="toggleSession(this)" class="min-h-[32px] px-2.5 rounded-full bg-white/90 text-[#64748B] border border-slate-200 text-[11px] font-semibold whitespace-nowrap">PM</button>
+          </div>
+        </div>
+      </article>
+
+    </section>
+  </main>
+
+  <!-- Floating Glass Bottom Tab Bar -->
+  <nav aria-label="Primary app navigation" class="floating-tab-bar fixed bottom-3 left-3 right-3 z-40 max-w-[366px] mx-auto rounded-[28px] px-1.5 py-1.5 grid grid-cols-5 items-center">
+    <a href="#home" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="home" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Home</span>
+    </a>
+    <a href="#explore" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="compass" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Explore</span>
+    </a>
+    <a href="#tickets" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="ticket" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Tickets</span>
+    </a>
+    <a href="#manage" aria-current="page" class="min-h-[44px] rounded-[22px] bg-[#1D4ED8]/12 text-[#1D4ED8] border border-[#1D4ED8]/15 flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="calendar-check" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-semibold leading-none">Manage</span>
+    </a>
+    <a href="#profile" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="user" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Profile</span>
+    </a>
+  </nav>
+
+  <!-- Guest Detail Bottom Sheet (QR Ticket + UPI Proof Approve/Reject + Actions) -->
+  <div id="guest-sheet" hidden class="fixed inset-0 z-50 bg-[#0F172A]/35 backdrop-blur-sm flex items-end justify-center">
+    <div class="w-full max-w-[390px] bg-white/95 backdrop-blur-2xl rounded-t-[28px] border-t border-white p-5 pb-8 shadow-2xl">
+      <div class="w-10 h-1 rounded-full bg-slate-300 mx-auto mb-4"></div>
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 id="sheet-guest-name" class="font-headline text-[18px] font-bold text-[#0F172A]">Roshan Mathew</h2>
+          <p class="text-[12.5px] text-[#64748B]">UG · BSc CS · 2nd Year · Pass #0891</p>
+        </div>
+        <button id="close-guest-sheet" type="button" aria-label="Close" class="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-[#0F172A]">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="mt-4 p-3.5 rounded-[16px] bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+        <div>
+          <p class="text-[11px] font-semibold text-[#64748B] uppercase">UPI Payment Proof</p>
+          <p class="font-mono text-[13px] font-semibold text-[#0F172A] mt-0.5">₹150 · UTR 43298104219</p>
+        </div>
+        <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-[11px] font-semibold text-[#1D4ED8]">View Receipt</span>
+      </div>
+
+      <div class="mt-4 grid grid-cols-2 gap-2.5">
+        <button type="button" onclick="document.getElementById(&#39;guest-sheet&#39;).hidden=true" class="min-h-[44px] rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-[13px]">Reject Proof</button>
+        <button type="button" onclick="document.getElementById(&#39;guest-sheet&#39;).hidden=true" class="min-h-[44px] rounded-full bg-[#1D4ED8] text-white font-semibold text-[13px]">Approve &amp; Issue QR</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    lucide.createIcons();
+    function toggleSession(btn) {
+      const label = btn.textContent.trim().slice(0, 2);
+      const checked = btn.textContent.includes('✓');
+      btn.textContent = checked ? label : label + ' ✓';
+      btn.className = checked
+        ? 'min-h-[32px] px-2.5 rounded-full bg-white/90 text-[#64748B] border border-slate-200 text-[11px] font-semibold whitespace-nowrap'
+        : 'min-h-[32px] px-2.5 rounded-full bg-[#1D4ED8] text-white text-[11px] font-semibold whitespace-nowrap';
+    }
+    const guestSheet = document.getElementById('guest-sheet');
+    document.querySelectorAll('.guest-card').forEach(card => {
+      card.addEventListener('click', () => {
+        document.getElementById('sheet-guest-name').textContent = card.dataset.name;
+        guestSheet.hidden = false;
+      });
+    });
+    document.getElementById('close-guest-sheet').addEventListener('click', () => { guestSheet.hidden = true; });
+    guestSheet.addEventListener('click', (e) => { if (e.target === guestSheet) guestSheet.hidden = true; });
+  </script>
+
+
+</body></html>

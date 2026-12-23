@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ExternalLink,
   MapPin,
+  Share2,
   XCircle,
 } from "lucide-react";
 
@@ -18,13 +19,18 @@ import { CollaboratorsPanel } from "@/components/CollaboratorsPanel";
 import { EventEditor } from "@/components/EventEditor";
 import { GuestsPanel } from "@/components/GuestsPanel";
 import { InsightsPanel } from "@/components/InsightsPanel";
+import { MobileHeader } from "@/components/MobileHeader";
 import { ODAndReportsPanel } from "@/components/ODAndReportsPanel";
 import { PastParticipantsLookup } from "@/components/PastParticipantsLookup";
 import { PaymentsWaitlistPanel } from "@/components/PaymentsWaitlistPanel";
 import { QRScannerPanel } from "@/components/QRScannerPanel";
 import { TemplateBuilderPanel } from "@/components/TemplateBuilderPanel";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
-import { MANAGEMENT_HUB_TABS, type ManagementHubTabId } from "@/config/brand";
+import {
+  formatEventStatusLabel,
+  MANAGEMENT_HUB_TABS,
+  type ManagementHubTabId,
+} from "@/config/brand";
 import {
   ApiError,
   eventsApi,
@@ -38,6 +44,14 @@ const STATUS_BADGE: Record<string, string> = {
   pending_approval: "bg-status-warning-bg text-status-warning",
   rejected: "bg-status-danger-bg text-status-danger",
   draft: "bg-surface-subtle text-on-surface-secondary",
+};
+
+const MOBILE_STATUS_BADGE: Record<string, string> = {
+  published: "bg-emerald-500/15 text-emerald-700",
+  completed: "bg-[#1D4ED8]/10 text-primary",
+  pending_approval: "bg-amber-500/15 text-amber-800",
+  rejected: "bg-rose-500/15 text-rose-700",
+  draft: "bg-slate-200/80 text-on-surface-secondary",
 };
 
 interface EventManagementHubProps {
@@ -57,27 +71,45 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [shareToast, setShareToast] = useState<string | null>(null);
   const tabScrollRef = useRef<HTMLDivElement | null>(null);
+  const mobileTabScrollRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
+  const [mobileCanScrollLeft, setMobileCanScrollLeft] = useState(false);
+  const [mobileCanScrollRight, setMobileCanScrollRight] = useState(false);
 
   const updateScrollButtons = useCallback(() => {
     const el = tabScrollRef.current;
-    if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    if (el) {
+      setCanScrollLeft(el.scrollLeft > 2);
+      setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    }
+    const mel = mobileTabScrollRef.current;
+    if (mel) {
+      setMobileCanScrollLeft(mel.scrollLeft > 2);
+      setMobileCanScrollRight(mel.scrollLeft + mel.clientWidth < mel.scrollWidth - 2);
+    }
   }, []);
 
   useEffect(() => {
+    if (!shareToast) return;
+    const t = setTimeout(() => setShareToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [shareToast]);
+
+  useEffect(() => {
     const el = tabScrollRef.current;
-    if (!el) return;
+    const mel = mobileTabScrollRef.current;
+    if (!el && !mel) return;
 
     updateScrollButtons();
 
     let resizeObserver: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(updateScrollButtons);
-      resizeObserver.observe(el);
+      if (el) resizeObserver.observe(el);
+      if (mel) resizeObserver.observe(mel);
     }
 
     window.addEventListener("resize", updateScrollButtons);
@@ -89,6 +121,32 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
 
   const scrollTabsBy = (delta: number) => {
     tabScrollRef.current?.scrollBy({ left: delta, behavior: "smooth" });
+  };
+
+  const scrollMobileTabsBy = (delta: number) => {
+    mobileTabScrollRef.current?.scrollBy({ left: delta, behavior: "smooth" });
+  };
+
+  const handleSharePublicLink = async () => {
+    if (!event) return;
+    const url =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/event/${event.slug}`
+        : `/event/${event.slug}`;
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        await navigator.share({ title: event.title, url });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareToast("Public event link copied");
+    } catch {
+      setShareToast("Could not copy link");
+    }
   };
 
   const load = async () => {
@@ -133,27 +191,121 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
 
   if (loading) {
     return (
-      <div className="glass-panel rounded-md p-8 text-center font-body text-body-md text-on-surface-muted">
-        Loading Event Management Hub...
+      <div className="flex flex-col gap-4">
+        <MobileHeader backHref="/manage" backLabel="Back to Managed Events" title="Loading event..." />
+        <div className="glass-panel rounded-md p-8 text-center font-body text-body-md text-on-surface-muted mt-1 md:mt-0">
+          Loading Event Management Hub...
+        </div>
       </div>
     );
   }
 
   if (!event) {
     return (
-      <div className="glass-panel rounded-md p-8 flex flex-col items-center gap-3 text-center">
-        <p className="font-body text-body-md text-status-danger">{error || "Event not found."}</p>
-        <Link href="/manage" className="font-label text-label-md text-primary hover:underline">
-          ← Back to Managed Events
-        </Link>
+      <div className="flex flex-col gap-4">
+        <MobileHeader backHref="/manage" backLabel="Back to Managed Events" title="Event" />
+        <div className="glass-panel rounded-md p-8 flex flex-col items-center gap-3 text-center mt-1 md:mt-0">
+          <p className="font-body text-body-md text-status-danger">{error || "Event not found."}</p>
+          <Link href="/manage" className="font-label text-label-md text-primary hover:underline">
+            ← Back to Managed Events
+          </Link>
+        </div>
       </div>
     );
   }
 
+  const statusLabel = formatEventStatusLabel(event.status);
+
   return (
-    <div className="flex flex-col gap-6">
-      {/* Header */}
-      <header className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3.5 md:gap-6">
+      {shareToast && (
+        <div
+          role="status"
+          className="fixed bottom-[88px] md:bottom-6 right-4 md:right-6 z-50 glass-popover text-white px-4 py-2.5 rounded-lg flex items-center gap-2 text-body-sm font-label animate-fade-in-up"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+          <span>{shareToast}</span>
+        </div>
+      )}
+
+      {/* Mobile Nested Header + SlidingTabs */}
+      <MobileHeader
+        backHref="/manage"
+        backLabel="Back to Managed Events"
+        title={event.title}
+        rightAction={
+          <button
+            type="button"
+            onClick={handleSharePublicLink}
+            aria-label="Share public event link"
+            className="glass-mobile-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform"
+          >
+            <Share2 className="w-[18px] h-[18px]" aria-hidden="true" />
+          </button>
+        }
+        subContent={
+          <div className="pb-2.5 flex items-center px-2 gap-0.5">
+            <button
+              type="button"
+              onClick={() => scrollMobileTabsBy(-180)}
+              disabled={!mobileCanScrollLeft}
+              aria-label="Scroll tabs left"
+              className="w-6 h-8 flex items-center justify-center text-on-surface-secondary shrink-0 disabled:opacity-25"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <div
+              ref={mobileTabScrollRef}
+              onScroll={updateScrollButtons}
+              className="flex-1 min-w-0 overflow-x-auto no-scrollbar py-0.5"
+            >
+              <SlidingTabs
+                options={MANAGEMENT_HUB_TABS.map((tab) => ({
+                  value: tab.id,
+                  label: tab.label,
+                }))}
+                value={activeTab}
+                onChange={setActiveTab}
+                ariaLabel="Event management sections"
+                className="!rounded-full bg-white/55 border border-white/80 p-1"
+                buttonClassName="min-h-[34px] px-3.5 !rounded-full text-[12px] shrink-0 whitespace-nowrap"
+                pillClassName="bg-[#1D4ED8] rounded-full shadow-sm"
+                activeTextClassName="text-white font-semibold"
+                inactiveTextClassName="text-on-surface-secondary font-medium"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => scrollMobileTabsBy(180)}
+              disabled={!mobileCanScrollRight}
+              aria-label="Scroll tabs right"
+              className="w-6 h-8 flex items-center justify-center text-on-surface-secondary shrink-0 disabled:opacity-25"
+            >
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        }
+      />
+
+      {/* Mobile Metadata Strip directly below SlidingTabs */}
+      <div className="md:hidden flex items-center justify-between gap-2 px-0.5">
+        <Link
+          href={`/event/${event.slug}`}
+          className="font-mono text-[11.5px] text-on-surface-secondary hover:text-primary truncate"
+        >
+          /manage/{event.slug}
+        </Link>
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+            MOBILE_STATUS_BADGE[event.status] || MOBILE_STATUS_BADGE.draft
+          }`}
+        >
+          {statusLabel}
+        </span>
+      </div>
+
+      {/* Desktop Header */}
+      <header className="hidden md:flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             href="/manage"
@@ -173,11 +325,11 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="font-headline text-headline-lg text-on-surface">{event.title}</h1>
           <span
-            className={`px-2.5 py-1 rounded-sm font-label text-label-sm capitalize ${
+            className={`px-2.5 py-1 rounded-sm font-label text-label-sm ${
               STATUS_BADGE[event.status] || STATUS_BADGE.draft
             }`}
           >
-            {event.status.replace("_", " ")}
+            {statusLabel}
           </span>
         </div>
       </header>
@@ -191,8 +343,8 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         </div>
       )}
 
-      {/* Horizontal Management Hub Tab Bar */}
-      <div className="flex items-center gap-1.5 w-full">
+      {/* Desktop Horizontal Management Hub Tab Bar */}
+      <div className="hidden md:flex items-center gap-1.5 w-full">
         <button
           type="button"
           onClick={() => scrollTabsBy(-220)}

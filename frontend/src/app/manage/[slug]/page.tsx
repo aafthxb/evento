@@ -15,10 +15,10 @@ export default async function ManageEventSlugPage({
 }) {
   const { slug } = await params;
   return (
-    <AppShell>
+    <AppShell hideMobileTopBar>
       <Suspense
         fallback={
-          <div className="glass-panel rounded-md p-8 text-center text-body-md text-on-surface-muted">
+          <div className="glass-panel rounded-md p-8 text-center text-body-md text-on-surface-muted mt-4 md:mt-0">
             Loading hub...
           </div>
         }

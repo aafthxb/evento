@@ -15,7 +15,7 @@ export default async function HomePage() {
   ]);
 
   return (
-    <AppShell>
+    <AppShell hideMobileTopBar>
       <EventDiscoveryFeed
         initialEvents={events ?? []}
         initialCommunities={communities ?? []}

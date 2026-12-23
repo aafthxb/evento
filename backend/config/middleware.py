@@ -8,6 +8,7 @@ _SENSITIVE_PREFIXES = (
     "/api/registrations/",
     "/api/certificates/",
     "/api/events/managed",
+    "/api/events/eligible-communities",
     "/api/communities/directory/",
     "/api/events/by-slug/",
     "/api/health",

@@ -15,6 +15,7 @@ from ninja_jwt.authentication import JWTAuth
 from config.permissions import (
     _is_admin,
     can_create_event_for_community,
+    get_eligible_communities_for_event_creation,
     has_event_permission,
     has_permission,
     require_event_permission,
@@ -33,6 +34,7 @@ from core.models import (
 from core.schemas import (
     CollaboratorInviteIn,
     CollaboratorOut,
+    CommunityOut,
     EventApprovalIn,
     EventCreateIn,
     EventDetailOut,
@@ -193,14 +195,14 @@ def list_managed_events(
             scope_id__isnull=False,
         ).values_list("scope_id", flat=True)
     )
-    coord_community_ids = set(
-        Community.objects.filter(coordinator_id=user.id).values_list("id", flat=True)
-    )
-    lead_community_ids = {
-        c.id
-        for c in Community.objects.only("id", "lead_user_ids")
-        if str(user.id) in {str(x) for x in (c.lead_user_ids or [])}
-    }
+    user_id_str = str(user.id)
+    coord_community_ids: set[UUID] = set()
+    lead_community_ids: set[UUID] = set()
+    for comm in Community.objects.only("id", "coordinator_id", "lead_user_ids"):
+        if comm.coordinator_id == user.id:
+            coord_community_ids.add(comm.id)
+        if user_id_str in {str(x) for x in (comm.lead_user_ids or [])}:
+            lead_community_ids.add(comm.id)
     all_comm_ids = scoped_community_ids | coord_community_ids | lead_community_ids
 
     qs = qs.filter(
@@ -211,6 +213,30 @@ def list_managed_events(
     ).distinct()
 
     return [serialize_event_summary(ev, now=now) for ev in qs.order_by("-updated_at")]
+
+
+@router.get("/eligible-communities", response=list[CommunityOut], auth=JWTAuth())
+def list_eligible_communities(request):
+    """Return active communities for which the authenticated user can create an event draft."""
+    user: Profile = request.auth
+    communities = get_eligible_communities_for_event_creation(user)
+    return [
+        CommunityOut(
+            id=c.id,
+            name=c.name,
+            slug=c.slug,
+            kind=c.kind,
+            description=c.description,
+            logo_url=c.logo_url,
+            is_active=c.is_active,
+            coordinator_id=c.coordinator_id,
+            coordinator_name=c.coordinator.full_name if c.coordinator_id else None,
+            lead_user_ids=[str(uid) for uid in (c.lead_user_ids or [])],
+            created_at=c.created_at,
+            updated_at=c.updated_at,
+        )
+        for c in communities
+    ]
 
 
 @router.get("/by-slug/{slug}", response={200: EventDetailOut, 404: MessageOut})
@@ -301,7 +327,7 @@ def create_event(request, payload: EventCreateIn):
     return 201, serialize_event_detail(event, user=user)
 
 
-@router.patch("/{event_id}", response={200: EventDetailOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@router.patch("/{event_id}", response={200: EventDetailOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=JWTAuth())
 @require_event_permission("event.edit", event_kwarg="event_id")
 def update_event(request, event_id: UUID, payload: EventUpdateIn):
     """Update Event Editor fields (strictly scoped to event_id)."""
@@ -321,6 +347,13 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
         new_comm = Community.objects.filter(id=data["community_id"]).first()
         if new_comm is None:
             return 400, {"detail": "Community not found."}
+        if new_comm.id != event.community_id:
+            if not new_comm.is_active:
+                return 400, {"detail": "Selected community is archived."}
+            if not can_create_event_for_community(user, new_comm):
+                return 403, {
+                    "detail": "You do not have permission to move this event to the selected community or department."
+                }
         event.community = new_comm
 
     simple_fields = (
@@ -533,7 +566,9 @@ def list_event_participants(
     if not (can_faculty_read_past or can_manage_read):
         raise HttpError(403, "You do not have permission to view participants for this event.")
 
-    qs = Registration.objects.filter(event_id=event.id).select_related("student", "ticket")
+    qs = Registration.objects.filter(event_id=event.id).select_related(
+        "student", "student__department", "ticket"
+    )
     if verified_only or (can_faculty_read_past and not can_manage_read):
         qs = qs.filter(status__in=_VERIFIED_PARTICIPANT_STATUSES)
 

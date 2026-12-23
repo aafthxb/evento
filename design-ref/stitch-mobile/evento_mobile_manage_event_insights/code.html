@@ -1,0 +1,337 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Evento — Manage Event · Insights</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#2563EB',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1D4ED8',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1E40AF',
+        'surface-canvas': '#EEF4FF',
+        'surface': '#FFFFFF',
+        'surface-subtle': '#F1F5F9',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#334155',
+        'on-surface-muted': '#475569',
+        'border-subtle': '#CBD5E1',
+        'border-sidebar': '#E2E8F0',
+        'border-footer': '#E2E8F0',
+        'border-strong': '#94A3B8',
+        'status-live': '#065F46',
+        'status-live-bg': '#D1FAE5',
+        'status-warning': '#92400E',
+        'status-warning-bg': '#FEF3C7',
+        'status-danger': '#9F1239',
+        'status-danger-bg': '#FFE4E6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Plus+Jakarta+Sans:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    body {
+      background: linear-gradient(165deg, #EEF4FF 0%, #DCE9FF 100%);
+      background-image:
+        radial-gradient(at 12% 8%, rgba(59, 130, 246, 0.20) 0px, transparent 52%),
+        radial-gradient(at 92% 16%, rgba(56, 189, 248, 0.18) 0px, transparent 48%),
+        radial-gradient(at 80% 82%, rgba(37, 99, 235, 0.14) 0px, transparent 52%),
+        linear-gradient(165deg, #EEF4FF 0%, #DCE9FF 100%);
+      background-attachment: fixed;
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-bar {
+      background: rgba(234, 243, 255, 0.85);
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.80);
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.74);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.88);
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+    }
+    .glass-pill-btn {
+      background: rgba(255, 255, 255, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+    .floating-tab-bar {
+      background: rgba(255, 255, 255, 0.80);
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    }
+  </style>
+</head>
+<body class="font-body antialiased min-h-[884px] max-w-[390px] mx-auto relative overflow-x-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <!-- Native Top Bar with Back Chevron, Truncated Event Title & Share Icon -->
+  <header class="glass-bar sticky top-0 z-30 pb-2.5 flex flex-col gap-1.5">
+    <div class="h-[56px] px-4 flex items-center justify-between gap-2.5">
+      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+        <a href="#manage" aria-label="Back to Managed Events" class="glass-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-[#0F172A] shrink-0 active:scale-95 transition-transform">
+          <i data-lucide="chevron-left" class="w-5 h-5"></i>
+        </a>
+        <h1 class="font-headline text-[18px] font-semibold text-[#0F172A] tracking-tight leading-tight min-w-0 truncate">TechFest 2026: Full-Stack &amp; AI Summit</h1>
+      </div>
+      <button type="button" aria-label="Share public event link" class="glass-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-[#2563EB] shrink-0 active:scale-95 transition-transform">
+        <i data-lucide="share-2" class="w-[18px] h-[18px]"></i>
+      </button>
+    </div>
+
+    <!-- Horizontal Scrollable Pill Tab Bar with Subtle Left/Right Arrow Indicators -->
+    <div class="relative flex items-center px-2">
+      <span class="w-6 h-8 flex items-center justify-center text-[#475569] shrink-0" aria-hidden="true">
+        <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+      </span>
+      <nav aria-label="Event management sections" class="no-scrollbar flex items-center gap-1.5 overflow-x-auto py-0.5 flex-1">
+        <a href="#overview" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Overview</a>
+        <a href="#edit" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Edit Event</a>
+        <a href="#guests" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Guests</a>
+        <a href="#insights" aria-current="page" class="min-h-[34px] px-3.5 rounded-full bg-[#1D4ED8] text-white text-[12px] font-semibold whitespace-nowrap flex items-center shadow-sm shrink-0">Insights</a>
+        <a href="#payments" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Payments</a>
+        <a href="#team" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Team</a>
+        <a href="#builder" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Builder</a>
+        <a href="#qr-scan" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">QR Scan</a>
+        <a href="#reports" class="min-h-[34px] px-3 rounded-full bg-white/70 text-[#475569] text-[12px] font-medium whitespace-nowrap flex items-center shrink-0">Reports</a>
+      </nav>
+      <span class="w-6 h-8 flex items-center justify-center text-[#475569] shrink-0" aria-hidden="true">
+        <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+      </span>
+    </div>
+  </header>
+
+  <main class="px-4 pt-3 pb-28 flex flex-col gap-3">
+    <!-- Metadata Strip directly below SlidingTabs -->
+    <div class="flex items-center justify-between gap-2 px-0.5">
+      <span class="font-mono text-[11.5px] text-[#475569] truncate">/manage/techfest-2026</span>
+      <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 text-[11px] font-semibold whitespace-nowrap shrink-0">Published</span>
+    </div>
+
+    <!-- Smooth Segmented Range Control -->
+    <div role="tablist" aria-label="Insights timeframe" class="glass-card rounded-full p-1 grid grid-cols-4 gap-1">
+      <button type="button" data-range="7d" class="range-btn min-h-[36px] rounded-full bg-[#1D4ED8] text-white text-[12px] font-semibold shadow-sm">7d</button>
+      <button type="button" data-range="30d" class="range-btn min-h-[36px] rounded-full text-[#64748B] text-[12px] font-medium">30d</button>
+      <button type="button" data-range="Sem" class="range-btn min-h-[36px] rounded-full text-[#64748B] text-[12px] font-medium">Sem</button>
+      <button type="button" data-range="All" class="range-btn min-h-[36px] rounded-full text-[#64748B] text-[12px] font-medium">All</button>
+    </div>
+
+    <!-- 2x2 KPI Strip -->
+    <section aria-label="Event KPIs" class="grid grid-cols-2 gap-2.5">
+      <div class="glass-card rounded-[18px] p-3.5">
+        <p class="text-[11.5px] font-medium text-[#64748B]">Total Registrations</p>
+        <div class="flex items-baseline justify-between mt-1.5">
+          <span id="kpi-reg" class="font-headline text-[22px] font-bold text-[#0F172A] tabular-nums">72</span>
+          <span class="text-[11px] font-semibold text-emerald-700">+18%</span>
+        </div>
+      </div>
+      <div class="glass-card rounded-[18px] p-3.5">
+        <p class="text-[11.5px] font-medium text-[#64748B]">Check-In %</p>
+        <div class="flex items-baseline justify-between mt-1.5">
+          <span id="kpi-checkin" class="font-headline text-[22px] font-bold text-[#0F172A] tabular-nums">75%</span>
+          <span class="text-[11px] font-medium text-[#64748B] tabular-nums">48 / 64</span>
+        </div>
+      </div>
+      <div class="glass-card rounded-[18px] p-3.5">
+        <p class="text-[11.5px] font-medium text-[#64748B]">Revenue ₹</p>
+        <div class="flex items-baseline justify-between mt-1.5">
+          <span id="kpi-rev" class="font-headline text-[22px] font-bold text-[#0F172A] tabular-nums">₹9,600</span>
+          <span class="text-[11px] font-semibold text-[#1D4ED8]">UPI</span>
+        </div>
+      </div>
+      <div class="glass-card rounded-[18px] p-3.5">
+        <p class="text-[11.5px] font-medium text-[#64748B]">Certificates</p>
+        <div class="flex items-baseline justify-between mt-1.5">
+          <span id="kpi-cert" class="font-headline text-[22px] font-bold text-[#0F172A] tabular-nums">48</span>
+          <span class="text-[11px] font-medium text-[#64748B]">Queued</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Clean Area Chart -->
+    <section class="glass-card rounded-[20px] p-4 flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="font-headline text-[15px] font-bold text-[#0F172A]">Registration Velocity</h2>
+          <p class="text-[11.5px] text-[#64748B]">Daily signups over selected window</p>
+        </div>
+        <span class="px-2.5 py-1 rounded-full bg-[#1D4ED8]/10 text-[#1D4ED8] font-mono text-[11px] font-semibold tabular-nums">Peak 19/d</span>
+      </div>
+      <svg viewBox="0 0 320 120" class="w-full h-28 overflow-visible" aria-label="Registrations area chart">
+        <defs>
+          <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#2563EB" stop-opacity="0.34"></stop>
+            <stop offset="100%" stop-color="#2563EB" stop-opacity="0.02"></stop>
+          </linearGradient>
+        </defs>
+        <line x1="0" y1="30" x2="320" y2="30" stroke="#CBD5E1" stroke-dasharray="3 3" stroke-width="1"></line>
+        <line x1="0" y1="65" x2="320" y2="65" stroke="#CBD5E1" stroke-dasharray="3 3" stroke-width="1"></line>
+        <line x1="0" y1="100" x2="320" y2="100" stroke="#CBD5E1" stroke-width="1"></line>
+        <path id="chart-area" d="M 0,92 C 45,86 75,62 110,66 C 145,70 175,38 215,34 C 255,30 285,18 320,14 L 320,100 L 0,100 Z" fill="url(#areaGrad)"></path>
+        <path id="chart-line" d="M 0,92 C 45,86 75,62 110,66 C 145,70 175,38 215,34 C 255,30 285,18 320,14" fill="none" stroke="#1D4ED8" stroke-width="2.5" stroke-linecap="round"></path>
+        <circle cx="320" cy="14" r="4" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="2"></circle>
+      </svg>
+      <div class="flex items-center justify-between text-[11px] font-mono text-[#64748B] tabular-nums">
+        <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+      </div>
+    </section>
+
+    <!-- Payment & Verification Donut Chart (Shows real 0 when empty) -->
+    <section class="glass-card rounded-[20px] p-4 flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <h2 class="font-headline text-[15px] font-bold text-[#0F172A]">Payment &amp; Verification</h2>
+        <span class="text-[11.5px] font-medium text-[#64748B] tabular-nums">72 total</span>
+      </div>
+
+      <div class="flex items-center gap-4">
+        <div class="relative w-24 h-24 shrink-0 flex items-center justify-center">
+          <svg viewBox="0 0 36 36" class="w-24 h-24 -rotate-90">
+            <circle cx="18" cy="18" r="14" fill="none" stroke="#E2E8F0" stroke-width="4"></circle>
+            <circle cx="18" cy="18" r="14" fill="none" stroke="#1D4ED8" stroke-width="4" stroke-dasharray="78 100" stroke-linecap="round"></circle>
+            <circle cx="18" cy="18" r="14" fill="none" stroke="#F59E0B" stroke-width="4" stroke-dasharray="10 100" stroke-dashoffset="-78" stroke-linecap="round"></circle>
+          </svg>
+          <div class="absolute inset-0 flex flex-col items-center justify-center">
+            <span class="font-headline text-[16px] font-bold text-[#0F172A] tabular-nums leading-none">89%</span>
+            <span class="text-[9.5px] text-[#64748B] mt-0.5">Verified</span>
+          </div>
+        </div>
+
+        <div class="flex-1 flex flex-col gap-2 text-[12.5px]">
+          <div class="flex items-center justify-between">
+            <span class="flex items-center gap-2 text-[#334155]">
+              <span class="w-2.5 h-2.5 rounded-full bg-[#1D4ED8]"></span>
+              Verified Paid
+            </span>
+            <span class="font-mono font-semibold text-[#0F172A] tabular-nums">64</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="flex items-center gap-2 text-[#334155]">
+              <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+              Pending Review
+            </span>
+            <span class="font-mono font-semibold text-[#0F172A] tabular-nums">8</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="flex items-center gap-2 text-[#64748B]">
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+              Rejected / Failed
+            </span>
+            <span class="font-mono font-semibold text-[#0F172A] tabular-nums">0</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Floating Glass Bottom Tab Bar -->
+  <nav aria-label="Primary app navigation" class="floating-tab-bar fixed bottom-3 left-3 right-3 z-40 max-w-[366px] mx-auto rounded-[28px] px-1.5 py-1.5 grid grid-cols-5 items-center">
+    <a href="#home" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="home" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Home</span>
+    </a>
+    <a href="#explore" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="compass" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Explore</span>
+    </a>
+    <a href="#tickets" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="ticket" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Tickets</span>
+    </a>
+    <a href="#manage" aria-current="page" class="min-h-[44px] rounded-[22px] bg-[#1D4ED8]/12 text-[#1D4ED8] border border-[#1D4ED8]/15 flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="calendar-check" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-semibold leading-none">Manage</span>
+    </a>
+    <a href="#profile" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="user" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Profile</span>
+    </a>
+  </nav>
+
+  <script>
+    lucide.createIcons();
+    const rangeData = {
+      '7d': { reg: '72', checkin: '75%', rev: '₹9,600', cert: '48' },
+      '30d': { reg: '148', checkin: '81%', rev: '₹18,450', cert: '112' },
+      'Sem': { reg: '420', checkin: '84%', rev: '₹42,900', cert: '350' },
+      'All': { reg: '890', checkin: '86%', rev: '₹88,500', cert: '740' }
+    };
+    document.querySelectorAll('.range-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.range-btn').forEach(b => {
+          b.className = b === btn
+            ? 'range-btn min-h-[36px] rounded-full bg-[#1D4ED8] text-white text-[12px] font-semibold shadow-sm'
+            : 'range-btn min-h-[36px] rounded-full text-[#64748B] text-[12px] font-medium';
+        });
+        const d = rangeData[btn.dataset.range];
+        document.getElementById('kpi-reg').textContent = d.reg;
+        document.getElementById('kpi-checkin').textContent = d.checkin;
+        document.getElementById('kpi-rev').textContent = d.rev;
+        document.getElementById('kpi-cert').textContent = d.cert;
+      });
+    });
+  </script>
+
+
+</body></html>

@@ -1,30 +1,50 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Building2, Settings2, Users } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
-import { communitiesApi, type Community, type CommunityKind } from "@/lib/api";
+import { useAuth } from "@/components/AuthProvider";
+import { SlidingTabs } from "@/components/ui/SlidingTabs";
+import { CACHE_KEYS, communitiesApi, type Community, type CommunityKind } from "@/lib/api";
+import { readMemoryCache } from "@/lib/memoryCache";
 
 export default function CommunitiesPage() {
+  const { user } = useAuth();
   const [kind, setKind] = useState<"all" | CommunityKind>("all");
-  const [items, setItems] = useState<Community[]>([]);
+  const [allItems, setAllItems] = useState<Community[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const canAccessAdminPanel = Boolean(
+    user &&
+      (user.is_superuser ||
+        user.can_manage_roles ||
+        user.permissions.includes("communities.manage") ||
+        user.permissions.includes("roles.manage"))
+  );
+
   useEffect(() => {
     let active = true;
-    setLoading(true);
     setError(null);
+
+    const cached = readMemoryCache<Community[]>(CACHE_KEYS.communities(""));
+    if (cached) {
+      setAllItems(cached.data);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     communitiesApi
-      .list({ kind: kind === "all" ? undefined : kind })
+      .list()
       .then((data) => {
-        if (active) setItems(data);
+        if (active) setAllItems(data);
       })
       .catch(() => {
         if (active) {
-          setItems([]);
+          setAllItems((prev) => prev);
           setError("Could not load communities. Start the Django API server and try again.");
         }
       })
@@ -34,7 +54,12 @@ export default function CommunitiesPage() {
     return () => {
       active = false;
     };
-  }, [kind]);
+  }, []);
+
+  const items = useMemo(
+    () => (kind === "all" ? allItems : allItems.filter((c) => c.kind === kind)),
+    [allItems, kind]
+  );
 
   return (
     <AppShell>
@@ -48,45 +73,29 @@ export default function CommunitiesPage() {
               Unified directory of academic departments and student clubs.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <div
-              role="tablist"
-              aria-label="Community filter"
-              className="inline-flex items-center p-1 rounded glass-subtle border border-border-subtle gap-1"
-            >
-              {(
-                [
-                  { id: "all", label: "All" },
-                  { id: "department", label: "Departments" },
-                  { id: "club", label: "Clubs" },
-                ] as const
-              ).map((tab) => {
-                const selected = kind === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setKind(tab.id)}
-                    className={`px-3.5 py-1.5 min-h-[36px] rounded-sm font-label text-label-md transition-colors ${
-                      selected
-                        ? "bg-surface text-on-surface shadow-[0_1px_2px_rgba(0,0,0,0.04)] font-semibold"
-                        : "text-on-surface-secondary hover:text-on-surface"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
+          <div className="flex flex-wrap items-center gap-3 max-w-full">
+            <div className="max-w-full overflow-x-auto no-scrollbar">
+              <SlidingTabs
+                ariaLabel="Community filter"
+                value={kind}
+                onChange={setKind}
+                buttonClassName="px-3.5 py-1.5 min-h-[36px] font-label text-label-md shrink-0 whitespace-nowrap"
+                options={[
+                  { value: "all", label: "All" },
+                  { value: "department", label: "Departments" },
+                  { value: "club", label: "Clubs" },
+                ]}
+              />
             </div>
-            <Link
-              href="/admin/communities"
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary transition-colors"
-            >
-              <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Admin Panel</span>
-            </Link>
+            {canAccessAdminPanel && (
+              <Link
+                href="/admin/communities"
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded glass-input font-label text-label-sm text-primary hover:border-primary transition-colors"
+              >
+                <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Admin Panel</span>
+              </Link>
+            )}
           </div>
         </header>
 

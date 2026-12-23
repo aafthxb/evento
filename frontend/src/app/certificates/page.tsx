@@ -5,15 +5,19 @@ import Link from "next/link";
 import { Award, Calendar, Download, Lock, MailCheck } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { useAuth } from "@/components/AuthProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
   ApiError,
+  CACHE_KEYS,
   certificatesApi,
   getAccessToken,
   type MyCertificateItem,
 } from "@/lib/api";
+import { readMemoryCache } from "@/lib/memoryCache";
 
 export default function CertificatesPage() {
+  const { user, authLoading } = useAuth();
   const [items, setItems] = useState<MyCertificateItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
@@ -21,20 +25,52 @@ export default function CertificatesPage() {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+
     if (!getAccessToken()) {
+      setItems([]);
       setSignedOut(true);
       setLoading(false);
       return;
     }
 
+    setSignedOut(false);
+    const cached = readMemoryCache<MyCertificateItem[]>(CACHE_KEYS.myCertificates());
+    if (cached) {
+      setItems(cached.data);
+      setLoading(false);
+    }
+
     certificatesApi
       .myCertificates()
-      .then((rows) => setItems(rows))
+      .then((rows) => {
+        if (active) setItems(rows);
+      })
       .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setItems([]);
+          setSignedOut(true);
+          return;
+        }
         setError(err instanceof ApiError ? err.message : "Could not load certificates.");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      setItems([]);
+      setSignedOut(true);
+      setLoading(false);
+    }
+  }, [authLoading, user]);
 
   const handleDownload = async (item: MyCertificateItem) => {
     setDownloadingId(item.registration_id);

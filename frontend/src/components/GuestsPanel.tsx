@@ -903,12 +903,12 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3.5 md:gap-6">
       {/* Toast Notification */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-50 glass-popover text-white px-4 py-3 rounded-lg flex items-center gap-2.5 text-body-sm font-label animate-fade-in-up"
+          className="fixed bottom-[88px] md:bottom-6 right-4 md:right-6 z-50 glass-popover text-white px-4 py-3 rounded-lg flex items-center gap-2.5 text-body-sm font-label animate-fade-in-up"
         >
           {toast.kind === "error" ? (
             <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
@@ -919,8 +919,34 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
         </div>
       )}
 
+      {/* Mobile Compact Action Bar (when nested in Event Management Hub) */}
+      {isEventScoped && (
+        <div className="md:hidden flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="min-h-[38px] px-3.5 rounded-full bg-primary text-on-primary text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap active:scale-95 transition-transform"
+          >
+            <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Add Guest</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="min-h-[38px] px-3.5 rounded-full glass-mobile-pill-btn text-[12px] font-semibold text-on-surface inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-transform"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Export CSV</span>
+          </button>
+        </div>
+      )}
+
       {/* Header & Event Selector */}
-      <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <header
+        className={`${
+          isEventScoped ? "hidden md:flex" : "flex"
+        } flex-col lg:flex-row lg:items-center lg:justify-between gap-4`}
+      >
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2.5">
             <h1 className="font-headline text-headline-lg text-on-surface">Guests</h1>
@@ -937,7 +963,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {!isEventScoped && (
             <select
               aria-label="Filter by event"
@@ -974,35 +1000,43 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
         </div>
       </header>
 
-      {/* Summary Strip */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-sm text-on-surface-secondary">
+      {/* Summary Strip (2x2 compact on mobile, 4-col on desktop) */}
+      <section aria-label="Guest stats" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-4">
+        <div className="glass-panel md:glass-card-interactive rounded-[16px] md:rounded-lg p-3 md:p-5 flex flex-row items-center justify-between md:flex-col md:items-stretch md:gap-2">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between">
+            <span className="text-[11px] font-medium text-on-surface-muted md:font-label md:text-label-sm md:text-on-surface-secondary">
               Total Registered
             </span>
-            <span className="w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary flex items-center justify-center">
+            <span className="hidden md:flex w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary items-center justify-center">
               <Users className="w-4 h-4" aria-hidden="true" />
             </span>
+            <span className="md:hidden font-headline text-[20px] font-bold text-on-surface tabular-nums leading-tight mt-0.5">
+              {summaryStats.total}
+            </span>
           </div>
-          <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+          <span className="md:hidden w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+          <span className="hidden md:inline font-headline text-2xl font-bold text-on-surface tabular-nums">
             {summaryStats.total}
           </span>
-          <span className="font-body text-body-sm text-on-surface-muted">
+          <span className="hidden md:inline font-body text-body-sm text-on-surface-muted">
             Active seats across selection
           </span>
         </div>
 
-        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-sm text-on-surface-secondary">
+        <div className="glass-panel md:glass-card-interactive rounded-[16px] md:rounded-lg p-3 md:p-5 flex flex-row items-center justify-between md:flex-col md:items-stretch md:gap-2">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between">
+            <span className="text-[11px] font-medium text-on-surface-muted md:font-label md:text-label-sm md:text-on-surface-secondary">
               Checked In
             </span>
-            <span className="w-9 h-9 rounded-md bg-status-live-bg/90 border border-white/40 text-status-live flex items-center justify-center">
+            <span className="hidden md:flex w-9 h-9 rounded-md bg-status-live-bg/90 border border-white/40 text-status-live items-center justify-center">
               <UserCheck className="w-4 h-4" aria-hidden="true" />
             </span>
+            <span className="md:hidden font-headline text-[20px] font-bold text-on-surface tabular-nums leading-tight mt-0.5">
+              {summaryStats.checkedIn}
+            </span>
           </div>
-          <div className="flex items-baseline gap-2">
+          <span className="md:hidden w-2.5 h-2.5 rounded-full bg-[#1D4ED8] shrink-0" aria-hidden="true" />
+          <div className="hidden md:flex items-baseline gap-2">
             <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
               {summaryStats.checkedIn}
             </span>
@@ -1010,94 +1044,109 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
               {summaryStats.pct}%
             </span>
           </div>
-          <span className="font-body text-body-sm text-on-surface-muted">
+          <span className="hidden md:inline font-body text-body-sm text-on-surface-muted">
             Verified QR &amp; manual scans
           </span>
         </div>
 
-        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-sm text-on-surface-secondary">
-              Waitlisted
+        <div className="glass-panel md:glass-card-interactive rounded-[16px] md:rounded-lg p-3 md:p-5 flex flex-row items-center justify-between md:flex-col md:items-stretch md:gap-2">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between">
+            <span className="text-[11px] font-medium text-on-surface-muted md:font-label md:text-label-sm md:text-on-surface-secondary">
+              Pending UPI
             </span>
-            <span className="w-9 h-9 rounded-md bg-status-warning-bg/90 border border-white/40 text-status-warning flex items-center justify-center">
-              <Clock className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden md:flex w-9 h-9 rounded-md bg-status-warning-bg/90 border border-white/40 text-status-warning items-center justify-center">
+              <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <span className="md:hidden font-headline text-[20px] font-bold text-on-surface tabular-nums leading-tight mt-0.5">
+              {summaryStats.pendingPayment}
             </span>
           </div>
-          <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
-            {summaryStats.waitlisted}
+          <span className="md:hidden w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
+          <span className="hidden md:inline font-headline text-2xl font-bold text-on-surface tabular-nums">
+            {summaryStats.pendingPayment}
           </span>
-          <span className="font-body text-body-sm text-on-surface-muted">
-            Awaiting seat release
+          <span className="hidden md:inline font-body text-body-sm text-on-surface-muted">
+            UPI screenshots to verify
           </span>
         </div>
 
-        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-sm text-on-surface-secondary">
-              Pending Payment
+        <div className="glass-panel md:glass-card-interactive rounded-[16px] md:rounded-lg p-3 md:p-5 flex flex-row items-center justify-between md:flex-col md:items-stretch md:gap-2">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between">
+            <span className="text-[11px] font-medium text-on-surface-muted md:font-label md:text-label-sm md:text-on-surface-secondary">
+              Waitlisted
             </span>
-            <span className="w-9 h-9 rounded-md bg-status-warning-bg/90 border border-white/40 text-status-warning flex items-center justify-center">
-              <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden md:flex w-9 h-9 rounded-md bg-status-warning-bg/90 border border-white/40 text-status-warning items-center justify-center">
+              <Clock className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <span className="md:hidden font-headline text-[20px] font-bold text-on-surface tabular-nums leading-tight mt-0.5">
+              {summaryStats.waitlisted}
             </span>
           </div>
-          <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
-            {summaryStats.pendingPayment}
+          <span className="md:hidden w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0" aria-hidden="true" />
+          <span className="hidden md:inline font-headline text-2xl font-bold text-on-surface tabular-nums">
+            {summaryStats.waitlisted}
           </span>
-          <span className="font-body text-body-sm text-on-surface-muted">
-            UPI screenshots to verify
+          <span className="hidden md:inline font-body text-body-sm text-on-surface-muted">
+            Awaiting seat release
           </span>
         </div>
       </section>
 
       {/* Filter & Search Toolbar */}
-      <section className="glass-panel rounded-lg p-4 flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[230px]">
+      <section className="flex flex-col gap-2.5 md:glass-panel md:rounded-lg md:p-4 md:gap-3">
+        <div className="flex flex-col md:flex-row md:flex-wrap md:items-center gap-2.5 md:gap-3">
+          <div className="relative flex-1 min-w-0 md:min-w-[230px]">
             <Search
-              className="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-4 h-4 text-on-surface-muted absolute left-3.5 md:left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, email, phone, or department..."
-              className="w-full h-10 pl-9 pr-3 rounded-md glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              placeholder="Search name, dept, or reg no..."
+              className="w-full min-h-[44px] md:h-10 pl-10 md:pl-9 pr-4 md:pr-3 rounded-full md:rounded-md bg-white/90 md:glass-input border border-white md:border-border-subtle font-body text-[13px] md:text-body-sm text-on-surface placeholder:text-on-surface-muted shadow-sm md:shadow-none focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/25"
             />
           </div>
 
-          <select
-            aria-label="Filter by UG or PG"
-            value={programFilter}
-            onChange={(e) => setProgramFilter(e.target.value as ProgramFilter)}
-            className="h-10 px-3 rounded-md glass-input font-label text-label-md text-on-surface focus:outline-none focus:border-primary"
-          >
-            <option value="all">All Levels (UG/PG)</option>
-            <option value="UG">UG Only</option>
-            <option value="PG">PG Only</option>
-          </select>
+          <div className="grid grid-cols-2 gap-2 md:flex md:items-center md:gap-3">
+            <select
+              aria-label="Filter by UG or PG"
+              value={programFilter}
+              onChange={(e) => setProgramFilter(e.target.value as ProgramFilter)}
+              className="h-10 px-3 rounded-full md:rounded-md glass-input font-label text-[12.5px] md:text-label-md text-on-surface focus:outline-none focus:border-primary"
+            >
+              <option value="all">All Levels (UG/PG)</option>
+              <option value="UG">UG Only</option>
+              <option value="PG">PG Only</option>
+            </select>
 
-          <select
-            aria-label="Filter by study year"
-            value={yearFilter}
-            onChange={(e) => setYearFilter(e.target.value as YearFilter)}
-            className="h-10 px-3 rounded-md glass-input font-label text-label-md text-on-surface focus:outline-none focus:border-primary"
-          >
-            <option value="all">All Years</option>
-            <option value="1">1st Year</option>
-            <option value="2">2nd Year</option>
-            <option value="3">3rd Year</option>
-            <option value="4">4th Year</option>
-          </select>
+            <select
+              aria-label="Filter by study year"
+              value={yearFilter}
+              onChange={(e) => setYearFilter(e.target.value as YearFilter)}
+              className="h-10 px-3 rounded-full md:rounded-md glass-input font-label text-[12.5px] md:text-label-md text-on-surface focus:outline-none focus:border-primary"
+            >
+              <option value="all">All Years</option>
+              <option value="1">1st Year</option>
+              <option value="2">2nd Year</option>
+              <option value="3">3rd Year</option>
+              <option value="4">4th Year</option>
+            </select>
+          </div>
         </div>
 
-        <div className="overflow-x-auto pb-1">
+        <div className="w-full overflow-x-auto no-scrollbar pb-0.5 -mx-4 px-4 md:mx-0 md:px-0">
           <SlidingTabs
             options={STATUS_TABS}
             value={statusFilter}
             onChange={setStatusFilter}
             ariaLabel="Filter guests by registration status"
+            className="!rounded-full md:!rounded-md"
+            buttonClassName="px-3.5 py-1.5 min-h-[34px] !rounded-full md:!rounded-md font-label text-[12px] md:text-label-sm shrink-0 whitespace-nowrap"
+            pillClassName="bg-[#1D4ED8] md:bg-surface/85 md:backdrop-blur-md md:border md:border-white/40 shadow-sm md:shadow-[0_2px_8px_rgba(29,78,216,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] rounded-full md:rounded-md"
+            activeTextClassName="text-white md:text-on-surface font-semibold"
+            inactiveTextClassName="text-on-surface-secondary hover:text-on-surface"
           />
         </div>
       </section>
@@ -1336,94 +1385,112 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
           </section>
 
           {/* Mobile Stacked Glass Cards */}
-          <section className="lg:hidden flex flex-col gap-3">
+          <section className="lg:hidden flex flex-col gap-2.5">
             {paginatedGuests.map((guest) => {
               const badge = formatStatusBadge(guest.status);
               return (
                 <article
                   key={guest.id}
                   onClick={() => setActiveGuest(guest)}
-                  className="glass-card-interactive rounded-lg p-4 flex flex-col gap-3 cursor-pointer"
+                  className="glass-panel rounded-[18px] p-3.5 flex flex-col gap-2.5 cursor-pointer active:scale-[0.99] transition-transform"
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-10 h-10 rounded-full bg-primary-container/85 border border-white/50 text-primary font-label text-label-sm font-semibold flex items-center justify-center shrink-0">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-10 h-10 rounded-full font-headline font-bold text-[13px] flex items-center justify-center shrink-0 ${
+                          guest.status === "payment_pending" || guest.status === "waitlisted"
+                            ? "bg-amber-500/15 text-amber-800"
+                            : guest.status === "attended"
+                              ? "bg-emerald-500/15 text-emerald-700"
+                              : "bg-[#1D4ED8]/12 text-primary"
+                        }`}
+                      >
                         {getInitials(guest.student_name)}
                       </span>
                       <div className="flex flex-col min-w-0">
-                        <span className="font-label text-label-md font-semibold text-on-surface truncate">
+                        <span className="text-[14px] font-bold text-on-surface truncate">
                           {guest.student_name}
                         </span>
-                        <span className="font-body text-body-sm text-on-surface-muted truncate">
-                          {guest.student_email}
+                        <span className="text-[12px] text-on-surface-muted truncate">
+                          {guest.academic_label || guest.department_name}
                         </span>
                       </div>
                     </div>
                     <span
-                      className={`shrink-0 whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full border text-[11px] font-label font-medium ${badge.className}`}
+                      className={`shrink-0 whitespace-nowrap inline-flex items-center justify-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${badge.className}`}
                     >
                       {badge.label}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-body-sm text-on-surface-secondary border-t border-white/35 pt-2.5">
-                    <span className="truncate">{guest.event_title}</span>
-                    <span className="font-label text-label-sm text-on-surface">
-                      {guest.academic_label}
-                    </span>
-                  </div>
-
                   <div
-                    className="flex flex-wrap items-center justify-between gap-2 pt-1"
+                    className="flex items-center justify-between gap-2 pt-2 border-t border-white/75"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       {guest.amount > 0 ? (
-                        <span className="font-mono text-mono-sm text-on-surface">
-                          ₹{guest.amount}
-                        </span>
+                        guest.payment_screenshot_url ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewScreenshotUrl(guest.payment_screenshot_url)}
+                            className={`whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+                              guest.status === "payment_pending"
+                                ? "bg-amber-50 text-amber-800 border-amber-200/70"
+                                : "bg-slate-100 text-on-surface-secondary border-slate-200/70"
+                            }`}
+                          >
+                            <Eye className="w-3 h-3 shrink-0" />
+                            <span>UPI Proof · ₹{guest.amount}</span>
+                          </button>
+                        ) : (
+                          <span className="font-mono text-[11.5px] font-semibold text-on-surface px-2 py-0.5 rounded-full bg-slate-100">
+                            ₹{guest.amount}
+                          </span>
+                        )
                       ) : (
-                        <span className="whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-slate-100/80 text-on-surface-muted border border-slate-200/70">
+                        <span className="whitespace-nowrap inline-flex items-center justify-center px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-100 text-on-surface-muted">
                           Free
                         </span>
                       )}
-                      {guest.payment_screenshot_url && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewScreenshotUrl(guest.payment_screenshot_url)}
-                          className="whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-blue-50/80 text-blue-700 border border-blue-200/70 hover:bg-blue-100/80"
-                        >
-                          <Eye className="w-3 h-3 shrink-0" />
-                          <span>Proof</span>
-                        </button>
-                      )}
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCheckIn(guest, "auto")}
-                        className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 ${
-                          guest.status === "attended"
-                            ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70"
-                            : "glass-input border-slate-200/80 text-primary"
-                        }`}
-                      >
-                        {guest.status === "attended" ? (
-                          <>
-                            <span>Checked In</span>
-                            <Check className="w-3 h-3 shrink-0" />
-                          </>
-                        ) : (
-                          "Mark In"
-                        )}
-                      </button>
-                      {(guest.status === "waitlisted" || guest.status === "payment_pending") && (
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {guest.attendance_mode === "dual" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCheckIn(guest, "morning")}
+                            className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                              guest.morning_scanned_at
+                                ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+                                : "bg-white/90 text-on-surface-muted border-slate-200"
+                            }`}
+                          >
+                            {guest.morning_scanned_at ? "AM ✓" : "AM"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCheckIn(guest, "afternoon")}
+                            className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                              guest.afternoon_scanned_at
+                                ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+                                : "bg-white/90 text-on-surface-muted border-slate-200"
+                            }`}
+                          >
+                            {guest.afternoon_scanned_at ? "PM ✓" : "PM"}
+                          </button>
+                        </>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => handleApprove(guest)}
-                          className="whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full bg-emerald-600 text-white border border-emerald-700/20 text-[11px] font-label font-medium"
+                          onClick={() => handleToggleCheckIn(guest, "auto")}
+                          className={`min-h-[32px] px-3 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                            guest.status === "attended"
+                              ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+                              : "bg-white/90 text-primary border-slate-200"
+                          }`}
                         >
-                          Approve
+                          {guest.status === "attended" ? "Checked In ✓" : "Mark In"}
                         </button>
                       )}
                     </div>
@@ -1447,7 +1514,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
         </>
       )}
 
-      {/* Guest Detail Slide-Over Drawer */}
+      {/* Guest Detail Bottom Sheet (mobile) / Slide-Over Drawer (desktop) */}
       {mounted &&
         activeGuest &&
         createPortal(
@@ -1455,15 +1522,16 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
             onClick={(e) => {
               if (e.target === e.currentTarget) setActiveGuest(null);
             }}
-            className="fixed inset-0 z-[100] flex justify-end bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
+            className="fixed inset-0 z-[100] flex items-end md:items-stretch justify-center md:justify-end bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
           >
             <aside
               role="dialog"
               aria-modal="true"
               aria-label={`Details for ${activeGuest.student_name}`}
-              className="w-full max-w-md h-full overflow-y-auto glass-modal border-l border-white/50 p-6 flex flex-col gap-5 animate-fade-in-up"
+              className="w-full md:max-w-md max-h-[88dvh] md:max-h-none md:h-full overflow-y-auto bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-none border-t border-white md:border-t-0 md:border-l md:border-white/50 p-5 pb-8 md:p-6 flex flex-col gap-4 md:gap-5 shadow-2xl animate-fade-in-up"
             >
-              <div className="flex items-start justify-between gap-3 border-b border-white/40 pb-4">
+              <div className="md:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-0.5 shrink-0" aria-hidden="true" />
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 md:border-white/40 pb-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="w-11 h-11 rounded-full bg-primary-container border border-white/50 text-primary font-headline font-bold flex items-center justify-center shrink-0">
                     {getInitials(activeGuest.student_name)}
@@ -1674,7 +1742,7 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
           document.body
         )}
 
-      {/* Add Guest Modal */}
+      {/* Add Guest Modal (bottom sheet on mobile, centered on desktop) */}
       {mounted &&
         addOpen &&
         createPortal(
@@ -1682,13 +1750,14 @@ export function GuestsPanel({ event }: GuestsPanelProps) {
             onClick={(e) => {
               if (e.target === e.currentTarget) setAddOpen(false);
             }}
-            className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
+            className="fixed inset-0 z-[105] flex items-end md:items-center justify-center p-0 md:p-4 bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
           >
             <div
               role="dialog"
               aria-modal="true"
-              className="glass-modal rounded-xl p-6 max-w-lg w-full flex flex-col gap-4 animate-modal-pop"
+              className="bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-xl border-t border-white md:border p-5 pb-8 md:p-6 max-h-[90dvh] overflow-y-auto md:max-w-lg w-full flex flex-col gap-4 shadow-2xl animate-fade-in-up md:animate-modal-pop"
             >
+              <div className="md:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-0.5" aria-hidden="true" />
               <div className="flex items-center justify-between border-b border-white/40 pb-3">
                 <h2 className="font-headline text-headline-md text-on-surface">Add Walk-In Guest</h2>
                 <button

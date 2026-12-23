@@ -1,6 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface SlidingTabOption<T extends string> {
   value: T;
@@ -39,21 +49,38 @@ export function SlidingTabs<T extends string>({
 }: SlidingTabsProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Partial<Record<T, HTMLButtonElement | null>>>({});
-  const [pillStyle, setPillStyle] = useState<{ left: number; width: number }>({
+  const hasMeasuredRef = useRef(false);
+  const [pillStyle, setPillStyle] = useState<{
+    left: number;
+    width: number;
+    animate: boolean;
+  }>({
     left: 0,
     width: 0,
+    animate: false,
   });
 
-  useEffect(() => {
-    const updatePill = () => {
-      const activeEl = tabRefs.current[value];
-      if (!activeEl) return;
-      setPillStyle({
-        left: activeEl.offsetLeft,
-        width: activeEl.offsetWidth,
-      });
-    };
+  const updatePill = useCallback(() => {
+    const activeEl = tabRefs.current[value];
+    if (!activeEl) return;
+    const nextLeft = activeEl.offsetLeft;
+    const nextWidth = activeEl.offsetWidth;
+    if (nextWidth === 0) return;
+    const shouldAnimate = hasMeasuredRef.current;
+    hasMeasuredRef.current = true;
+    setPillStyle((prev) => {
+      if (
+        prev.left === nextLeft &&
+        prev.width === nextWidth &&
+        prev.animate === shouldAnimate
+      ) {
+        return prev;
+      }
+      return { left: nextLeft, width: nextWidth, animate: shouldAnimate };
+    });
+  }, [value]);
 
+  useIsomorphicLayoutEffect(() => {
     updatePill();
 
     let resizeObserver: ResizeObserver | undefined;
@@ -62,9 +89,11 @@ export function SlidingTabs<T extends string>({
       if (containerRef.current) {
         resizeObserver.observe(containerRef.current);
       }
-      const activeEl = tabRefs.current[value];
-      if (activeEl) {
-        resizeObserver.observe(activeEl);
+      for (const option of options) {
+        const el = tabRefs.current[option.value];
+        if (el) {
+          resizeObserver.observe(el);
+        }
       }
     }
 
@@ -73,7 +102,7 @@ export function SlidingTabs<T extends string>({
       resizeObserver?.disconnect();
       window.removeEventListener("resize", updatePill);
     };
-  }, [value, options.length]);
+  }, [updatePill, options]);
 
   const itemRole = role === "tablist" ? "tab" : role === "radiogroup" ? "radio" : undefined;
 
@@ -94,11 +123,15 @@ export function SlidingTabs<T extends string>({
       <span
         aria-hidden="true"
         style={{
-          transform: `translateX(${pillStyle.left}px)`,
+          transform: `translate3d(${pillStyle.left}px, 0, 0)`,
           width: `${pillStyle.width}px`,
           opacity: pillStyle.width > 0 ? 1 : 0,
         }}
-        className={`pointer-events-none absolute left-0 top-1 bottom-1 transition-transform duration-200 ease-out ${pillClassName}`}
+        className={`pointer-events-none absolute left-0 top-1 bottom-1 will-change-[transform,width] motion-reduce:transition-none ${
+          pillStyle.animate
+            ? "transition-[transform,width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            : ""
+        } ${pillClassName}`}
       />
       {options.map((option) => {
         const selected = value === option.value;
@@ -115,7 +148,7 @@ export function SlidingTabs<T extends string>({
             aria-checked={role === "radiogroup" ? selected : undefined}
             disabled={isDisabled}
             onClick={() => onChange(option.value)}
-            className={`relative z-10 shrink-0 rounded-md transition-colors duration-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${buttonClassName} ${
+            className={`relative z-10 shrink-0 rounded-md transition-colors duration-200 motion-reduce:transition-none inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${buttonClassName} ${
               selected ? activeTextClassName : inactiveTextClassName
             }`}
           >

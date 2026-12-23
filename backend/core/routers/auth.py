@@ -18,7 +18,12 @@ from ninja_jwt.authentication import JWTAuth
 from ninja_jwt.exceptions import TokenError
 from ninja_jwt.tokens import RefreshToken
 
-from config.permissions import get_effective_permissions
+from config.permissions import (
+    get_actor_grantable_permissions,
+    get_effective_permissions,
+    get_role_management_scope,
+    get_user_max_role_rank,
+)
 from core.models import (
     BaseRole,
     Community,
@@ -75,12 +80,17 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
             role_id=a.role_id,
             role_slug=a.role.slug,
             role_name=a.role.name,
+            role_rank=a.role.rank,
             scope_type=a.scope_type,
             scope_id=a.scope_id,
         )
         for a in assignments
     ]
-    permissions = sorted(get_effective_permissions(user, community_id=user.department_id))
+    role_scope = get_role_management_scope(user)
+    max_rank = get_user_max_role_rank(user)
+    effective_perms = get_effective_permissions(user, community_id=user.department_id)
+    if role_scope["can_manage_roles"]:
+        effective_perms = effective_perms | get_actor_grantable_permissions(user)
     return ProfileOut(
         id=user.id,
         full_name=user.full_name,
@@ -94,9 +104,13 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         register_no=user.register_no,
         base_role=user.base_role,
         is_superuser=bool(user.is_superuser),
+        can_manage_roles=bool(role_scope["can_manage_roles"]),
+        can_manage_roles_globally=bool(role_scope["is_global"]),
+        manageable_role_community_ids=sorted(role_scope["community_ids"], key=str),
+        max_role_rank=max_rank,
         academic_label=user.academic_label,
         roles=roles_out,
-        permissions=permissions,
+        permissions=sorted(effective_perms),
         linked_collaborations_count=linked_count,
         created_at=user.created_at,
     )

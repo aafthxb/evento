@@ -7,7 +7,16 @@ from django.utils.text import slugify
 from ninja import Router
 from ninja_jwt.authentication import JWTAuth
 
-from config.permissions import ALL_PERMISSIONS, require_permission
+from config.permissions import (
+    ALL_PERMISSIONS,
+    _resolve_role_permissions,
+    can_manage_roles_in_scope,
+    get_actor_grantable_permissions,
+    get_role_management_scope,
+    get_user_max_role_rank,
+    is_super_admin,
+    require_role_management,
+)
 from core.models import Community, Profile, Role, ScopeType, UserRole
 from core.schemas import (
     MessageOut,
@@ -29,31 +38,40 @@ def _normalize_permissions(raw: dict[str, bool]) -> dict[str, bool]:
     }
 
 
+def _enabled_permissions(perms: dict[str, bool]) -> set[str]:
+    return {perm for perm, enabled in perms.items() if enabled}
+
+
 def _serialize_role(role: Role) -> RoleOut:
     return RoleOut(
         id=role.id,
         name=role.name,
         slug=role.slug,
+        rank=role.rank,
         is_custom=role.is_custom,
         permissions_json=role.permissions_json or {},
     )
 
 
 @router.get("/", response=list[RoleOut], auth=JWTAuth())
-@require_permission("roles.manage")
+@require_role_management
 def list_roles(request):
-    return [_serialize_role(r) for r in Role.objects.all()]
+    return [_serialize_role(r) for r in Role.objects.all().order_by("-rank", "is_custom", "name")]
 
 
 @router.get("/permissions", response=list[str], auth=JWTAuth())
-@require_permission("roles.manage")
+@require_role_management
 def list_permissions(request):
-    return sorted(ALL_PERMISSIONS)
+    actor: Profile = request.auth
+    if is_super_admin(actor):
+        return sorted(ALL_PERMISSIONS)
+    return sorted(get_actor_grantable_permissions(actor))
 
 
-@router.post("/", response={201: RoleOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
-@require_permission("roles.manage")
+@router.post("/", response={201: RoleOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@require_role_management
 def create_role(request, payload: RoleCreateIn):
+    actor: Profile = request.auth
     name = payload.name.strip()
     slug = slugify(payload.slug or name).replace("-", "_").strip("_")
     if not slug:
@@ -61,58 +79,45 @@ def create_role(request, payload: RoleCreateIn):
     if Role.objects.filter(Q(slug=slug) | Q(name__iexact=name)).exists():
         return 409, {"detail": "A role with this name or slug already exists."}
 
+    perms = _normalize_permissions(payload.permissions_json)
+    if not is_super_admin(actor):
+        actor_rank = get_user_max_role_rank(actor)
+        if payload.rank >= actor_rank:
+            return 403, {
+                "detail": f"You can only create roles with a rank strictly below your rank ({actor_rank})."
+            }
+        disallowed = _enabled_permissions(perms) - get_actor_grantable_permissions(actor)
+        if disallowed:
+            return 403, {
+                "detail": f"Cannot grant permissions you do not possess: {', '.join(sorted(disallowed))}."
+            }
+
     role = Role.objects.create(
         name=name,
         slug=slug,
+        rank=payload.rank,
         is_custom=True,
-        permissions_json=_normalize_permissions(payload.permissions_json),
+        permissions_json=perms,
     )
     return 201, _serialize_role(role)
 
 
-@router.patch("/{role_id}", response={200: RoleOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
-@require_permission("roles.manage")
-def update_role(request, role_id: UUID, payload: RoleUpdateIn):
-    role = get_object_or_404(Role, id=role_id)
-    data = payload.model_dump(exclude_unset=True)
-
-    if "name" in data and data["name"] is not None:
-        new_name = data["name"].strip()
-        if Role.objects.filter(name__iexact=new_name).exclude(id=role.id).exists():
-            return 409, {"detail": "Another role already uses this name."}
-        role.name = new_name
-
-    if "slug" in data and data["slug"] is not None:
-        new_slug = slugify(data["slug"]).replace("-", "_").strip("_")
-        if not new_slug:
-            return 400, {"detail": "Slug cannot be blank."}
-        if Role.objects.filter(slug=new_slug).exclude(id=role.id).exists():
-            return 409, {"detail": "Another role already uses this slug."}
-        role.slug = new_slug
-
-    if "permissions_json" in data and data["permissions_json"] is not None:
-        role.permissions_json = _normalize_permissions(data["permissions_json"])
-
-    role.save()
-    return 200, _serialize_role(role)
-
-
-@router.delete("/{role_id}", response={200: MessageOut, 400: MessageOut}, auth=JWTAuth())
-@require_permission("roles.manage")
-def delete_role(request, role_id: UUID):
-    role = get_object_or_404(Role, id=role_id)
-    if not role.is_custom:
-        return 400, {"detail": "Built-in roles cannot be deleted."}
-    role.delete()
-    return 200, {"detail": f"Deleted role {role.name}."}
-
-
 @router.get("/assignments", response=list[RoleAssignmentOut], auth=JWTAuth())
-@require_permission("roles.manage")
+@require_role_management
 def list_role_assignments(request, role_id: UUID | None = None):
-    qs = UserRole.objects.select_related("user", "role").order_by("role__name", "user__full_name")
+    actor: Profile = request.auth
+    qs = UserRole.objects.select_related("user", "role").order_by(
+        "-role__rank", "role__name", "user__full_name"
+    )
     if role_id:
         qs = qs.filter(role_id=role_id)
+    if not is_super_admin(actor):
+        scope = get_role_management_scope(actor)
+        if not scope["is_global"]:
+            qs = qs.filter(
+                scope_type=ScopeType.COMMUNITY,
+                scope_id__in=scope["community_ids"],
+            )
     assignments = list(qs)
     comm_ids = {a.scope_id for a in assignments if a.scope_type == ScopeType.COMMUNITY and a.scope_id}
     comm_map = {
@@ -128,6 +133,7 @@ def list_role_assignments(request, role_id: UUID | None = None):
             role_id=a.role_id,
             role_slug=a.role.slug,
             role_name=a.role.name,
+            role_rank=a.role.rank,
             scope_type=a.scope_type,
             scope_id=a.scope_id,
             community_name=comm_map.get(a.scope_id) if a.scope_id else None,
@@ -136,9 +142,10 @@ def list_role_assignments(request, role_id: UUID | None = None):
     ]
 
 
-@router.post("/assignments", response={201: RoleAssignmentOut, 400: MessageOut}, auth=JWTAuth())
-@require_permission("roles.manage")
+@router.post("/assignments", response={201: RoleAssignmentOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
+@require_role_management
 def assign_user_role(request, payload: RoleAssignIn):
+    actor: Profile = request.auth
     role = get_object_or_404(Role, id=payload.role_id)
 
     user = None
@@ -161,6 +168,25 @@ def assign_user_role(request, payload: RoleAssignIn):
         scope_id = comm.id
         community_name = comm.name
 
+    if not is_super_admin(actor):
+        if user.is_superuser:
+            return 403, {"detail": "You cannot modify roles for a Super Admin."}
+        if not can_manage_roles_in_scope(actor, payload.scope_type, scope_id):
+            return 403, {"detail": "You do not have permission to assign roles in this scope."}
+        comm_scope = scope_id if payload.scope_type == ScopeType.COMMUNITY else None
+        actor_rank = get_user_max_role_rank(actor, community_id=comm_scope)
+        if role.rank >= actor_rank:
+            return 403, {
+                "detail": f"You can only assign roles with a rank strictly below your rank ({actor_rank})."
+            }
+        target_perms = _resolve_role_permissions(role)
+        actor_perms = get_actor_grantable_permissions(actor, community_id=comm_scope)
+        disallowed = target_perms - actor_perms
+        if disallowed:
+            return 403, {
+                "detail": f"Cannot assign a role containing permissions you do not possess: {', '.join(sorted(disallowed))}."
+            }
+
     assignment, _ = UserRole.objects.get_or_create(
         user=user,
         role=role,
@@ -175,15 +201,94 @@ def assign_user_role(request, payload: RoleAssignIn):
         role_id=role.id,
         role_slug=role.slug,
         role_name=role.name,
+        role_rank=role.rank,
         scope_type=assignment.scope_type,
         scope_id=assignment.scope_id,
         community_name=community_name,
     )
 
 
-@router.delete("/assignments/{assignment_id}", response={200: MessageOut}, auth=JWTAuth())
-@require_permission("roles.manage")
+@router.delete("/assignments/{assignment_id}", response={200: MessageOut, 403: MessageOut}, auth=JWTAuth())
+@require_role_management
 def revoke_user_role(request, assignment_id: UUID):
-    assignment = get_object_or_404(UserRole, id=assignment_id)
+    actor: Profile = request.auth
+    assignment = get_object_or_404(
+        UserRole.objects.select_related("user", "role"),
+        id=assignment_id,
+    )
+    if not is_super_admin(actor):
+        if assignment.user.is_superuser:
+            return 403, {"detail": "You cannot remove roles from a Super Admin."}
+        if not can_manage_roles_in_scope(actor, assignment.scope_type, assignment.scope_id):
+            return 403, {"detail": "You do not have permission to remove role assignments in this scope."}
+        comm_scope = assignment.scope_id if assignment.scope_type == ScopeType.COMMUNITY else None
+        actor_rank = get_user_max_role_rank(actor, community_id=comm_scope)
+        if assignment.role.rank >= actor_rank:
+            return 403, {
+                "detail": f"You can only remove roles with a rank strictly below your rank ({actor_rank})."
+            }
+
     assignment.delete()
     return 200, {"detail": "Role assignment removed."}
+
+
+@router.patch("/{role_id}", response={200: RoleOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@require_role_management
+def update_role(request, role_id: UUID, payload: RoleUpdateIn):
+    actor: Profile = request.auth
+    role = get_object_or_404(Role, id=role_id)
+    data = payload.model_dump(exclude_unset=True)
+
+    if not is_super_admin(actor):
+        actor_rank = get_user_max_role_rank(actor)
+        if role.rank >= actor_rank:
+            return 403, {
+                "detail": f"You can only edit roles with a rank strictly below your rank ({actor_rank})."
+            }
+        if "rank" in data and data["rank"] is not None and data["rank"] >= actor_rank:
+            return 403, {
+                "detail": f"Role rank must be strictly below your rank ({actor_rank})."
+            }
+        if "permissions_json" in data and data["permissions_json"] is not None:
+            normalized_check = _normalize_permissions(data["permissions_json"])
+            disallowed = _enabled_permissions(normalized_check) - get_actor_grantable_permissions(actor)
+            if disallowed:
+                return 403, {
+                    "detail": f"Cannot grant permissions you do not possess: {', '.join(sorted(disallowed))}."
+                }
+
+    if "name" in data and data["name"] is not None:
+        new_name = data["name"].strip()
+        if Role.objects.filter(name__iexact=new_name).exclude(id=role.id).exists():
+            return 409, {"detail": "Another role already uses this name."}
+        role.name = new_name
+
+    if "slug" in data and data["slug"] is not None:
+        new_slug = slugify(data["slug"]).replace("-", "_").strip("_")
+        if not new_slug:
+            return 400, {"detail": "Slug cannot be blank."}
+        if Role.objects.filter(slug=new_slug).exclude(id=role.id).exists():
+            return 409, {"detail": "Another role already uses this slug."}
+        role.slug = new_slug
+
+    if "rank" in data and data["rank"] is not None:
+        role.rank = data["rank"]
+
+    if "permissions_json" in data and data["permissions_json"] is not None:
+        role.permissions_json = _normalize_permissions(data["permissions_json"])
+
+    role.save()
+    return 200, _serialize_role(role)
+
+
+@router.delete("/{role_id}", response={200: MessageOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
+@require_role_management
+def delete_role(request, role_id: UUID):
+    actor: Profile = request.auth
+    role = get_object_or_404(Role, id=role_id)
+    if not is_super_admin(actor) and role.rank >= get_user_max_role_rank(actor):
+        return 403, {"detail": "You can only delete roles strictly below your own rank."}
+    if not role.is_custom:
+        return 400, {"detail": "Built-in roles cannot be deleted."}
+    role.delete()
+    return 200, {"detail": f"Deleted role {role.name}."}

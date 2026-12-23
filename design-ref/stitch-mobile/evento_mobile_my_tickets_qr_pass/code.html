@@ -1,0 +1,245 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Evento — My Tickets</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#2563EB',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1D4ED8',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1E40AF',
+        'surface-canvas': '#EEF4FF',
+        'surface': '#FFFFFF',
+        'surface-subtle': '#F1F5F9',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#334155',
+        'on-surface-muted': '#475569',
+        'border-subtle': '#CBD5E1',
+        'border-sidebar': '#E2E8F0',
+        'border-footer': '#E2E8F0',
+        'border-strong': '#94A3B8',
+        'status-live': '#065F46',
+        'status-live-bg': '#D1FAE5',
+        'status-warning': '#92400E',
+        'status-warning-bg': '#FEF3C7',
+        'status-danger': '#9F1239',
+        'status-danger-bg': '#FFE4E6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Plus+Jakarta+Sans:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    body {
+      background: linear-gradient(165deg, #EEF4FF 0%, #DCE9FF 100%);
+      background-image:
+        radial-gradient(at 12% 8%, rgba(59, 130, 246, 0.20) 0px, transparent 52%),
+        radial-gradient(at 92% 16%, rgba(56, 189, 248, 0.18) 0px, transparent 48%),
+        radial-gradient(at 80% 82%, rgba(37, 99, 235, 0.14) 0px, transparent 52%),
+        linear-gradient(165deg, #EEF4FF 0%, #DCE9FF 100%);
+      background-attachment: fixed;
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-bar {
+      background: rgba(234, 243, 255, 0.85);
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.80);
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.76);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.90);
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+    .floating-tab-bar {
+      background: rgba(255, 255, 255, 0.80);
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    }
+  </style>
+</head>
+<body class="font-body antialiased min-h-[884px] max-w-[390px] mx-auto relative overflow-x-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <!-- Sticky Frosted Top App Bar -->
+  <header class="glass-bar sticky top-0 z-30 h-[56px] px-4 flex items-center justify-between gap-3">
+    <h1 class="font-headline text-[20px] font-semibold text-[#0F172A] tracking-tight leading-tight min-w-0 truncate">My Tickets</h1>
+  </header>
+
+  <!-- Stacked Native Wallet Digital Passes -->
+  <main class="px-4 pt-3 pb-28 flex flex-col gap-3.5">
+    <p class="text-[12px] text-[#475569] flex items-center gap-1.5 px-0.5">
+      <i data-lucide="wifi-off" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>
+      <span>Passes cached offline · Swipe or tap to show at check-in</span>
+    </p>
+
+    <!-- Pass 1: Confirmed -->
+    <article class="glass-card rounded-[24px] overflow-hidden">
+      <div class="bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] px-4 py-3 text-white flex items-center justify-between">
+        <span class="text-[12px] font-semibold tracking-wide uppercase">µLearn WMO · Paid ₹150</span>
+        <span class="px-2.5 py-0.5 rounded-full bg-emerald-400/25 border border-emerald-200/40 text-white text-[11px] font-semibold whitespace-nowrap">Confirmed</span>
+      </div>
+
+      <div class="p-4 flex flex-col gap-4">
+        <div>
+          <h2 class="font-headline text-[18px] font-bold text-[#0F172A] leading-snug">TechFest 2026: Full-Stack &amp; AI Summit</h2>
+          <p class="text-[12.5px] text-[#64748B] mt-1 tabular-nums">Sat, Dec 28 · 9:00 AM · Main Auditorium</p>
+        </div>
+
+        <!-- Prominent QR Code Block -->
+        <div class="bg-white/95 rounded-[18px] border border-slate-200/80 p-4 flex items-center gap-4 shadow-sm">
+          <svg viewBox="0 0 100 100" class="w-24 h-24 text-[#0F172A] shrink-0" aria-label="Ticket QR Code">
+            <rect x="6" y="6" width="24" height="24" fill="none" stroke="currentColor" stroke-width="5"></rect>
+            <rect x="13" y="13" width="10" height="10" fill="currentColor"></rect>
+            <rect x="70" y="6" width="24" height="24" fill="none" stroke="currentColor" stroke-width="5"></rect>
+            <rect x="77" y="13" width="10" height="10" fill="currentColor"></rect>
+            <rect x="6" y="70" width="24" height="24" fill="none" stroke="currentColor" stroke-width="5"></rect>
+            <rect x="13" y="77" width="10" height="10" fill="currentColor"></rect>
+            <rect x="40" y="8" width="6" height="6" fill="currentColor"></rect><rect x="52" y="8" width="8" height="6" fill="currentColor"></rect>
+            <rect x="40" y="20" width="12" height="6" fill="currentColor"></rect><rect x="58" y="20" width="6" height="12" fill="currentColor"></rect>
+            <rect x="8" y="40" width="10" height="6" fill="currentColor"></rect><rect x="24" y="40" width="8" height="8" fill="currentColor"></rect>
+            <rect x="42" y="38" width="16" height="16" fill="currentColor"></rect><rect x="66" y="40" width="10" height="6" fill="currentColor"></rect>
+            <rect x="84" y="40" width="10" height="10" fill="currentColor"></rect><rect x="42" y="62" width="8" height="8" fill="currentColor"></rect>
+            <rect x="58" y="62" width="14" height="6" fill="currentColor"></rect><rect x="78" y="60" width="16" height="8" fill="currentColor"></rect>
+            <rect x="40" y="76" width="10" height="16" fill="currentColor"></rect><rect x="58" y="76" width="10" height="8" fill="currentColor"></rect>
+            <rect x="74" y="76" width="20" height="16" fill="currentColor"></rect>
+          </svg>
+          <div class="min-w-0 flex flex-col gap-1">
+            <span class="text-[11px] font-medium text-[#64748B] uppercase tracking-wider">Attendee</span>
+            <p class="text-[13.5px] font-bold text-[#0F172A] truncate">Aafthab Rahman</p>
+            <p class="text-[12px] text-[#64748B]">UG · BCA · 3rd Year</p>
+            <div class="mt-1 flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-md bg-slate-100 text-[#0F172A] font-mono text-[11px] font-semibold">Dual-Session</span>
+              <span class="font-mono text-[11px] text-[#64748B]">#0842</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-1">
+          <span class="font-mono text-[12px] text-[#64748B]">WMO-TF26-0842</span>
+          <button type="button" class="min-h-[40px] px-4 rounded-full bg-[#1D4ED8]/10 text-[#1D4ED8] text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            Save Pass
+          </button>
+        </div>
+      </div>
+    </article>
+
+    <!-- Pass 2: Pending Review -->
+    <article class="glass-card rounded-[24px] overflow-hidden">
+      <div class="bg-slate-800 px-4 py-3 text-white flex items-center justify-between">
+        <span class="text-[12px] font-semibold tracking-wide uppercase">BCA Dept · Paid ₹50</span>
+        <span class="px-2.5 py-0.5 rounded-full bg-amber-400/25 border border-amber-200/40 text-amber-100 text-[11px] font-semibold whitespace-nowrap">Pending Review</span>
+      </div>
+
+      <div class="p-4 flex flex-col gap-3">
+        <div>
+          <h2 class="font-headline text-[17px] font-bold text-[#0F172A] leading-snug">Web Security &amp; Campus CTF Challenge</h2>
+          <p class="text-[12.5px] text-[#64748B] mt-1 tabular-nums">Mon, Jan 12 · 1:30 PM · Seminar Hall</p>
+        </div>
+
+        <div class="bg-amber-50/80 border border-amber-200/70 rounded-[16px] p-3.5 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-9 h-9 rounded-full bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0">
+              <i data-lucide="clock" class="w-4 h-4"></i>
+            </span>
+            <div class="min-w-0">
+              <p class="text-[13px] font-semibold text-[#0F172A] truncate">UPI Proof Submitted</p>
+              <p class="text-[11.5px] text-[#64748B] truncate">UG · BCA · 3rd Year · Solo Pass</p>
+            </div>
+          </div>
+          <span class="font-mono text-[11px] text-amber-800 font-semibold whitespace-nowrap">UPI #9142</span>
+        </div>
+      </div>
+    </article>
+
+  </main>
+
+  <!-- Floating Glass Bottom Tab Bar -->
+  <nav aria-label="Primary app navigation" class="floating-tab-bar fixed bottom-3 left-3 right-3 z-40 max-w-[366px] mx-auto rounded-[28px] px-1.5 py-1.5 grid grid-cols-5 items-center">
+    <a href="#home" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="home" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Home</span>
+    </a>
+    <a href="#explore" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="compass" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Explore</span>
+    </a>
+    <a href="#tickets" aria-current="page" class="min-h-[44px] rounded-[22px] bg-[#1D4ED8]/12 text-[#1D4ED8] border border-[#1D4ED8]/15 flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="ticket" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-semibold leading-none">Tickets</span>
+    </a>
+    <a href="#manage" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="calendar-check" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Manage</span>
+    </a>
+    <a href="#profile" class="min-h-[44px] rounded-[22px] text-[#64748B] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="user" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Profile</span>
+    </a>
+  </nav>
+
+  <script>lucide.createIcons();</script>
+
+
+</body></html>

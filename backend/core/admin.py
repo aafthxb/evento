@@ -43,7 +43,7 @@ class ProfileAdmin(UserAdmin):
 
 @admin.register(Role)
 class RoleAdmin(admin.ModelAdmin):
-    list_display = ("name", "slug", "is_custom", "updated_at")
+    list_display = ("name", "slug", "rank", "is_custom", "updated_at")
     list_filter = ("is_custom",)
     search_fields = ("name", "slug")
 

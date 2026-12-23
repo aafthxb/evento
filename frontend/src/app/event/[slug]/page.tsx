@@ -15,6 +15,7 @@ import {
 
 import { AppShell } from "@/components/AppShell";
 import { EventRegistrationPanel } from "@/components/EventRegistrationPanel";
+import { MobileHeader } from "@/components/MobileHeader";
 import { PastParticipantsLookup } from "@/components/PastParticipantsLookup";
 import { BRAND } from "@/config/brand";
 import { serverApiFetch, type EventDetail } from "@/lib/api";
@@ -93,10 +94,25 @@ export default async function EventDetailPage({
     (event.reg_close_at ? new Date(event.reg_close_at) < new Date() : false);
 
   return (
-    <AppShell>
-      <div className="flex flex-col gap-6">
-        {/* Top bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <AppShell hideMobileTopBar>
+      <div className="flex flex-col gap-4 md:gap-6">
+        <MobileHeader
+          backHref="/"
+          backLabel="Back to Campus Events"
+          title={event.title}
+          rightAction={
+            <Link
+              href={`/manage/${event.slug}`}
+              aria-label="Manage event"
+              className="glass-mobile-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform"
+            >
+              <Settings2 className="w-[18px] h-[18px]" aria-hidden="true" />
+            </Link>
+          }
+        />
+
+        {/* Desktop top bar */}
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-3">
           <Link
             href="/"
             className="inline-flex items-center gap-1.5 font-label text-label-md text-on-surface-secondary hover:text-primary transition-colors"

@@ -249,6 +249,7 @@ class Role(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80, unique=True)
     slug = models.SlugField(max_length=80, unique=True)
+    rank = models.IntegerField(default=10, db_index=True)
     is_custom = models.BooleanField(default=False)
     permissions_json = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -256,7 +257,7 @@ class Role(models.Model):
 
     class Meta:
         db_table = "roles"
-        ordering = ["is_custom", "name"]
+        ordering = ["-rank", "is_custom", "name"]
 
     def save(self, *args, **kwargs):
         if not self.slug:

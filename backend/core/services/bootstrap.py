@@ -20,7 +20,7 @@ STARTER_CLUBS: list[dict[str, str]] = [
 
 
 def seed_builtin_roles() -> list[Role]:
-    """Create or sync the 7 built-in RBAC roles with explicit permission flag maps."""
+    """Create or sync the 7 built-in RBAC roles with rank and explicit permission flag maps."""
     roles: list[Role] = []
     for slug, meta in BUILTIN_ROLES.items():
         flags = {perm: (perm in meta["permissions"]) for perm in sorted(ALL_PERMISSIONS)}
@@ -28,6 +28,7 @@ def seed_builtin_roles() -> list[Role]:
             slug=slug,
             defaults={
                 "name": meta["name"],
+                "rank": meta["rank"],
                 "is_custom": False,
                 "permissions_json": flags,
             },

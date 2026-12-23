@@ -119,3 +119,18 @@ export const MANAGEMENT_HUB_TABS: readonly HubTabConfig[] = [
   { id: "scanner", label: "QR Scanner" },
   { id: "reports", label: "OD Letters & Report" },
 ];
+
+export const EVENT_STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
+  pending_approval: "Pending Review",
+  published: "Published",
+  completed: "Completed",
+  rejected: "Rejected",
+};
+
+export function formatEventStatusLabel(status: string): string {
+  if (EVENT_STATUS_LABELS[status]) return EVENT_STATUS_LABELS[status];
+  return status
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}

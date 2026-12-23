@@ -112,14 +112,17 @@ def select_next_upi_account(event: Event) -> EventUpiAccount:
         return chosen
 
 
-def compute_upi_subtotals(event: Event) -> list[dict]:
+def compute_upi_subtotals(event: Event, regs: list[Registration] | None = None) -> list[dict]:
     """Return verified & pending collection counts and INR totals per UPI pool account."""
     accounts = list(EventUpiAccount.objects.filter(event_id=event.id).order_by("created_at", "label"))
-    regs = list(
-        Registration.objects.filter(event_id=event.id, assigned_upi_id__isnull=False).select_related(
-            "ticket", "event"
+    if regs is None:
+        regs = list(
+            Registration.objects.filter(event_id=event.id, assigned_upi_id__isnull=False).select_related(
+                "ticket", "event"
+            )
         )
-    )
+    else:
+        regs = [r for r in regs if r.assigned_upi_id is not None]
     now = timezone.now()
     subtotals: list[dict] = []
     for acc in accounts:

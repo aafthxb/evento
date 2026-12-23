@@ -2,20 +2,44 @@
  * Typed Django Ninja API client with automatic single-flight JWT refresh.
  */
 import type { ProgramLevel } from "@/config/brand";
+import {
+  ACCESS_TOKEN_KEY,
+  AUTH_CLEARED_EVENT,
+  clearMemoryCache,
+  invalidateMemoryCache,
+  swrFetch,
+} from "@/lib/memoryCache";
+
+export { ACCESS_TOKEN_KEY, AUTH_CLEARED_EVENT };
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api"
 ).replace(/\/+$/, "");
 
-export const ACCESS_TOKEN_KEY = "evento_access_token";
-export const AUTH_CLEARED_EVENT = "evento:auth-cleared";
 const REFRESH_TOKEN_KEY = "evento_refresh_token";
+
+export interface SwrOptions {
+  force?: boolean;
+  freshMs?: number;
+}
+
+export const CACHE_KEYS = {
+  publicEvents: (suffix = "") => `/events/${suffix}`,
+  communities: (suffix = "") => `/communities/${suffix}`,
+  myTickets: (eventId?: string) =>
+    `/registrations/me${eventId ? `?event_id=${encodeURIComponent(eventId)}` : ""}`,
+  myCertificates: () => "/certificates/me",
+  managedEvents: (status?: string) =>
+    `/events/managed${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+  eligibleCommunities: () => "/events/eligible-communities",
+};
 
 export interface UserRoleInfo {
   id: string;
   role_id: string;
   role_slug: string;
   role_name: string;
+  role_rank?: number;
   scope_type: string;
   scope_id: string | null;
 }
@@ -33,6 +57,10 @@ export interface Profile {
   register_no: string | null;
   base_role: string;
   is_superuser?: boolean;
+  can_manage_roles?: boolean;
+  can_manage_roles_globally?: boolean;
+  manageable_role_community_ids?: string[];
+  max_role_rank?: number;
   academic_label: string;
   roles: UserRoleInfo[];
   permissions: string[];
@@ -123,6 +151,7 @@ export function setTokens(access: string, refresh?: string): void {
 }
 
 export function clearTokens(): void {
+  clearMemoryCache();
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(ACCESS_TOKEN_KEY);
   window.localStorage.removeItem(REFRESH_TOKEN_KEY);
@@ -242,6 +271,7 @@ export const authApi = {
       method: "POST",
       body: payload,
     });
+    clearMemoryCache();
     setTokens(res.access, res.refresh);
     return res;
   },
@@ -251,6 +281,7 @@ export const authApi = {
       method: "POST",
       body: payload,
     });
+    clearMemoryCache();
     setTokens(res.access, res.refresh);
     return res;
   },
@@ -299,11 +330,14 @@ export const authApi = {
 };
 
 export const communitiesApi = {
-  async list(params?: {
-    kind?: CommunityKind;
-    activeOnly?: boolean;
-    search?: string;
-  }): Promise<Community[]> {
+  async list(
+    params?: {
+      kind?: CommunityKind;
+      activeOnly?: boolean;
+      search?: string;
+    },
+    swr?: SwrOptions
+  ): Promise<Community[]> {
     const query = new URLSearchParams();
     if (params?.kind) query.set("kind", params.kind);
     if (params?.activeOnly !== undefined) {
@@ -311,7 +345,11 @@ export const communitiesApi = {
     }
     if (params?.search) query.set("search", params.search);
     const suffix = query.toString() ? `?${query.toString()}` : "";
-    return apiRequest<Community[]>(`/communities/${suffix}`, { method: "GET" });
+    return swrFetch(
+      CACHE_KEYS.communities(suffix),
+      () => apiRequest<Community[]>(`/communities/${suffix}`, { method: "GET" }),
+      swr
+    );
   },
 
   async get(slugOrId: string): Promise<Community> {
@@ -321,30 +359,42 @@ export const communitiesApi = {
   },
 
   async create(payload: CommunityCreatePayload): Promise<Community> {
-    return apiRequest<Community>("/communities/", {
+    const created = await apiRequest<Community>("/communities/", {
       method: "POST",
       body: payload,
       auth: true,
     });
+    invalidateMemoryCache("/communities");
+    invalidateMemoryCache("/events/eligible-communities");
+    return created;
   },
 
   async update(id: string, payload: CommunityUpdatePayload): Promise<Community> {
-    return apiRequest<Community>(`/communities/${encodeURIComponent(id)}`, {
+    const updated = await apiRequest<Community>(`/communities/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: payload,
       auth: true,
     });
+    invalidateMemoryCache("/communities");
+    invalidateMemoryCache("/events/eligible-communities");
+    return updated;
   },
 
   async assignLeadership(
     id: string,
     payload: CommunityLeadershipPayload
   ): Promise<Community> {
-    return apiRequest<Community>(`/communities/${encodeURIComponent(id)}/leadership`, {
-      method: "POST",
-      body: payload,
-      auth: true,
-    });
+    const updated = await apiRequest<Community>(
+      `/communities/${encodeURIComponent(id)}/leadership`,
+      {
+        method: "POST",
+        body: payload,
+        auth: true,
+      }
+    );
+    invalidateMemoryCache("/communities");
+    invalidateMemoryCache("/events/eligible-communities");
+    return updated;
   },
 
   async listUsers(search?: string): Promise<UserDirectoryEntry[]> {
@@ -393,6 +443,7 @@ export interface Role {
   id: string;
   name: string;
   slug: string;
+  rank: number;
   is_custom: boolean;
   permissions_json: Record<string, boolean>;
 }
@@ -400,12 +451,14 @@ export interface Role {
 export interface RoleCreatePayload {
   name: string;
   slug?: string;
+  rank?: number;
   permissions_json: Record<string, boolean>;
 }
 
 export interface RoleUpdatePayload {
   name?: string;
   slug?: string;
+  rank?: number;
   permissions_json?: Record<string, boolean>;
 }
 
@@ -425,6 +478,7 @@ export interface RoleAssignment {
   role_id: string;
   role_slug: string;
   role_name: string;
+  role_rank: number;
   scope_type: string;
   scope_id: string | null;
   community_name: string | null;
@@ -636,27 +690,51 @@ export async function serverApiFetch<T>(path: string): Promise<T | null> {
 }
 
 export const eventsApi = {
-  async listPublic(params?: {
-    timeline?: "all" | TimelineBucket;
-    community?: string;
-    freeOnly?: boolean;
-    search?: string;
-  }): Promise<EventSummary[]> {
+  async listPublic(
+    params?: {
+      timeline?: "all" | TimelineBucket;
+      community?: string;
+      freeOnly?: boolean;
+      search?: string;
+    },
+    swr?: SwrOptions
+  ): Promise<EventSummary[]> {
     const query = new URLSearchParams();
     if (params?.timeline) query.set("timeline", params.timeline);
     if (params?.community) query.set("community", params.community);
     if (params?.freeOnly) query.set("free_only", "true");
     if (params?.search) query.set("search", params.search);
     const suffix = query.toString() ? `?${query.toString()}` : "";
-    return apiRequest<EventSummary[]>(`/events/${suffix}`, { method: "GET" });
+    return swrFetch(
+      CACHE_KEYS.publicEvents(suffix),
+      () => apiRequest<EventSummary[]>(`/events/${suffix}`, { method: "GET" }),
+      swr
+    );
   },
 
-  async listManaged(status?: string): Promise<EventSummary[]> {
+  async listManaged(status?: string, swr?: SwrOptions): Promise<EventSummary[]> {
     const suffix = status ? `?status=${encodeURIComponent(status)}` : "";
-    return apiRequest<EventSummary[]>(`/events/managed${suffix}`, {
-      method: "GET",
-      auth: true,
-    });
+    return swrFetch(
+      CACHE_KEYS.managedEvents(status),
+      () =>
+        apiRequest<EventSummary[]>(`/events/managed${suffix}`, {
+          method: "GET",
+          auth: true,
+        }),
+      swr
+    );
+  },
+
+  async listEligibleCommunities(swr?: SwrOptions): Promise<Community[]> {
+    return swrFetch(
+      CACHE_KEYS.eligibleCommunities(),
+      () =>
+        apiRequest<Community[]>("/events/eligible-communities", {
+          method: "GET",
+          auth: true,
+        }),
+      swr
+    );
   },
 
   async getBySlug(slug: string, auth = false): Promise<EventDetail> {
@@ -667,19 +745,23 @@ export const eventsApi = {
   },
 
   async create(payload: EventCreatePayload): Promise<EventDetail> {
-    return apiRequest<EventDetail>("/events/", {
+    const created = await apiRequest<EventDetail>("/events/", {
       method: "POST",
       body: payload,
       auth: true,
     });
+    invalidateMemoryCache("/events");
+    return created;
   },
 
   async update(eventId: string, payload: EventUpdatePayload): Promise<EventDetail> {
-    return apiRequest<EventDetail>(`/events/${encodeURIComponent(eventId)}`, {
+    const updated = await apiRequest<EventDetail>(`/events/${encodeURIComponent(eventId)}`, {
       method: "PATCH",
       body: payload,
       auth: true,
     });
+    invalidateMemoryCache("/events");
+    return updated;
   },
 
   async transitionStatus(
@@ -687,18 +769,25 @@ export const eventsApi = {
     action: "submit" | "approve" | "reject" | "complete" | "publish",
     approvalNotes = ""
   ): Promise<EventDetail> {
-    return apiRequest<EventDetail>(`/events/${encodeURIComponent(eventId)}/status`, {
-      method: "POST",
-      body: { action, approval_notes: approvalNotes },
-      auth: true,
-    });
+    const updated = await apiRequest<EventDetail>(
+      `/events/${encodeURIComponent(eventId)}/status`,
+      {
+        method: "POST",
+        body: { action, approval_notes: approvalNotes },
+        auth: true,
+      }
+    );
+    invalidateMemoryCache("/events");
+    return updated;
   },
 
   async delete(eventId: string): Promise<{ detail: string }> {
-    return apiRequest<{ detail: string }>(`/events/${encodeURIComponent(eventId)}`, {
+    const res = await apiRequest<{ detail: string }>(`/events/${encodeURIComponent(eventId)}`, {
       method: "DELETE",
       auth: true,
     });
+    invalidateMemoryCache("/events");
+    return res;
   },
 
   async listCollaborators(eventId: string): Promise<EventCollaborator[]> {
@@ -1018,22 +1107,30 @@ export const upiPoolApi = {
 };
 
 export const registrationsApi = {
-  async myTickets(eventId?: string): Promise<StudentRegistration[]> {
+  async myTickets(eventId?: string, swr?: SwrOptions): Promise<StudentRegistration[]> {
     const suffix = eventId ? `?event_id=${encodeURIComponent(eventId)}` : "";
-    return apiRequest<StudentRegistration[]>(`/registrations/me${suffix}`, {
-      method: "GET",
-      auth: true,
-    });
+    return swrFetch(
+      CACHE_KEYS.myTickets(eventId),
+      () =>
+        apiRequest<StudentRegistration[]>(`/registrations/me${suffix}`, {
+          method: "GET",
+          auth: true,
+        }),
+      swr
+    );
   },
 
   async register(
     eventId: string,
     payload: { ticket_ids?: string[]; payment_note?: string; register_no?: string }
   ): Promise<StudentRegistration[]> {
-    return apiRequest<StudentRegistration[]>(
+    const res = await apiRequest<StudentRegistration[]>(
       `/events/${encodeURIComponent(eventId)}/register`,
       { method: "POST", body: payload, auth: true }
     );
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/events");
+    return res;
   },
 
   async uploadScreenshot(
@@ -1057,10 +1154,13 @@ export const registrationsApi = {
       payment_note?: string;
     }
   ): Promise<StudentRegistration[]> {
-    return apiRequest<StudentRegistration[]>(
+    const res = await apiRequest<StudentRegistration[]>(
       `/events/${encodeURIComponent(eventId)}/payments/submit`,
       { method: "POST", body: payload, auth: true }
     );
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/events");
+    return res;
   },
 
   async verificationQueue(
@@ -1084,10 +1184,13 @@ export const registrationsApi = {
     action: "approve_waitlist" | "reject_waitlist" | "verify_payment" | "reject_payment",
     note = ""
   ): Promise<StudentRegistration> {
-    return apiRequest<StudentRegistration>(
+    const res = await apiRequest<StudentRegistration>(
       `/events/${encodeURIComponent(eventId)}/registrations/${encodeURIComponent(registrationId)}/review`,
       { method: "POST", body: { action, note }, auth: true }
     );
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/events");
+    return res;
   },
 };
 
@@ -1279,10 +1382,13 @@ export const attendanceApi = {
       source?: "qr" | "manual";
     }
   ): Promise<AttendanceScanResponse> {
-    return apiRequest<AttendanceScanResponse>(
+    const res = await apiRequest<AttendanceScanResponse>(
       `/events/${encodeURIComponent(eventId)}/attendance/scan`,
       { method: "POST", body: payload, auth: true }
     );
+    invalidateMemoryCache("/certificates/me");
+    invalidateMemoryCache("/registrations/me");
+    return res;
   },
 };
 
@@ -1339,11 +1445,16 @@ export interface CertificateBatchResponse {
 }
 
 export const certificatesApi = {
-  async myCertificates(): Promise<MyCertificateItem[]> {
-    return apiRequest<MyCertificateItem[]>("/certificates/me", {
-      method: "GET",
-      auth: true,
-    });
+  async myCertificates(swr?: SwrOptions): Promise<MyCertificateItem[]> {
+    return swrFetch(
+      CACHE_KEYS.myCertificates(),
+      () =>
+        apiRequest<MyCertificateItem[]>("/certificates/me", {
+          method: "GET",
+          auth: true,
+        }),
+      swr
+    );
   },
 
   async downloadPdf(registrationId: string, filename?: string): Promise<void> {
@@ -1364,10 +1475,12 @@ export const certificatesApi = {
     eventId: string,
     payload: { batch_size?: number; resend_already_sent?: boolean }
   ): Promise<CertificateBatchResponse> {
-    return apiRequest<CertificateBatchResponse>(
+    const res = await apiRequest<CertificateBatchResponse>(
       `/events/${encodeURIComponent(eventId)}/certificates/send-batch`,
       { method: "POST", body: payload, auth: true }
     );
+    invalidateMemoryCache("/certificates/me");
+    return res;
   },
 };
 

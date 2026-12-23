@@ -33,8 +33,13 @@ const PRIMARY_NAV: NavItem[] = [
 
 const ORGANIZER_NAV: NavItem[] = [
   { href: "/manage", label: "Managed Events", icon: CalendarCheck },
-  { href: "/admin/communities", label: "Communities & Roles", icon: Users },
 ];
+
+const ADMIN_NAV_ITEM: NavItem = {
+  href: "/admin/communities",
+  label: "Communities & Roles",
+  icon: Users,
+};
 
 interface SidebarProps {
   user: Profile | null;
@@ -73,6 +78,18 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
   const userSubtitle = user
     ? user.academic_label || user.base_role.replace("_", " ")
     : BRAND.copy.guestMeta;
+
+  const canAccessCommunitiesAndRoles = Boolean(
+    user &&
+      (user.is_superuser ||
+        user.can_manage_roles ||
+        user.permissions.includes("communities.manage") ||
+        user.permissions.includes("roles.manage"))
+  );
+
+  const organizerItems = canAccessCommunitiesAndRoles
+    ? [...ORGANIZER_NAV, ADMIN_NAV_ITEM]
+    : ORGANIZER_NAV;
 
   const renderNavItems = (items: NavItem[]) =>
     items.map((item) => {
@@ -120,7 +137,7 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
 
             <hr className="my-5 border-t border-border-sidebar" />
 
-            {renderNavItems(ORGANIZER_NAV)}
+            {renderNavItems(organizerItems)}
           </nav>
         </div>
 

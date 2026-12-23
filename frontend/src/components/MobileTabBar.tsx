@@ -2,165 +2,143 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
 import {
-  Award,
   CalendarCheck,
   Compass,
-  LayoutDashboard,
-  Menu,
+  Home,
+  Settings2,
   Ticket,
   User,
-  Users,
-  X,
 } from "lucide-react";
 
-import { BrandMark } from "@/components/BrandMark";
+import { useAuth } from "@/components/AuthProvider";
+import { BRAND } from "@/config/brand";
+import type { Profile } from "@/lib/api";
 
-const MOBILE_TABS = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/", label: "Events", icon: Compass },
-  { href: "/tickets", label: "Tickets", icon: Ticket },
-];
+export function canAccessCommunitiesAndRoles(user: Profile | null | undefined): boolean {
+  return Boolean(
+    user &&
+      (user.is_superuser ||
+        user.can_manage_roles ||
+        user.permissions.includes("communities.manage") ||
+        user.permissions.includes("roles.manage"))
+  );
+}
 
-const MORE_DRAWER_LINKS = [
-  { href: "/manage", label: "Managed Events", icon: CalendarCheck },
-  { href: "/certificates", label: "Certificates", icon: Award },
-  { href: "/admin/communities", label: "Communities & Roles", icon: Users },
-  { href: "/profile", label: "Profile & Account", icon: User },
-];
+function getMobileRouteTitle(pathname: string): string {
+  if (pathname === "/certificates" || pathname.startsWith("/certificates/")) {
+    return "Certificates";
+  }
+  if (pathname === "/admin/communities" || pathname.startsWith("/admin/communities/")) {
+    return "Communities & Roles";
+  }
+  if (pathname === "/communities" || pathname.startsWith("/communities/")) {
+    return "Communities";
+  }
+  if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
+    return "Home";
+  }
+  if (pathname === "/tickets" || pathname.startsWith("/tickets/")) {
+    return "My Tickets";
+  }
+  if (pathname === "/manage" || pathname.startsWith("/manage/")) {
+    return "Managed Events";
+  }
+  if (pathname === "/profile" || pathname.startsWith("/profile/")) {
+    return "Profile";
+  }
+  if (pathname === "/") {
+    return "Explore Events";
+  }
+  return BRAND.name;
+}
 
 export function MobileTopBar() {
+  const pathname = usePathname();
+  const { user } = useAuth();
+  const title = getMobileRouteTitle(pathname);
+  const showAdminAction =
+    (pathname === "/communities" || pathname.startsWith("/communities/")) &&
+    canAccessCommunitiesAndRoles(user);
+
   return (
-    <header className="md:hidden sticky top-0 z-30 glass-sidebar border-b border-white/40 px-4 py-2.5 flex items-center justify-between">
-      <BrandMark showLocation={false} />
-      <div className="flex items-center gap-2">
+    <header className="md:hidden sticky top-0 z-30 h-[56px] px-4 glass-mobile-header flex items-center justify-between gap-3">
+      <h1 className="font-headline text-[20px] font-semibold text-on-surface tracking-tight leading-tight min-w-0 truncate">
+        {title}
+      </h1>
+      {showAdminAction && (
         <Link
-          href="/communities"
-          className="px-2.5 py-1.5 rounded-full glass-input text-label-sm font-label text-on-surface-secondary hover:text-primary transition-all duration-300 ease-out min-h-[34px] inline-flex items-center"
+          href="/admin/communities"
+          aria-label="Manage communities and roles"
+          className="glass-mobile-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform"
         >
-          Communities
+          <Settings2 className="w-[18px] h-[18px]" aria-hidden="true" />
         </Link>
-      </div>
+      )}
     </header>
   );
 }
 
 export function MobileTabBar() {
   const pathname = usePathname();
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const { user } = useAuth();
 
-  useEffect(() => {
-    setDrawerOpen(false);
-  }, [pathname]);
-
-  const isActive = (href: string) =>
+  const matchesPath = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 
-  const isMoreActive = MORE_DRAWER_LINKS.some((item) => isActive(item.href));
+  const tabs = [
+    { href: "/dashboard", label: "Home", icon: Home, active: matchesPath("/dashboard") },
+    { href: "/", label: "Explore", icon: Compass, active: matchesPath("/") },
+    { href: "/tickets", label: "Tickets", icon: Ticket, active: matchesPath("/tickets") },
+    ...(user
+      ? [
+          {
+            href: "/manage",
+            label: "Manage",
+            icon: CalendarCheck,
+            active: matchesPath("/manage") || matchesPath("/admin/communities"),
+          },
+        ]
+      : []),
+    {
+      href: "/profile",
+      label: "Profile",
+      icon: User,
+      active: matchesPath("/profile") || matchesPath("/certificates"),
+    },
+  ];
 
   return (
-    <>
-      {drawerOpen && (
-        <div className="md:hidden fixed inset-0 z-40 flex flex-col justify-end">
-          <div
-            aria-hidden="true"
-            onClick={() => setDrawerOpen(false)}
-            className="fixed inset-0 bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
-          />
-          <div
-            role="dialog"
-            aria-label="More navigation"
-            className="relative z-10 mx-3 mb-20 glass-modal rounded-lg p-3 flex flex-col gap-1 animate-fade-in-up"
-          >
-            <div className="flex items-center justify-between px-2 py-1.5 border-b border-white/40 mb-1">
-              <span className="font-label text-label-sm font-semibold text-on-surface-secondary uppercase tracking-wider">
-                Workspace &amp; Tools
-              </span>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(false)}
-                aria-label="Close menu"
-                className="w-8 h-8 rounded-full glass-input flex items-center justify-center text-on-surface-secondary hover:text-on-surface"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-            {MORE_DRAWER_LINKS.map((item) => {
-              const Icon = item.icon;
-              const active = isActive(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-md font-label text-label-md transition-all duration-300 ease-out ${
-                    active
-                      ? "bg-primary-container/85 border border-white/40 text-primary font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]"
-                      : "text-on-surface-secondary hover:bg-surface/65 hover:text-on-surface"
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <nav
-        aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 glass-bottom-bar pb-safe"
-      >
-        <div className="grid grid-cols-4 h-16">
-          {MOBILE_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = isActive(tab.href);
-            return (
-              <Link
-                key={tab.href}
-                href={tab.href}
-                aria-current={active ? "page" : undefined}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-1 font-label text-[11px] transition-all duration-300 ease-out ${
-                  active ? "text-primary font-semibold" : "text-on-surface-muted"
-                }`}
-              >
-                <span
-                  className={`px-3 py-1 rounded-full transition-all duration-300 ease-out ${
-                    active
-                      ? "bg-primary-container/85 border border-white/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]"
-                      : ""
-                  }`}
-                >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <span>{tab.label}</span>
-              </Link>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => setDrawerOpen((prev) => !prev)}
-            aria-expanded={drawerOpen}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-1 font-label text-[11px] transition-all duration-300 ease-out ${
-              drawerOpen || isMoreActive ? "text-primary font-semibold" : "text-on-surface-muted"
+    <nav
+      aria-label="Mobile navigation"
+      className={`md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 right-3 z-40 max-w-[420px] mx-auto floating-tab-bar rounded-[28px] px-1.5 py-1.5 grid ${
+        user ? "grid-cols-5" : "grid-cols-4"
+      } items-center`}
+    >
+      {tabs.map((tab) => {
+        const Icon = tab.icon;
+        return (
+          <Link
+            key={tab.href}
+            href={tab.href}
+            aria-current={tab.active ? "page" : undefined}
+            className={`min-h-[44px] rounded-[22px] flex flex-col items-center justify-center gap-0.5 py-1 transition-all duration-150 ${
+              tab.active
+                ? "bg-[#1D4ED8]/12 text-primary border border-[#1D4ED8]/15"
+                : "text-on-surface-muted hover:text-on-surface"
             }`}
           >
+            <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
             <span
-              className={`px-3 py-1 rounded-full transition-all duration-300 ease-out ${
-                drawerOpen || isMoreActive
-                  ? "bg-primary-container/85 border border-white/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]"
-                  : ""
+              className={`text-[10px] leading-none ${
+                tab.active ? "font-semibold" : "font-medium"
               }`}
             >
-              <Menu className="w-4 h-4" aria-hidden="true" />
+              {tab.label}
             </span>
-            <span>More</span>
-          </button>
-        </div>
-      </nav>
-    </>
+          </Link>
+        );
+      })}
+    </nav>
   );
 }

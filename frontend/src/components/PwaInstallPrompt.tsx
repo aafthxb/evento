@@ -91,7 +91,7 @@ export function PwaInstallPrompt() {
   return (
     <aside
       aria-label="Install Evento app"
-      className="fixed bottom-20 md:bottom-5 right-4 left-4 md:left-auto md:max-w-sm z-50 glass-panel rounded-md p-3.5 border border-border-strong flex items-start gap-3 shadow-lg"
+      className="fixed bottom-[88px] md:bottom-5 right-4 left-4 md:left-auto md:max-w-sm z-50 glass-panel rounded-md p-3.5 border border-border-strong flex items-start gap-3 shadow-lg"
     >
       <span className="w-9 h-9 rounded bg-primary text-on-primary font-headline font-bold text-sm flex items-center justify-center shrink-0">
         EV

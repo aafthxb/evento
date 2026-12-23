@@ -1,0 +1,384 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Evento — Profile &amp; Roles</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#2563EB',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1D4ED8',
+        'primary-container': '#DBEAFE',
+        'on-primary-container': '#1E40AF',
+        'surface-canvas': '#EEF4FF',
+        'surface': '#FFFFFF',
+        'surface-subtle': '#F1F5F9',
+        'on-surface': '#0F172A',
+        'on-surface-secondary': '#334155',
+        'on-surface-muted': '#475569',
+        'border-subtle': '#CBD5E1',
+        'border-sidebar': '#E2E8F0',
+        'border-footer': '#E2E8F0',
+        'border-strong': '#94A3B8',
+        'status-live': '#065F46',
+        'status-live-bg': '#D1FAE5',
+        'status-warning': '#92400E',
+        'status-warning-bg': '#FEF3C7',
+        'status-danger': '#9F1239',
+        'status-danger-bg': '#FFE4E6',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.48px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.36px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '22px', letterSpacing: '-0.32px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;600&amp;family=Plus+Jakarta+Sans:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    body {
+      background: linear-gradient(165deg, #EAF3FF 0%, #DCEAFF 100%);
+      background-image:
+        radial-gradient(at 12% 8%, rgba(59, 130, 246, 0.18) 0px, transparent 52%),
+        radial-gradient(at 92% 16%, rgba(56, 189, 248, 0.16) 0px, transparent 48%),
+        radial-gradient(at 80% 82%, rgba(37, 99, 235, 0.12) 0px, transparent 52%),
+        linear-gradient(165deg, #EAF3FF 0%, #DCEAFF 100%);
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass-bar {
+      background: rgba(234, 243, 255, 0.85);
+      backdrop-filter: blur(12px) saturate(180%);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.80);
+    }
+    .glass-card {
+      background: rgba(255, 255, 255, 0.76);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.90);
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+    .glass-pill-btn {
+      background: rgba(255, 255, 255, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.94);
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    }
+    .floating-tab-bar {
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: blur(24px) saturate(185%);
+      -webkit-backdrop-filter: blur(24px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    }
+    .form-input-glass {
+      background: rgba(255, 255, 255, 0.90);
+      border: 1px solid rgba(203, 213, 225, 0.85) !important;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .form-input-glass:focus {
+      outline: none;
+      border-color: #2563EB !important;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12) !important;
+    }
+  </style>
+</head>
+<body class="font-body antialiased min-h-[884px] max-w-[390px] mx-auto relative overflow-x-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <!-- Sticky Frosted Top App Bar -->
+  <header class="glass-bar sticky top-0 z-30 h-[56px] px-4 flex items-center justify-between gap-3">
+    <div class="min-w-0">
+      <h1 class="font-headline text-[20px] font-semibold text-[#0F172A] tracking-tight leading-tight truncate">Profile</h1>
+      <p class="text-[11px] font-medium text-[#475569] leading-tight truncate">WMO Arts &amp; Science College</p>
+    </div>
+    <button type="button" aria-label="Account settings" class="glass-pill-btn w-10 h-10 rounded-full flex items-center justify-center text-[#0F172A] shrink-0 active:scale-95 transition-transform">
+      <i data-lucide="settings" class="w-[18px] h-[18px]"></i>
+    </button>
+  </header>
+
+  <main class="px-4 pt-3 pb-28 flex flex-col gap-4">
+
+    <!-- 1. Compact Profile Hero Card -->
+    <section class="glass-card rounded-3xl p-4 flex items-center gap-3.5">
+      <div class="relative shrink-0">
+        <img src="images/image_1.png" alt="Aafthab Rahman" class="w-[68px] h-[68px] rounded-full object-cover border-[2.5px] border-white shadow-md">
+        <button type="button" aria-label="Change profile photo" class="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#1D4ED8] hover:bg-[#1E40AF] text-white border-2 border-white flex items-center justify-center shadow-sm active:scale-95 transition-transform">
+          <i data-lucide="camera" class="w-3 h-3"></i>
+        </button>
+      </div>
+
+      <div class="min-w-0 flex-1">
+        <h2 class="font-headline text-[18px] font-bold text-[#0F172A] leading-tight truncate">Aafthab Rahman</h2>
+        <p class="text-[12px] text-[#475569] mt-0.5 truncate">rahmanaafthab@gmail.com</p>
+
+        <div class="flex flex-wrap items-center gap-1.5 mt-2">
+          <span class="px-2.5 py-0.5 rounded-full bg-[#1D4ED8]/10 text-[#1D4ED8] border border-[#1D4ED8]/15 text-[11px] font-semibold whitespace-nowrap">UG · BCA · 3rd Year</span>
+          <span class="px-2.5 py-0.5 rounded-full bg-[#0F172A] text-white text-[11px] font-semibold whitespace-nowrap">Super Admin</span>
+          <span class="px-2.5 py-0.5 rounded-full bg-white/90 text-[#334155] border border-slate-200/80 text-[11px] font-medium whitespace-nowrap">µLearn Lead</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 3-Column Stats Strip -->
+    <section aria-label="Event activity summary" class="grid grid-cols-3 gap-2.5">
+      <a href="#passes" class="glass-card rounded-2xl p-3 flex flex-col justify-between min-h-[104px] active:scale-[0.98] transition-transform">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[11px] font-medium text-[#475569] leading-tight">Events Attended</span>
+          <i data-lucide="history" class="w-3.5 h-3.5 text-[#475569] shrink-0"></i>
+        </div>
+        <div class="mt-2">
+          <p class="font-headline text-[22px] font-bold text-[#0F172A] leading-none tabular-nums">0</p>
+          <p class="text-[10.5px] font-semibold text-[#1D4ED8] mt-1.5 whitespace-nowrap">View passes →</p>
+        </div>
+      </a>
+
+      <a href="#wallet" class="glass-card rounded-2xl p-3 flex flex-col justify-between min-h-[104px] active:scale-[0.98] transition-transform">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[11px] font-medium text-[#475569] leading-tight">Upcoming</span>
+          <i data-lucide="ticket" class="w-3.5 h-3.5 text-[#1D4ED8] shrink-0"></i>
+        </div>
+        <div class="mt-2">
+          <p class="font-headline text-[22px] font-bold text-[#0F172A] leading-none tabular-nums">2</p>
+          <p class="text-[10.5px] font-semibold text-[#1D4ED8] mt-1.5 whitespace-nowrap">Open wallet →</p>
+        </div>
+      </a>
+
+      <a href="#certificates" class="glass-card rounded-2xl p-3 flex flex-col justify-between min-h-[104px] active:scale-[0.98] transition-transform">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-[11px] font-medium text-[#475569] leading-tight">Certificates</span>
+          <i data-lucide="award" class="w-3.5 h-3.5 text-amber-600 shrink-0"></i>
+        </div>
+        <div class="mt-2">
+          <p class="font-headline text-[22px] font-bold text-[#0F172A] leading-none tabular-nums">4</p>
+          <p class="text-[10.5px] font-semibold text-[#1D4ED8] mt-1.5 whitespace-nowrap">View PDFs →</p>
+        </div>
+      </a>
+    </section>
+
+    <!-- 3. Profile Details Card (Read-Only Summary by Default) -->
+    <section class="glass-card rounded-3xl p-5">
+      <div class="flex items-center justify-between gap-3 mb-3.5">
+        <div>
+          <h2 class="font-headline text-[16px] font-bold text-[#0F172A] leading-snug">Profile Details</h2>
+          <p class="text-[11.5px] text-[#475569] mt-0.5 leading-snug">Contact &amp; academic info for passes</p>
+        </div>
+        <button id="edit-profile-btn" type="button" class="shrink-0 h-8 px-3 rounded-full bg-[#1D4ED8]/10 hover:bg-[#1D4ED8]/15 border border-[#1D4ED8]/15 text-[#1D4ED8] text-[12px] font-semibold inline-flex items-center gap-1.5 active:scale-95 transition-all">
+          <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+          <span>Edit</span>
+        </button>
+      </div>
+
+      <!-- Read-Only Key-Value Summary -->
+      <dl id="profile-summary" class="divide-y divide-slate-200/75">
+        <div class="py-2.5 first:pt-1 flex items-center justify-between gap-3">
+          <dt class="text-[12.5px] font-medium text-[#475569] shrink-0">Phone Number</dt>
+          <dd id="summary-phone" class="font-mono text-[13px] font-medium text-[#0F172A] tabular-nums text-right">+91 9400856482</dd>
+        </div>
+        <div class="py-2.5 flex items-center justify-between gap-3">
+          <dt class="text-[12.5px] font-medium text-[#475569] shrink-0">Academic Info</dt>
+          <dd id="summary-academic" class="text-[13px] font-semibold text-[#0F172A] text-right">UG · BCA · 3rd Year</dd>
+        </div>
+        <div class="py-2.5 last:pb-0.5 flex items-center justify-between gap-3">
+          <dt class="text-[12.5px] font-medium text-[#475569] shrink-0">Register Number</dt>
+          <dd id="summary-reg" class="font-mono text-[13px] font-semibold text-[#0F172A] tracking-wide text-right">WMAYBCA007</dd>
+        </div>
+      </dl>
+
+      <!-- Editable Form (Hidden by Default, Toggled via Edit) -->
+      <form id="profile-form" class="hidden flex-col gap-3.5 mt-4 pt-4 border-t border-slate-200/75" onsubmit="return false;">
+        <div>
+          <label for="phone-num" class="block text-[12px] font-semibold text-[#334155] mb-1.5">Phone Number <span class="text-[#1D4ED8]">*</span></label>
+          <input id="phone-num" type="tel" value="+91 9400856482" class="form-input-glass w-full h-11 px-3.5 rounded-xl font-mono text-[13px] text-[#0F172A]">
+        </div>
+
+        <div>
+          <span class="block text-[12px] font-semibold text-[#334155] mb-1.5">Program Level <span class="text-[#1D4ED8]">*</span></span>
+          <div role="radiogroup" aria-label="Program Level" class="grid grid-cols-2 p-1 rounded-xl bg-slate-200/65 border border-white/80">
+            <button type="button" data-level="UG" aria-checked="true" role="radio" class="level-pill h-9 rounded-[10px] bg-white text-[#1D4ED8] shadow-sm text-[13px] font-semibold transition-all">UG</button>
+            <button type="button" data-level="PG" aria-checked="false" role="radio" class="level-pill h-9 rounded-[10px] text-[#475569] text-[13px] font-medium transition-all">PG</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="dept-select" class="block text-[12px] font-semibold text-[#334155] mb-1.5">Department <span class="text-[#1D4ED8]">*</span></label>
+            <select id="dept-select" class="form-input-glass w-full h-11 px-3 rounded-xl text-[13px] font-medium text-[#0F172A]">
+              <option value="BCA" selected>BCA</option>
+              <option value="BSc CS">BSc CS</option>
+              <option value="MSc CS">MSc CS</option>
+              <option value="BCom">BCom</option>
+              <option value="BBA">BBA</option>
+              <option value="BA English">BA English</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="year-select" class="block text-[12px] font-semibold text-[#334155] mb-1.5">Year of Study <span class="text-[#1D4ED8]">*</span></label>
+            <select id="year-select" class="form-input-glass w-full h-11 px-3 rounded-xl text-[13px] font-medium text-[#0F172A]">
+              <option value="1st Year">1st Year</option>
+              <option value="2nd Year">2nd Year</option>
+              <option value="3rd Year" selected>3rd Year</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="reg-num" class="block text-[12px] font-semibold text-[#334155] mb-1.5">Register Number <span class="text-[#475569] font-normal">(Optional)</span></label>
+          <input id="reg-num" type="text" value="WMAYBCA007" placeholder="e.g. WMAYBCA007" class="form-input-glass w-full h-11 px-3.5 rounded-xl font-mono text-[13px] text-[#0F172A] placeholder:text-slate-400">
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 mt-1">
+          <button id="cancel-profile-btn" type="button" class="h-11 rounded-xl border border-slate-200/90 bg-white/80 text-[#334155] font-semibold text-[13.5px] active:scale-[0.99] transition-all">
+            Cancel
+          </button>
+          <button id="save-profile-btn" type="submit" class="h-11 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-[13.5px] shadow-[0_6px_18px_rgba(29,78,216,0.24)] active:scale-[0.99] transition-all flex items-center justify-center gap-1.5">
+            <span>Save Changes</span>
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 4. Account & Sign Out Footer Card -->
+    <section class="glass-card rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3">
+      <div class="min-w-0 flex-1">
+        <p class="text-[11px] text-[#475569] leading-tight">Signed in as</p>
+        <p class="text-[12.5px] font-medium text-[#0F172A] truncate mt-0.5">rahmanaafthab@gmail.com</p>
+      </div>
+      <button type="button" class="shrink-0 h-9 px-3 rounded-xl border border-rose-200/90 bg-white/75 text-rose-600 hover:bg-rose-50/80 text-[12.5px] font-semibold flex items-center gap-1.5 active:scale-95 transition-all">
+        <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+        <span>Sign out</span>
+      </button>
+    </section>
+
+  </main>
+
+  <!-- Floating Glass Bottom Tab Bar -->
+  <nav aria-label="Primary app navigation" class="floating-tab-bar fixed bottom-3 left-3 right-3 z-40 max-w-[366px] mx-auto rounded-[28px] px-1.5 py-1.5 grid grid-cols-5 items-center">
+    <a href="#home" class="min-h-[44px] rounded-[22px] text-[#475569] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="home" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Home</span>
+    </a>
+    <a href="#explore" class="min-h-[44px] rounded-[22px] text-[#475569] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="compass" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Explore</span>
+    </a>
+    <a href="#tickets" class="min-h-[44px] rounded-[22px] text-[#475569] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="ticket" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Tickets</span>
+    </a>
+    <a href="#manage" class="min-h-[44px] rounded-[22px] text-[#475569] hover:text-[#0F172A] flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="calendar-check" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-medium leading-none">Manage</span>
+    </a>
+    <a href="#profile" aria-current="page" class="min-h-[44px] rounded-[22px] bg-[#1D4ED8]/12 text-[#1D4ED8] border border-[#1D4ED8]/15 flex flex-col items-center justify-center gap-0.5 py-1">
+      <i data-lucide="user" class="w-[18px] h-[18px]"></i>
+      <span class="text-[10px] font-semibold leading-none">Profile</span>
+    </a>
+  </nav>
+
+  <script>
+    lucide.createIcons();
+    const editBtn = document.getElementById('edit-profile-btn');
+    const cancelBtn = document.getElementById('cancel-profile-btn');
+    const saveBtn = document.getElementById('save-profile-btn');
+    const profileSummary = document.getElementById('profile-summary');
+    const profileForm = document.getElementById('profile-form');
+
+    function setEditing(editing) {
+      if (editing) {
+        profileSummary.classList.add('hidden');
+        profileForm.classList.remove('hidden');
+        profileForm.classList.add('flex');
+        editBtn.classList.add('hidden');
+      } else {
+        profileForm.classList.add('hidden');
+        profileForm.classList.remove('flex');
+        profileSummary.classList.remove('hidden');
+        editBtn.classList.remove('hidden');
+      }
+    }
+
+    if (editBtn) editBtn.addEventListener('click', () => setEditing(true));
+    if (cancelBtn) cancelBtn.addEventListener('click', () => setEditing(false));
+
+    const levelPills = document.querySelectorAll('.level-pill');
+    levelPills.forEach(btn => {
+      btn.addEventListener('click', () => {
+        levelPills.forEach(b => {
+          b.setAttribute('aria-checked', 'false');
+          b.classList.remove('bg-white', 'text-[#1D4ED8]', 'shadow-sm', 'font-semibold');
+          b.classList.add('text-[#475569]', 'font-medium');
+        });
+        btn.setAttribute('aria-checked', 'true');
+        btn.classList.add('bg-white', 'text-[#1D4ED8]', 'shadow-sm', 'font-semibold');
+        btn.classList.remove('text-[#475569]', 'font-medium');
+      });
+    });
+
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => {
+        const phoneVal = document.getElementById('phone-num').value.trim() || 'Not added';
+        const activeLevel = document.querySelector('.level-pill[aria-checked="true"]')?.dataset.level || 'UG';
+        const deptVal = document.getElementById('dept-select').value;
+        const yearVal = document.getElementById('year-select').value;
+        const regVal = document.getElementById('reg-num').value.trim() || 'Not added';
+
+        document.getElementById('summary-phone').textContent = phoneVal;
+        document.getElementById('summary-academic').textContent = `${activeLevel} · ${deptVal} · ${yearVal}`;
+        document.getElementById('summary-reg').textContent = regVal;
+
+        setEditing(false);
+      });
+    }
+  </script>
+
+
+</body></html>

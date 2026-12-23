@@ -138,6 +138,7 @@ class UserRoleOut(Schema):
     role_id: UUID
     role_slug: str
     role_name: str
+    role_rank: int = 10
     scope_type: str
     scope_id: UUID | None = None
 
@@ -155,6 +156,10 @@ class ProfileOut(Schema):
     register_no: str | None = None
     base_role: str
     is_superuser: bool = False
+    can_manage_roles: bool = False
+    can_manage_roles_globally: bool = False
+    manageable_role_community_ids: list[UUID] = Field(default_factory=list)
+    max_role_rank: int = 0
     academic_label: str = ""
     roles: list[UserRoleOut] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
@@ -177,6 +182,7 @@ class RoleOut(Schema):
     id: UUID
     name: str
     slug: str
+    rank: int = 10
     is_custom: bool
     permissions_json: dict[str, bool] = Field(default_factory=dict)
 
@@ -184,12 +190,14 @@ class RoleOut(Schema):
 class RoleCreateIn(Schema):
     name: str = Field(min_length=2, max_length=80)
     slug: str | None = None
+    rank: int = Field(default=10, ge=1, le=100)
     permissions_json: dict[str, bool] = Field(default_factory=dict)
 
 
 class RoleUpdateIn(Schema):
     name: str | None = Field(default=None, min_length=2, max_length=80)
     slug: str | None = None
+    rank: int | None = Field(default=None, ge=1, le=100)
     permissions_json: dict[str, bool] | None = None
 
 
@@ -209,6 +217,7 @@ class RoleAssignmentOut(Schema):
     role_id: UUID
     role_slug: str
     role_name: str
+    role_rank: int = 10
     scope_type: str
     scope_id: UUID | None = None
     community_name: str | None = None

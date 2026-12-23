@@ -9,9 +9,10 @@ import { Sidebar } from "@/components/Sidebar";
 
 interface AppShellProps {
   children: ReactNode;
+  hideMobileTopBar?: boolean;
 }
 
-export function AppShell({ children }: AppShellProps) {
+export function AppShell({ children, hideMobileTopBar = false }: AppShellProps) {
   const { user, authLoading } = useAuth();
 
   return (
@@ -36,9 +37,13 @@ export function AppShell({ children }: AppShellProps) {
       </div>
 
       <Sidebar user={user} authLoading={authLoading} />
-      <MobileTopBar />
-      <main className="relative flex-1 min-w-0 bg-transparent overflow-y-auto [scrollbar-gutter:stable] pb-24 md:pb-8">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8 py-6 md:py-8 animate-fade-in-up">
+      {!hideMobileTopBar && <MobileTopBar />}
+      <main className="relative flex-1 min-w-0 bg-transparent md:overflow-y-auto [scrollbar-gutter:stable] pb-28 md:pb-8">
+        <div
+          className={`max-w-6xl mx-auto px-4 sm:px-6 md:px-8 ${
+            hideMobileTopBar ? "pt-0 pb-4 md:py-8" : "py-4 md:py-8"
+          } md:animate-fade-in-up`}
+        >
           {children}
         </div>
       </main>

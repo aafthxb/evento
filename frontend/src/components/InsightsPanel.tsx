@@ -631,11 +631,11 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3.5 md:gap-6">
       {toastText && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-50 glass-popover text-white px-4 py-3 rounded-lg flex items-center gap-2 text-body-sm font-label animate-fade-in-up"
+          className="fixed bottom-[88px] md:bottom-6 right-4 md:right-6 z-50 glass-popover text-white px-4 py-3 rounded-lg flex items-center gap-2 text-body-sm font-label animate-fade-in-up"
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastText}</span>
@@ -643,8 +643,8 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
       )}
 
       {/* Header & Controls */}
-      <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="flex flex-col gap-1">
+      <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 md:gap-4">
+        <div className={`${isEventScoped ? "hidden md:flex" : "flex"} flex-col gap-1`}>
           <div className="flex items-center gap-2.5">
             <h1 className="font-headline text-headline-lg text-on-surface">Insights</h1>
             {usingFallback && (
@@ -660,55 +660,64 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <SlidingTabs
-            options={DATE_RANGE_OPTIONS}
-            value={dateRange}
-            onChange={setDateRange}
-            ariaLabel="Select analytics date range"
-            buttonClassName="px-3 py-1.5 min-h-[34px] font-label text-label-sm shrink-0 whitespace-nowrap"
-          />
+        <div className="flex flex-col md:flex-row md:flex-wrap md:items-center gap-2.5 w-full md:w-auto">
+          <div className="w-full md:w-auto overflow-x-auto no-scrollbar">
+            <SlidingTabs
+              options={DATE_RANGE_OPTIONS}
+              value={dateRange}
+              onChange={setDateRange}
+              ariaLabel="Select analytics date range"
+              fullWidth
+              className="!rounded-full md:!rounded-md md:inline-flex md:w-auto"
+              buttonClassName="px-3 py-1.5 min-h-[36px] md:min-h-[34px] !rounded-full md:!rounded-md font-label text-[12px] md:text-label-sm shrink-0 whitespace-nowrap"
+              pillClassName="bg-[#1D4ED8] md:bg-surface/85 md:backdrop-blur-md md:border md:border-white/40 shadow-sm md:shadow-[0_2px_8px_rgba(29,78,216,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] rounded-full md:rounded-md"
+              activeTextClassName="text-white md:text-on-surface font-semibold"
+              inactiveTextClassName="text-on-surface-secondary hover:text-on-surface"
+            />
+          </div>
 
-          {!isEventScoped && (
-            <select
-              aria-label="Filter by community or department"
-              value={selectedCommunity}
-              onChange={(e) => setSelectedCommunity(e.target.value)}
-              className="h-10 px-3 rounded-md glass-input font-label text-label-md text-on-surface focus:outline-none focus:border-primary"
+          <div className="flex items-center justify-end gap-2">
+            {!isEventScoped && (
+              <select
+                aria-label="Filter by community or department"
+                value={selectedCommunity}
+                onChange={(e) => setSelectedCommunity(e.target.value)}
+                className="flex-1 md:flex-none h-10 px-3 rounded-full md:rounded-md glass-input font-label text-[12.5px] md:text-label-md text-on-surface focus:outline-none focus:border-primary"
+              >
+                <option value="all">All Communities</option>
+                {communities.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={handleExportReport}
+              className="h-9 md:h-10 px-3.5 rounded-full md:rounded-md bg-primary text-on-primary border border-white/20 shadow-[0_4px_14px_rgba(29,78,216,0.22),inset_0_1px_0_rgba(255,255,255,0.25)] hover:bg-primary-hover md:hover:-translate-y-px active:scale-[0.98] transition-all duration-300 ease-out font-label text-[12px] md:text-label-md inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <option value="all">All Communities</option>
-              {communities.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <button
-            type="button"
-            onClick={handleExportReport}
-            className="h-10 px-3.5 rounded-md bg-primary text-on-primary border border-white/20 shadow-[0_4px_14px_rgba(29,78,216,0.22),inset_0_1px_0_rgba(255,255,255,0.25)] hover:bg-primary-hover hover:-translate-y-px active:scale-[0.98] transition-all duration-300 ease-out font-label text-label-md inline-flex items-center gap-1.5"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            <span>Export Report</span>
-          </button>
+              <Download className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+              <span>Export Report</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* KPI Glass Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-sm text-on-surface-secondary">
+      {/* KPI Glass Cards (2x2 compact on mobile, 4-col on desktop) */}
+      <section aria-label="Event KPIs" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-4">
+        <div className="glass-panel md:glass-card-interactive rounded-[18px] md:rounded-lg p-3.5 md:p-5 flex flex-col gap-1.5 md:gap-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11.5px] font-medium text-on-surface-muted md:font-label md:text-label-sm md:text-on-surface-secondary">
               Total Registrations
             </span>
-            <span className="w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary flex items-center justify-center">
+            <span className="hidden md:flex w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary items-center justify-center">
               <Users className="w-4 h-4" />
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+            <span className="font-headline text-[22px] md:text-2xl font-bold text-on-surface tabular-nums">
               {kpis.totalRegistrations.toLocaleString()}
             </span>
             {usingFallback && (
@@ -717,22 +726,23 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
               </span>
             )}
           </div>
-          <span className="font-body text-body-sm text-on-surface-muted">
+          <span className="hidden md:inline font-body text-body-sm text-on-surface-muted">
             {isEventScoped ? "Active event registrations" : "Across active campus events"}
           </span>
         </div>
 
-        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-sm text-on-surface-secondary">
-              Average Check-In Rate
+        <div className="glass-panel md:glass-card-interactive rounded-[18px] md:rounded-lg p-3.5 md:p-5 flex flex-col gap-1.5 md:gap-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11.5px] font-medium text-on-surface-muted md:font-label md:text-label-sm md:text-on-surface-secondary">
+              <span className="md:hidden">Check-In %</span>
+              <span className="hidden md:inline">Average Check-In Rate</span>
             </span>
-            <span className="w-9 h-9 rounded-md bg-status-live-bg/90 border border-white/40 text-status-live flex items-center justify-center">
+            <span className="hidden md:flex w-9 h-9 rounded-md bg-status-live-bg/90 border border-white/40 text-status-live items-center justify-center">
               <UserCheck className="w-4 h-4" />
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+            <span className="font-headline text-[22px] md:text-2xl font-bold text-on-surface tabular-nums">
               {kpis.avgCheckInRate}%
             </span>
             {usingFallback && (
@@ -741,62 +751,65 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
               </span>
             )}
           </div>
-          <span className="font-body text-body-sm text-on-surface-muted">
+          <span className="hidden md:inline font-body text-body-sm text-on-surface-muted">
             Confirmed vs. QR scanned
           </span>
         </div>
 
-        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-sm text-on-surface-secondary">
-              Paid Event Revenue
+        <div className="glass-panel md:glass-card-interactive rounded-[18px] md:rounded-lg p-3.5 md:p-5 flex flex-col gap-1.5 md:gap-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11.5px] font-medium text-on-surface-muted md:font-label md:text-label-sm md:text-on-surface-secondary">
+              <span className="md:hidden">Revenue ₹</span>
+              <span className="hidden md:inline">Paid Event Revenue</span>
             </span>
-            <span className="w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary flex items-center justify-center">
+            <span className="hidden md:flex w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary items-center justify-center">
               <IndianRupee className="w-4 h-4" />
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+            <span className="font-headline text-[22px] md:text-2xl font-bold text-on-surface tabular-nums">
               ₹{kpis.paidRevenueInr.toLocaleString("en-IN")}
             </span>
+            <span className="md:hidden text-[11px] font-semibold text-primary">UPI</span>
             {usingFallback && (
-              <span className="inline-flex items-center gap-0.5 text-[11px] font-label text-status-live bg-status-live-bg px-2 py-0.5 rounded-full">
+              <span className="hidden md:inline-flex items-center gap-0.5 text-[11px] font-label text-status-live bg-status-live-bg px-2 py-0.5 rounded-full">
                 <TrendingUp className="w-3 h-3" /> +19.5%
               </span>
             )}
           </div>
-          <span className="font-body text-body-sm text-on-surface-muted">
+          <span className="hidden md:inline font-body text-body-sm text-on-surface-muted">
             Verified UPI collections
           </span>
         </div>
 
-        <div className="glass-card-interactive rounded-lg p-5 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-sm text-on-surface-secondary">
-              Certificates Issued
+        <div className="glass-panel md:glass-card-interactive rounded-[18px] md:rounded-lg p-3.5 md:p-5 flex flex-col gap-1.5 md:gap-2">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11.5px] font-medium text-on-surface-muted md:font-label md:text-label-sm md:text-on-surface-secondary">
+              <span className="md:hidden">Certificates</span>
+              <span className="hidden md:inline">Certificates Issued</span>
             </span>
-            <span className="w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary flex items-center justify-center">
+            <span className="hidden md:flex w-9 h-9 rounded-md bg-primary-container/80 border border-white/40 text-primary items-center justify-center">
               <Award className="w-4 h-4" />
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-headline text-2xl font-bold text-on-surface tabular-nums">
+            <span className="font-headline text-[22px] md:text-2xl font-bold text-on-surface tabular-nums">
               {kpis.certificatesIssued.toLocaleString()}
             </span>
-            <span className="inline-flex items-center gap-0.5 text-[11px] font-label text-primary bg-primary-container px-2 py-0.5 rounded-full">
+            <span className="text-[11px] font-medium text-on-surface-muted md:font-label md:text-primary md:bg-primary-container md:px-2 md:py-0.5 md:rounded-full">
               Verified
             </span>
           </div>
-          <span className="font-body text-body-sm text-on-surface-muted">
+          <span className="hidden md:inline font-body text-body-sm text-on-surface-muted">
             Delivered to eligible attendees
           </span>
         </div>
       </section>
 
       {/* Row 1: Registration & Attendance Trend + Payment Snapshot */}
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <section className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 md:gap-4">
         {/* Area/Line Chart */}
-        <div className="lg:col-span-2 glass-panel rounded-lg p-5 flex flex-col gap-4 relative">
+        <div className="lg:col-span-2 glass-panel rounded-[20px] md:rounded-lg p-4 md:p-5 flex flex-col gap-3 md:gap-4 relative">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-headline text-headline-md text-on-surface">
@@ -818,10 +831,10 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
             </div>
           </div>
 
-          <div className="relative w-full overflow-x-auto min-h-[220px]">
+          <div className="relative w-full overflow-x-auto min-h-[144px] md:min-h-[220px]">
             <svg
               viewBox={`0 0 ${chartW} ${chartH}`}
-              className="w-full h-56 min-w-[420px] overflow-visible"
+              className="w-full h-36 md:h-56 md:min-w-[420px] overflow-visible"
               role="img"
               aria-label="Registration and attendance trend chart"
             >
@@ -938,122 +951,129 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
         </div>
 
         {/* Payment & Verification Snapshot */}
-        <div className="glass-panel rounded-lg p-5 flex flex-col justify-between gap-4 relative">
-          <div>
-            <h2 className="font-headline text-headline-md text-on-surface">
-              Payment &amp; Verification
-            </h2>
-            <p className="font-body text-body-sm text-on-surface-muted">
-              Breakdown across all active tickets
-            </p>
+        <div className="glass-panel rounded-[20px] md:rounded-lg p-4 md:p-5 flex flex-col justify-between gap-3 md:gap-4 relative">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-headline text-[15px] font-bold md:text-headline-md md:font-semibold text-on-surface">
+                Payment &amp; Verification
+              </h2>
+              <p className="hidden md:block font-body text-body-sm text-on-surface-muted">
+                Breakdown across all active tickets
+              </p>
+            </div>
+            <span className="md:hidden text-[11.5px] font-medium text-on-surface-muted tabular-nums">
+              {actualPaymentTotal} total
+            </span>
           </div>
 
-          <div className="flex items-center justify-center relative py-2">
-            <svg viewBox="0 0 150 150" className="w-40 h-40 -rotate-90">
-              <circle
-                cx="75"
-                cy="75"
-                r={donutRadius}
-                fill="none"
-                stroke="#E2EDFF"
-                strokeOpacity={actualPaymentTotal === 0 ? 0.6 : 1}
-                strokeWidth="18"
-              />
-              {actualPaymentTotal > 0 && (
-                <>
-                  {/* Free Registrations */}
-                  <circle
-                    cx="75"
-                    cy="75"
-                    r={donutRadius}
-                    fill="none"
-                    stroke="#93C5FD"
-                    strokeWidth="18"
-                    strokeDasharray={`${freeLen} ${donutCircumference}`}
-                    strokeDashoffset={0}
-                    className="cursor-pointer transition-opacity duration-200 hover:opacity-85"
-                    onMouseEnter={() =>
-                      setHoveredSegment(`Free Registrations: ${paymentSnapshot.freeRegistrations}`)
-                    }
-                    onMouseLeave={() => setHoveredSegment(null)}
-                  />
-                  {/* Verified UPI */}
-                  <circle
-                    cx="75"
-                    cy="75"
-                    r={donutRadius}
-                    fill="none"
-                    stroke="var(--brand-primary, #1D4ED8)"
-                    strokeWidth="18"
-                    strokeDasharray={`${verifiedLen} ${donutCircumference}`}
-                    strokeDashoffset={-freeLen}
-                    className="cursor-pointer transition-opacity duration-200 hover:opacity-85"
-                    onMouseEnter={() =>
-                      setHoveredSegment(`Verified UPI: ${paymentSnapshot.verifiedUpi}`)
-                    }
-                    onMouseLeave={() => setHoveredSegment(null)}
-                  />
-                  {/* Pending UPI */}
-                  <circle
-                    cx="75"
-                    cy="75"
-                    r={donutRadius}
-                    fill="none"
-                    stroke="#B45309"
-                    strokeWidth="18"
-                    strokeDasharray={`${pendingLen} ${donutCircumference}`}
-                    strokeDashoffset={-(freeLen + verifiedLen)}
-                    className="cursor-pointer transition-opacity duration-200 hover:opacity-85"
-                    onMouseEnter={() =>
-                      setHoveredSegment(`Pending Screenshots: ${paymentSnapshot.pendingUpi}`)
-                    }
-                    onMouseLeave={() => setHoveredSegment(null)}
-                  />
-                </>
-              )}
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="font-headline text-xl font-bold text-on-surface tabular-nums">
-                {actualPaymentTotal}
-              </span>
-              <span className="font-label text-[11px] text-on-surface-muted">
-                {actualPaymentTotal === 1 ? "Ticket" : "Tickets"}
-              </span>
-            </div>
-            {hoveredSegment && (
-              <div className="pointer-events-none absolute -top-2 glass-popover text-white px-2.5 py-1 rounded-md text-[11px] font-label">
-                {hoveredSegment}
+          <div className="flex flex-row items-center gap-4 md:flex-col md:items-stretch md:gap-4">
+            <div className="flex items-center justify-center relative py-1 md:py-2 shrink-0">
+              <svg viewBox="0 0 150 150" className="w-24 h-24 md:w-40 md:h-40 -rotate-90">
+                <circle
+                  cx="75"
+                  cy="75"
+                  r={donutRadius}
+                  fill="none"
+                  stroke="#E2EDFF"
+                  strokeOpacity={actualPaymentTotal === 0 ? 0.6 : 1}
+                  strokeWidth="18"
+                />
+                {actualPaymentTotal > 0 && (
+                  <>
+                    {/* Free Registrations */}
+                    <circle
+                      cx="75"
+                      cy="75"
+                      r={donutRadius}
+                      fill="none"
+                      stroke="#93C5FD"
+                      strokeWidth="18"
+                      strokeDasharray={`${freeLen} ${donutCircumference}`}
+                      strokeDashoffset={0}
+                      className="cursor-pointer transition-opacity duration-200 hover:opacity-85"
+                      onMouseEnter={() =>
+                        setHoveredSegment(`Free Registrations: ${paymentSnapshot.freeRegistrations}`)
+                      }
+                      onMouseLeave={() => setHoveredSegment(null)}
+                    />
+                    {/* Verified UPI */}
+                    <circle
+                      cx="75"
+                      cy="75"
+                      r={donutRadius}
+                      fill="none"
+                      stroke="var(--brand-primary, #1D4ED8)"
+                      strokeWidth="18"
+                      strokeDasharray={`${verifiedLen} ${donutCircumference}`}
+                      strokeDashoffset={-freeLen}
+                      className="cursor-pointer transition-opacity duration-200 hover:opacity-85"
+                      onMouseEnter={() =>
+                        setHoveredSegment(`Verified UPI: ${paymentSnapshot.verifiedUpi}`)
+                      }
+                      onMouseLeave={() => setHoveredSegment(null)}
+                    />
+                    {/* Pending UPI */}
+                    <circle
+                      cx="75"
+                      cy="75"
+                      r={donutRadius}
+                      fill="none"
+                      stroke="#B45309"
+                      strokeWidth="18"
+                      strokeDasharray={`${pendingLen} ${donutCircumference}`}
+                      strokeDashoffset={-(freeLen + verifiedLen)}
+                      className="cursor-pointer transition-opacity duration-200 hover:opacity-85"
+                      onMouseEnter={() =>
+                        setHoveredSegment(`Pending Screenshots: ${paymentSnapshot.pendingUpi}`)
+                      }
+                      onMouseLeave={() => setHoveredSegment(null)}
+                    />
+                  </>
+                )}
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <span className="font-headline text-[16px] md:text-xl font-bold text-on-surface tabular-nums leading-none">
+                  {actualPaymentTotal}
+                </span>
+                <span className="font-label text-[9.5px] md:text-[11px] text-on-surface-muted mt-0.5">
+                  {actualPaymentTotal === 1 ? "Ticket" : "Tickets"}
+                </span>
               </div>
-            )}
-          </div>
+              {hoveredSegment && (
+                <div className="pointer-events-none absolute -top-2 glass-popover text-white px-2.5 py-1 rounded-md text-[11px] font-label">
+                  {hoveredSegment}
+                </div>
+              )}
+            </div>
 
-          <div className="flex flex-col gap-2 text-body-sm">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 text-on-surface">
-                <span className="w-2.5 h-2.5 rounded-full bg-primary" />
-                Verified UPI Payments
-              </span>
-              <span className="font-mono text-mono-sm text-on-surface tabular-nums">
-                {paymentSnapshot.verifiedUpi}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 text-on-surface">
-                <span className="w-2.5 h-2.5 rounded-full bg-status-warning" />
-                Pending Screenshot Approvals
-              </span>
-              <span className="font-mono text-mono-sm text-status-warning tabular-nums">
-                {paymentSnapshot.pendingUpi}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 text-on-surface">
-                <span className="w-2.5 h-2.5 rounded-full bg-border-strong" />
-                Free Registrations
-              </span>
-              <span className="font-mono text-mono-sm text-on-surface-secondary tabular-nums">
-                {paymentSnapshot.freeRegistrations}
-              </span>
+            <div className="flex-1 flex flex-col gap-2 text-[12.5px] md:text-body-sm min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-on-surface truncate">
+                  <span className="w-2.5 h-2.5 rounded-full bg-primary shrink-0" />
+                  <span className="truncate">Verified UPI</span>
+                </span>
+                <span className="font-mono text-mono-sm font-semibold text-on-surface tabular-nums">
+                  {paymentSnapshot.verifiedUpi}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-on-surface truncate">
+                  <span className="w-2.5 h-2.5 rounded-full bg-status-warning shrink-0" />
+                  <span className="truncate">Pending Review</span>
+                </span>
+                <span className="font-mono text-mono-sm font-semibold text-status-warning tabular-nums">
+                  {paymentSnapshot.pendingUpi}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-on-surface truncate">
+                  <span className="w-2.5 h-2.5 rounded-full bg-border-strong shrink-0" />
+                  <span className="truncate">Free Tickets</span>
+                </span>
+                <span className="font-mono text-mono-sm font-semibold text-on-surface-secondary tabular-nums">
+                  {paymentSnapshot.freeRegistrations}
+                </span>
+              </div>
             </div>
           </div>
         </div>

@@ -2,6 +2,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.text import slugify
 
@@ -111,21 +112,27 @@ def serialize_event_summary(event: Event, now: datetime | None = None) -> EventS
     )
 
 
+_ACTIVE_TICKET_STATUSES = (
+    RegistrationStatus.WAITLISTED,
+    RegistrationStatus.PAYMENT_PENDING,
+    RegistrationStatus.REGISTERED,
+    RegistrationStatus.PARTIAL,
+    RegistrationStatus.ATTENDED,
+)
+
+
 def serialize_event_tickets(event: Event, include_inactive: bool = False) -> list[EventTicketPublicOut]:
-    qs = EventTicket.objects.filter(event_id=event.id)
+    qs = EventTicket.objects.filter(event_id=event.id).annotate(
+        taken_count=Count(
+            "registrations",
+            filter=Q(registrations__status__in=_ACTIVE_TICKET_STATUSES),
+        )
+    )
     if not include_inactive:
         qs = qs.filter(is_active=True)
     out: list[EventTicketPublicOut] = []
     for ticket in qs:
-        taken = ticket.registrations.filter(
-            status__in=(
-                RegistrationStatus.WAITLISTED,
-                RegistrationStatus.PAYMENT_PENDING,
-                RegistrationStatus.REGISTERED,
-                RegistrationStatus.PARTIAL,
-                RegistrationStatus.ATTENDED,
-            )
-        ).count()
+        taken = int(getattr(ticket, "taken_count", 0) or 0)
         remaining = max(0, ticket.capacity - taken) if ticket.capacity is not None else None
         out.append(
             EventTicketPublicOut(

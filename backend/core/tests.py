@@ -1397,3 +1397,414 @@ class EventoBackendTests(TestCase):
 
         comm_after = self.client.get("/api/communities/")
         self.assertIn("Robotics Club Test", {c["name"] for c in comm_after.json()})
+
+    def test_ranked_rbac_hierarchy_and_scope_enforcement(self):
+        # Verify built-in ranks were seeded cleanly
+        student_role = Role.objects.get(slug="student")
+        lead_role = Role.objects.get(slug="community_lead")
+        teacher_role = Role.objects.get(slug="teacher")
+        hod_role = Role.objects.get(slug="hod")
+        principal_role = Role.objects.get(slug="principal")
+        admin_role = Role.objects.get(slug="admin")
+        self.assertEqual(student_role.rank, 10)
+        self.assertEqual(lead_role.rank, 20)
+        self.assertEqual(teacher_role.rank, 30)
+        self.assertEqual(hod_role.rank, 50)
+        self.assertEqual(principal_role.rank, 80)
+        self.assertEqual(admin_role.rank, 100)
+
+        principal = Profile.objects.create_user(
+            email="principal.rbac@example.com",
+            password="StrongPassword123!",
+            full_name="Campus Principal",
+            base_role=BaseRole.PRINCIPAL,
+        )
+        principal_assignment = UserRole.objects.create(
+            user=principal,
+            role=principal_role,
+            scope_type=ScopeType.GLOBAL,
+        )
+
+        hod_token = self._login("hod.bca@example.com")
+        principal_token = self._login("principal.rbac@example.com")
+        admin_token = self._login("admin@example.com")
+        stu_token = self._login("student.a@example.com")
+        teacher_token = self._login("teacher@example.com")
+
+        # 1. /api/auth/me exposes accurate rank & role-management metadata
+        hod_me = self.client.get("/api/auth/me", HTTP_AUTHORIZATION=f"Bearer {hod_token}").json()
+        self.assertTrue(hod_me["can_manage_roles"])
+        self.assertFalse(hod_me["can_manage_roles_globally"])
+        self.assertEqual(hod_me["manageable_role_community_ids"], [str(self.bca.id)])
+        self.assertEqual(hod_me["max_role_rank"], 50)
+        self.assertIn("roles.manage", hod_me["permissions"])
+
+        principal_me = self.client.get(
+            "/api/auth/me", HTTP_AUTHORIZATION=f"Bearer {principal_token}"
+        ).json()
+        self.assertTrue(principal_me["can_manage_roles"])
+        self.assertTrue(principal_me["can_manage_roles_globally"])
+        self.assertEqual(principal_me["max_role_rank"], 80)
+
+        stu_me = self.client.get("/api/auth/me", HTTP_AUTHORIZATION=f"Bearer {stu_token}").json()
+        self.assertFalse(stu_me["can_manage_roles"])
+        self.assertEqual(stu_me["max_role_rank"], 10)
+
+        # 2. Non-admin without roles.manage gets 403 on role-management endpoints
+        for token in (stu_token, teacher_token):
+            self.assertEqual(
+                self.client.get("/api/roles/permissions", HTTP_AUTHORIZATION=f"Bearer {token}").status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    "/api/roles/",
+                    data=json.dumps({"name": "Rogue Role", "rank": 5, "permissions_json": {}}),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Bearer {token}",
+                ).status_code,
+                403,
+            )
+
+        # 3. HOD (rank 50, BCA-scoped) can assign & remove Teacher (30), Lead (20), Student (10) in BCA
+        for target_role in (teacher_role, lead_role, student_role):
+            assign_res = self.client.post(
+                "/api/roles/assignments",
+                data=json.dumps(
+                    {
+                        "role_id": str(target_role.id),
+                        "user_email": self.teacher.email,
+                        "scope_type": "community",
+                        "scope_id": str(self.bca.id),
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            )
+            self.assertEqual(assign_res.status_code, 201, assign_res.content)
+            assignment_id = assign_res.json()["id"]
+            self.assertEqual(assign_res.json()["role_rank"], target_role.rank)
+
+            del_res = self.client.delete(
+                f"/api/roles/assignments/{assignment_id}",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            )
+            self.assertEqual(del_res.status_code, 200, del_res.content)
+
+        # 4. HOD gets 403 removing Principal (80), assigning HOD (50) / Admin (100), global scope, or another dept
+        self.assertEqual(
+            self.client.delete(
+                f"/api/roles/assignments/{principal_assignment.id}",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            ).status_code,
+            403,
+        )
+        for blocked_payload in (
+            {
+                "role_id": str(hod_role.id),
+                "user_email": self.teacher.email,
+                "scope_type": "community",
+                "scope_id": str(self.bca.id),
+            },
+            {
+                "role_id": str(admin_role.id),
+                "user_email": self.teacher.email,
+                "scope_type": "community",
+                "scope_id": str(self.bca.id),
+            },
+            {
+                "role_id": str(teacher_role.id),
+                "user_email": self.teacher.email,
+                "scope_type": "global",
+            },
+            {
+                "role_id": str(teacher_role.id),
+                "user_email": self.teacher.email,
+                "scope_type": "community",
+                "scope_id": str(self.commerce.id),
+            },
+        ):
+            self.assertEqual(
+                self.client.post(
+                    "/api/roles/assignments",
+                    data=json.dumps(blocked_payload),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+                ).status_code,
+                403,
+            )
+
+        # HOD cannot remove a teacher assignment in another department
+        commerce_teacher = UserRole.objects.create(
+            user=self.teacher,
+            role=teacher_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.commerce.id,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/roles/assignments/{commerce_teacher.id}",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            ).status_code,
+            403,
+        )
+
+        # HOD cannot create a role at rank >= 50 or grant communities.manage
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/",
+                data=json.dumps({"name": "Fake HOD", "rank": 50, "permissions_json": {}}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/",
+                data=json.dumps(
+                    {
+                        "name": "Comm Manager",
+                        "rank": 25,
+                        "permissions_json": {"communities.manage": True},
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            ).status_code,
+            403,
+        )
+
+        # 5. Principal (80, campus-wide) can manage roles below 80 across departments, not >= 80 or Super Admin
+        p_assign = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(hod_role.id),
+                    "user_email": self.teacher.email,
+                    "scope_type": "community",
+                    "scope_id": str(self.commerce.id),
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+        )
+        self.assertEqual(p_assign.status_code, 201, p_assign.content)
+        self.assertEqual(
+            self.client.delete(
+                f"/api/roles/assignments/{p_assign.json()['id']}",
+                HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/",
+                data=json.dumps({"name": "Vice Principal", "rank": 80, "permissions_json": {}}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+            ).status_code,
+            403,
+        )
+        super_assign = UserRole.objects.create(
+            user=self.admin,
+            role=teacher_role,
+            scope_type=ScopeType.GLOBAL,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/roles/assignments/{super_assign.id}",
+                HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+            ).status_code,
+            403,
+        )
+
+        # 6. Super Admin bypasses rank and scope limits
+        ok_super_role = self.client.post(
+            "/api/roles/",
+            data=json.dumps(
+                {
+                    "name": "Campus Director",
+                    "rank": 95,
+                    "permissions_json": {"communities.manage": True, "roles.manage": True},
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(ok_super_role.status_code, 201, ok_super_role.content)
+
+    def test_superuser_no_userrole_and_student_dept_name_draft_eligibility(self):
+        # Superuser with base_role=student and ZERO UserRole rows sees ALL active communities
+        bare_super = Profile.objects.create(
+            email="bare.super@example.com",
+            full_name="Bare Superuser",
+            base_role=BaseRole.STUDENT,
+            is_staff=True,
+            is_superuser=True,
+        )
+        bare_super.set_password("StrongPassword123!")
+        bare_super.save()
+        self.assertEqual(UserRole.objects.filter(user=bare_super).count(), 0)
+
+        bare_token = self._login("bare.super@example.com")
+        eligible_res = self.client.get(
+            "/api/events/eligible-communities",
+            HTTP_AUTHORIZATION=f"Bearer {bare_token}",
+        )
+        self.assertEqual(eligible_res.status_code, 200, eligible_res.content)
+        eligible_slugs = {c["slug"] for c in eligible_res.json()}
+        active_slugs = set(
+            Community.objects.filter(is_active=True).values_list("slug", flat=True)
+        )
+        self.assertEqual(eligible_slugs, active_slugs)
+        self.assertEqual(
+            eligible_res.headers.get("Cache-Control"),
+            "private, no-store",
+        )
+
+        now = timezone.now()
+        draft_res = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "Bare Super Draft",
+                    "community_id": str(self.commerce.id),
+                    "start_at": (now + timedelta(days=3)).isoformat(),
+                    "end_at": (now + timedelta(days=3, hours=2)).isoformat(),
+                    "publish": False,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {bare_token}",
+        )
+        self.assertEqual(draft_res.status_code, 201, draft_res.content)
+
+        # Student matched by case-insensitive department_name slug/name (department FK null)
+        cs_dept = Community.objects.get(slug="computer-science")
+        stu_name_only = Profile.objects.create_user(
+            email="cs.student@example.com",
+            password="StrongPassword123!",
+            full_name="CS Student",
+            base_role=BaseRole.STUDENT,
+            department=None,
+            department_name="computer-science",
+        )
+        stu_token = self._login(stu_name_only.email)
+        stu_eligible = self.client.get(
+            "/api/events/eligible-communities",
+            HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+        )
+        self.assertEqual(stu_eligible.status_code, 200)
+        self.assertEqual([c["id"] for c in stu_eligible.json()], [str(cs_dept.id)])
+
+        # Can create draft for own dept, cannot move it to Commerce, cannot approve
+        cs_draft = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "CS Dept Student Draft",
+                    "community_id": str(cs_dept.id),
+                    "start_at": (now + timedelta(days=4)).isoformat(),
+                    "end_at": (now + timedelta(days=4, hours=2)).isoformat(),
+                    "publish": False,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+        )
+        self.assertEqual(cs_draft.status_code, 201, cs_draft.content)
+        ev_id = cs_draft.json()["id"]
+
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"community_id": str(self.commerce.id)}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/status",
+                data=json.dumps({"action": "approve"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            ).status_code,
+            403,
+        )
+        submit_res = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "submit"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+        )
+        self.assertEqual(submit_res.status_code, 200)
+        self.assertEqual(submit_res.json()["status"], "pending_approval")
+
+    def test_list_endpoints_avoid_n_plus_one_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        # Create 5 ticket tiers and registrations across them on event_bca
+        tiers = [
+            EventTicket.objects.create(
+                event=self.event_bca,
+                name=f"Tier {i}",
+                price=0,
+                capacity=10,
+                is_paid=False,
+            )
+            for i in range(5)
+        ]
+        for idx, tier in enumerate(tiers):
+            Registration.objects.create(
+                event=self.event_bca,
+                ticket=tier,
+                student=self.student_a,
+                qr_token=f"EV-N1-{idx:06d}",
+                status=RegistrationStatus.ATTENDED if idx < 2 else RegistrationStatus.REGISTERED,
+            )
+
+        with CaptureQueriesContext(connection) as tickets_ctx:
+            tickets_res = self.client.get(f"/api/events/{self.event_bca.id}/tickets")
+        self.assertEqual(tickets_res.status_code, 200)
+        self.assertEqual(len(tickets_res.json()), 5)
+        self.assertTrue(all(t["registered_count"] == 1 for t in tickets_res.json()))
+        self.assertLessEqual(len(tickets_ctx), 4, f"Too many queries for tickets list: {len(tickets_ctx)}")
+
+        stu_token = self._login("student.a@example.com")
+        with CaptureQueriesContext(connection) as regs_ctx:
+            regs_res = self.client.get(
+                "/api/registrations/me",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            )
+        self.assertEqual(regs_res.status_code, 200)
+        self.assertEqual(len(regs_res.json()), 5)
+        self.assertEqual(regs_res.headers.get("Cache-Control"), "private, no-store")
+        self.assertLessEqual(len(regs_ctx), 4, f"Too many queries for /registrations/me: {len(regs_ctx)}")
+
+        with CaptureQueriesContext(connection) as certs_ctx:
+            certs_res = self.client.get(
+                "/api/certificates/me",
+                HTTP_AUTHORIZATION=f"Bearer {stu_token}",
+            )
+        self.assertEqual(certs_res.status_code, 200)
+        self.assertEqual(len(certs_res.json()), 2)
+        self.assertEqual(certs_res.headers.get("Cache-Control"), "private, no-store")
+        self.assertLessEqual(len(certs_ctx), 4, f"Too many queries for /certificates/me: {len(certs_ctx)}")
+
+        teacher_token = self._login("teacher@example.com")
+        with CaptureQueriesContext(connection) as roster_ctx:
+            roster_res = self.client.get(
+                f"/api/events/{self.event_bca.id}/attendance/roster",
+                HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+            )
+        self.assertEqual(roster_res.status_code, 200)
+        roster_data = roster_res.json()
+        self.assertEqual(roster_data["total_confirmed"], 5)
+        self.assertEqual(roster_data["attended_count"], 2)
+        self.assertEqual(roster_data["pending_scan_count"], 3)
+        self.assertEqual(len(roster_data["entries"]), 5)
+        self.assertLessEqual(len(roster_ctx), 10, f"Too many queries for attendance roster: {len(roster_ctx)}")
