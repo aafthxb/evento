@@ -3,14 +3,15 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowRightLeft,
   Shield,
   UserMinus,
+  UserPlus,
   UserX,
   X,
 } from "lucide-react";
 
 import type { RoleAssignment } from "@/lib/api";
+import { useDataSync, type DataSyncPayload } from "@/lib/dataSync";
 
 export interface GroupedUser {
   userId: string;
@@ -95,14 +96,16 @@ export interface UserDetailDrawerProps {
   user: GroupedUser | null;
   isSelf: boolean;
   isAdminUser: boolean;
-  assignableRolesCount: number;
   canModifyAssignment: (a: RoleAssignment) => boolean;
-  canChangeUserRole: boolean;
+  canAddUserRole: boolean;
   modifiableAssignments: RoleAssignment[];
   revokingAssignmentId: string | null;
   suspendClose: boolean;
+  feedbackError?: string | null;
+  feedbackNotice?: string | null;
+  onDismissFeedback?: () => void;
   onClose: () => void;
-  onChangeRole: (assignment: RoleAssignment) => void;
+  onAddRole: (user: GroupedUser) => void;
   onRevokeAssignment: (assignment: RoleAssignment) => void;
   onDeleteAccount: (target: GroupedUser) => void;
 }
@@ -111,20 +114,23 @@ export function UserDetailDrawer({
   user,
   isSelf,
   isAdminUser,
-  assignableRolesCount,
   canModifyAssignment,
-  canChangeUserRole,
+  canAddUserRole,
   modifiableAssignments,
   revokingAssignmentId,
   suspendClose,
+  feedbackError,
+  feedbackNotice,
+  onDismissFeedback,
   onClose,
-  onChangeRole,
+  onAddRole,
   onRevokeAssignment,
   onDeleteAccount,
 }: UserDetailDrawerProps) {
   const [mounted, setMounted] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [showRemovePicker, setShowRemovePicker] = useState(false);
+  const [localPatch, setLocalPatch] = useState<Partial<GroupedUser> | null>(null);
 
   const open = Boolean(user);
 
@@ -133,9 +139,92 @@ export function UserDetailDrawer({
   }, []);
 
   useEffect(() => {
+    setLocalPatch(null);
+  }, [user]);
+
+  useDataSync(
+    ["users", "roles", "communities", "auth"],
+    (event: DataSyncPayload) => {
+      if (!user) return;
+      if (event.userId === user.userId) {
+        if (event.deleted) {
+          setLocalPatch(null);
+          return;
+        }
+        const patch: Partial<GroupedUser> = {};
+        if (event.departmentId !== undefined) patch.departmentId = event.departmentId;
+        if (event.departmentName !== undefined) patch.departmentName = event.departmentName;
+        const up = event.userPatch;
+        if (up) {
+          if (up.fullName !== undefined) patch.fullName = up.fullName;
+          if (up.email !== undefined) patch.email = up.email;
+          if (up.phone !== undefined) patch.phone = up.phone;
+          if (up.avatarUrl !== undefined) patch.avatarUrl = up.avatarUrl;
+          if (up.accountType !== undefined) patch.accountType = up.accountType;
+          if (up.designation !== undefined) patch.designation = up.designation;
+          if (up.staffId !== undefined) patch.staffId = up.staffId;
+          if (up.programLevel !== undefined) patch.programLevel = up.programLevel;
+          if (up.departmentId !== undefined) patch.departmentId = up.departmentId;
+          if (up.departmentName !== undefined) patch.departmentName = up.departmentName;
+          if (up.yearOfStudy !== undefined) patch.yearOfStudy = up.yearOfStudy;
+          if (up.rollNumber !== undefined) patch.rollNumber = up.rollNumber;
+          if (up.baseRole !== undefined) patch.baseRole = up.baseRole;
+        }
+        if (Object.keys(patch).length > 0) {
+          setLocalPatch((prev) => ({ ...(prev ?? {}), ...patch }));
+        }
+        return;
+      }
+
+      if (event.topic === "communities" && event.communityId) {
+        setLocalPatch((prev) => {
+          const current = prev ? { ...user, ...prev } : user;
+          const next: Partial<GroupedUser> = { ...(prev ?? {}) };
+          let changed = false;
+
+          if (current.departmentId === event.communityId) {
+            if (event.deleted) {
+              next.departmentId = null;
+              next.departmentName = "";
+              changed = true;
+            } else if (event.communityName !== undefined) {
+              next.departmentName = event.communityName;
+              changed = true;
+            }
+          }
+
+          if (current.roleAssignments.some((a) => a.scope_type === "community" && a.scope_id === event.communityId)) {
+            if (event.deleted) {
+              const remaining = current.roleAssignments.filter(
+                (a) => !(a.scope_type === "community" && a.scope_id === event.communityId)
+              );
+              next.roleAssignments = remaining;
+              next.hasRole = remaining.length > 0;
+              next.highestRank = remaining.length > 0 ? Math.max(...remaining.map((r) => r.role_rank ?? 0)) : -1;
+              changed = true;
+            } else if (event.communityName !== undefined) {
+              next.roleAssignments = current.roleAssignments.map((a) =>
+                a.scope_type === "community" && a.scope_id === event.communityId
+                  ? { ...a, community_name: event.communityName ?? a.community_name }
+                  : a
+              );
+              changed = true;
+            }
+          }
+
+          return changed ? next : prev;
+        });
+      }
+    },
+    { enabled: open }
+  );
+
+  const displayUser = user && localPatch ? { ...user, ...localPatch } : user;
+
+  useEffect(() => {
     setImgFailed(false);
     setShowRemovePicker(false);
-  }, [user?.userId, user?.avatarUrl]);
+  }, [displayUser?.userId, displayUser?.avatarUrl]);
 
   useEffect(() => {
     if (modifiableAssignments.length <= 1) {
@@ -163,14 +252,13 @@ export function UserDetailDrawer({
     };
   }, [open]);
 
-  if (!mounted || !user) return null;
+  if (!mounted || !displayUser) return null;
 
-  const accountTypeLabel = formatAccountTypeLabel(user.accountType);
-  const designationLabel = formatDesignationLabel(user.designation);
-  const initials = getUserInitials(user.fullName, user.email);
-  const canRemoveAny = user.hasRole && modifiableAssignments.length > 0;
-  const changeRoleTarget = modifiableAssignments[0] ?? user.primaryAssignment;
-  const showFooterActions = canChangeUserRole || canRemoveAny || isAdminUser;
+  const accountTypeLabel = formatAccountTypeLabel(displayUser.accountType);
+  const designationLabel = formatDesignationLabel(displayUser.designation);
+  const initials = getUserInitials(displayUser.fullName, displayUser.email);
+  const canRemoveAny = displayUser.hasRole && modifiableAssignments.length > 0;
+  const showFooterActions = canAddUserRole || canRemoveAny || isAdminUser;
 
   return createPortal(
     <div
@@ -184,7 +272,7 @@ export function UserDetailDrawer({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={`Details for ${user.fullName}`}
+        aria-label={`Details for ${displayUser.fullName}`}
         className="glass-modal w-full max-h-[90dvh] rounded-t-2xl border-t border-white/60 pb-[env(safe-area-inset-bottom)] md:pb-0 md:h-full md:max-h-none md:w-full md:max-w-md lg:max-w-[460px] md:rounded-none md:rounded-l-xl md:border-t-0 md:border-l flex flex-col overflow-hidden"
       >
         {/* Mobile sheet handle */}
@@ -196,11 +284,11 @@ export function UserDetailDrawer({
         <div className="px-5 py-4 border-b border-border-subtle/80 flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <span className="w-11 h-11 rounded-full bg-primary-container border border-border-strong text-primary font-label text-label-md font-semibold flex items-center justify-center shrink-0 overflow-hidden">
-              {user.avatarUrl && !imgFailed ? (
+              {displayUser.avatarUrl && !imgFailed ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={user.avatarUrl}
-                  alt={user.fullName}
+                  src={displayUser.avatarUrl}
+                  alt={displayUser.fullName}
                   onError={() => setImgFailed(true)}
                   className="w-full h-full object-cover"
                 />
@@ -211,7 +299,7 @@ export function UserDetailDrawer({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <h2 className="font-headline text-headline-md text-on-surface truncate">
-                  {user.fullName}
+                  {displayUser.fullName}
                 </h2>
                 {isSelf && (
                   <span className="px-1.5 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle text-[10px] font-label text-on-surface-secondary shrink-0">
@@ -220,7 +308,7 @@ export function UserDetailDrawer({
                 )}
               </div>
               <p className="font-mono text-[12px] text-on-surface-muted truncate">
-                {user.email}
+                {displayUser.email}
               </p>
             </div>
           </div>
@@ -234,17 +322,59 @@ export function UserDetailDrawer({
           </button>
         </div>
 
+        {/* Scoped Feedback Banners */}
+        {(feedbackError || feedbackNotice) && (
+          <div className="px-5 pt-3 flex flex-col gap-2 shrink-0">
+            {feedbackError && (
+              <div
+                role="alert"
+                className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
+              >
+                <span className="min-w-0">{feedbackError}</span>
+                {onDismissFeedback && (
+                  <button
+                    type="button"
+                    aria-label="Dismiss message"
+                    onClick={onDismissFeedback}
+                    className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+            {feedbackNotice && (
+              <div
+                role="status"
+                className="px-3.5 py-2.5 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm flex items-start justify-between gap-2"
+              >
+                <span className="min-w-0">{feedbackNotice}</span>
+                {onDismissFeedback && (
+                  <button
+                    type="button"
+                    aria-label="Dismiss message"
+                    onClick={onDismissFeedback}
+                    className="p-0.5 rounded hover:bg-status-live/10 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-5">
           {/* Status & RBAC Summary Pills */}
           <div className="flex flex-wrap items-center gap-2">
-            {user.hasRole ? (
+            {displayUser.hasRole ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-status-live-bg border border-status-live/25 text-status-live font-label text-label-sm">
                 <Shield className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
-                  {user.roleAssignments.length === 1
+                  {displayUser.roleAssignments.length === 1
                     ? "Assigned"
-                    : `${user.roleAssignments.length} Roles`}
+                    : `${displayUser.roleAssignments.length} Roles`}
                 </span>
               </span>
             ) : (
@@ -255,14 +385,14 @@ export function UserDetailDrawer({
             <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface-subtle border border-border-subtle text-on-surface-secondary font-label text-label-sm">
               {accountTypeLabel}
             </span>
-            {user.isSuperuser && (
+            {displayUser.isSuperuser && (
               <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-primary-container border border-border-strong text-primary font-label text-label-sm">
                 Superuser
               </span>
             )}
-            {user.hasRole && user.highestRank >= 0 && (
+            {displayUser.hasRole && displayUser.highestRank >= 0 && (
               <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface/80 border border-border-subtle text-on-surface-secondary font-mono text-[11px] tabular-nums">
-                Rank {user.highestRank}
+                Rank {displayUser.highestRank}
               </span>
             )}
           </div>
@@ -284,41 +414,41 @@ export function UserDetailDrawer({
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-on-surface-secondary shrink-0">Department</dt>
                 <dd className="font-medium text-on-surface text-right">
-                  {user.departmentName || "—"}
+                  {displayUser.departmentName || "—"}
                 </dd>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-on-surface-secondary shrink-0">Program / Year</dt>
                 <dd className="font-medium text-on-surface text-right">
-                  {formatProgramAndYear(user.programLevel, user.yearOfStudy)}
+                  {formatProgramAndYear(displayUser.programLevel, displayUser.yearOfStudy)}
                 </dd>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-on-surface-secondary shrink-0">Roll Number</dt>
                 <dd className="font-mono text-mono-sm text-on-surface text-right">
-                  {user.rollNumber || "—"}
+                  {displayUser.rollNumber || "—"}
                 </dd>
               </div>
-              {user.staffId && (
+              {displayUser.staffId && (
                 <div className="py-2.5 flex items-center justify-between gap-3">
                   <dt className="text-on-surface-secondary shrink-0">Staff ID</dt>
                   <dd className="font-mono text-mono-sm text-on-surface text-right">
-                    {user.staffId}
+                    {displayUser.staffId}
                   </dd>
                 </div>
               )}
-              {user.phone && (
+              {displayUser.phone && (
                 <div className="py-2.5 flex items-center justify-between gap-3">
                   <dt className="text-on-surface-secondary shrink-0">Phone</dt>
                   <dd className="font-mono text-mono-sm text-on-surface text-right">
-                    {user.phone}
+                    {displayUser.phone}
                   </dd>
                 </div>
               )}
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-on-surface-secondary shrink-0">Role Status</dt>
                 <dd className="text-right">
-                  {user.hasRole ? (
+                  {displayUser.hasRole ? (
                     <span className="font-medium text-status-live">Active</span>
                   ) : (
                     <span className="font-medium text-status-warning">
@@ -337,19 +467,19 @@ export function UserDetailDrawer({
                 Roles &amp; Scope
               </h3>
               <span className="font-body text-[12px] text-on-surface-muted tabular-nums">
-                {user.roleAssignments.length}{" "}
-                {user.roleAssignments.length === 1 ? "assignment" : "assignments"}
+                {displayUser.roleAssignments.length}{" "}
+                {displayUser.roleAssignments.length === 1 ? "assignment" : "assignments"}
               </span>
             </div>
 
-            {!user.hasRole ? (
+            {!displayUser.hasRole ? (
               <div className="p-3.5 rounded-md bg-status-warning-bg border border-status-warning/25 text-status-warning font-body text-body-sm">
                 This user currently has no assigned RBAC role (<strong>No Role</strong>).
                 Their account remains active and can be assigned a role anytime.
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
-                {user.roleAssignments.map((assignment) => {
+                {displayUser.roleAssignments.map((assignment) => {
                   const modifiable = canModifyAssignment(assignment);
                   const scopeLabel = formatScopeLabel(assignment);
                   const isRevokingThis =
@@ -384,27 +514,15 @@ export function UserDetailDrawer({
 
                       <div className="flex items-center justify-end gap-2 pt-1 border-t border-border-footer">
                         {modifiable ? (
-                          <>
-                            {assignableRolesCount > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => onChangeRole(assignment)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded glass-input font-label text-[11px] text-on-surface-secondary hover:border-primary hover:text-primary"
-                              >
-                                <ArrowRightLeft className="w-3 h-3" aria-hidden="true" />
-                                <span>Change</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={isRevokingThis || revokingAssignmentId !== null}
-                              onClick={() => onRevokeAssignment(assignment)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded glass-input font-label text-[11px] text-on-surface-secondary hover:border-primary hover:text-primary disabled:opacity-50"
-                            >
-                              <UserMinus className="w-3 h-3" aria-hidden="true" />
-                              <span>{isRevokingThis ? "Removing…" : "Remove"}</span>
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            disabled={isRevokingThis || revokingAssignmentId !== null}
+                            onClick={() => onRevokeAssignment(assignment)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded glass-input font-label text-[11px] text-on-surface-secondary hover:border-primary hover:text-primary disabled:opacity-50"
+                          >
+                            <UserMinus className="w-3 h-3" aria-hidden="true" />
+                            <span>{isRevokingThis ? "Removing…" : "Remove"}</span>
+                          </button>
                         ) : (
                           <span className="font-label text-[11px] text-on-surface-muted">
                             Restricted
@@ -465,14 +583,14 @@ export function UserDetailDrawer({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              {canChangeUserRole && (
+              {canAddUserRole && (
                 <button
                   type="button"
-                  onClick={() => onChangeRole(changeRoleTarget)}
+                  onClick={() => onAddRole(displayUser)}
                   className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm transition-colors"
                 >
-                  <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Change Role</span>
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add Role</span>
                 </button>
               )}
               {canRemoveAny && (
@@ -507,9 +625,9 @@ export function UserDetailDrawer({
                   title={
                     isSelf
                       ? "You cannot delete your own account"
-                      : `Delete account ${user.email}`
+                      : `Delete account ${displayUser.email}`
                   }
-                  onClick={() => onDeleteAccount(user)}
+                  onClick={() => onDeleteAccount(displayUser)}
                   className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <UserX className="w-3.5 h-3.5" aria-hidden="true" />

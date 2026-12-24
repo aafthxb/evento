@@ -518,6 +518,112 @@ def bulk_assignment_action(request, payload: RoleAssignmentBulkIn):
             results=results,
         )
 
+    if action == "add_role":
+        target_user_ids: list[UUID] = list(dict.fromkeys(payload.user_ids))
+        if assignment_ids:
+            seen = set(target_user_ids)
+            for uid in UserRole.objects.filter(id__in=assignment_ids).values_list(
+                "user_id", flat=True
+            ):
+                if uid not in seen:
+                    seen.add(uid)
+                    target_user_ids.append(uid)
+
+        if not target_user_ids:
+            return 400, {"detail": "Select at least one user."}
+        if not payload.role_id:
+            return 400, {"detail": "Target role is required."}
+        new_role = Role.objects.filter(id=payload.role_id).first()
+        if new_role is None:
+            return 400, {"detail": "Selected role does not exist."}
+        comm, scope_id, community_name, scope_err = _resolve_scope_community(
+            payload.scope_type, payload.scope_id
+        )
+        if scope_err:
+            return scope_err[0], {"detail": scope_err[1]}
+        role_err = _validate_target_role_and_scope(
+            actor, new_role, payload.scope_type, comm, scope_id
+        )
+        if role_err:
+            return role_err[0], {"detail": role_err[1]}
+
+        for uid in target_user_ids:
+            target_user = Profile.objects.filter(id=uid).first()
+            if target_user is None:
+                failed += 1
+                results.append(
+                    RoleAssignmentBulkItemOut(
+                        id=str(uid),
+                        status="failed",
+                        reason="User not found.",
+                    )
+                )
+                continue
+            label = f"{target_user.full_name} ({target_user.email})"
+            user_err = _validate_target_user_for_role(
+                actor, target_user, payload.scope_type, scope_id
+            )
+            if user_err:
+                failed += 1
+                results.append(
+                    RoleAssignmentBulkItemOut(
+                        id=str(uid),
+                        label=label,
+                        status="failed",
+                        reason=user_err[1],
+                    )
+                )
+                continue
+            assignment, created = UserRole.objects.get_or_create(
+                user=target_user,
+                role=new_role,
+                scope_type=payload.scope_type,
+                scope_id=scope_id,
+            )
+            log_activity(
+                actor=actor,
+                action="role.assign",
+                target_type="user_role",
+                target_id=assignment.id,
+                target_label=f"{target_user.email} -> {new_role.name}",
+                metadata={
+                    "user_id": str(target_user.id),
+                    "user_email": target_user.email,
+                    "role_slug": new_role.slug,
+                    "role_name": new_role.name,
+                    "scope_type": assignment.scope_type,
+                    "scope_id": str(scope_id) if scope_id else None,
+                    "community_name": community_name,
+                    "bulk": True,
+                    "already_assigned": not created,
+                },
+            )
+            succeeded += 1
+            results.append(
+                RoleAssignmentBulkItemOut(
+                    id=str(uid),
+                    label=label,
+                    status="succeeded",
+                    reason=(
+                        f"Assigned {new_role.name}."
+                        if created
+                        else f"Already had {new_role.name}."
+                    ),
+                )
+            )
+
+        detail = f"Added {new_role.name} to {succeeded} user(s)."
+        if failed:
+            detail += f" {failed} failed."
+        return 200, RoleAssignmentBulkOut(
+            action=action,
+            processed_count=len(target_user_ids),
+            succeeded_count=succeeded,
+            failed_count=failed,
+            detail=detail,
+            results=results,
+        )
+
     if action == "change_role":
         user_ids = list(dict.fromkeys(payload.user_ids))
         if not assignment_ids and not user_ids:

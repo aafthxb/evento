@@ -324,15 +324,23 @@ export const authApi = {
   },
 
   async me(): Promise<Profile> {
-    return apiRequest<Profile>("/auth/me", { method: "GET", auth: true });
+    return apiRequest<Profile>("/auth/me", {
+      method: "GET",
+      auth: true,
+      cache: "no-store",
+    });
   },
 
   async updateMe(payload: ProfileUpdatePayload): Promise<Profile> {
-    return apiRequest<Profile>("/auth/me", {
+    const updated = await apiRequest<Profile>("/auth/me", {
       method: "PATCH",
       body: payload,
       auth: true,
+      cache: "no-store",
     });
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/certificates/me");
+    return updated;
   },
 
   async uploadAvatar(file: File): Promise<Profile> {
@@ -342,7 +350,10 @@ export const authApi = {
     }
     const formData = new FormData();
     formData.append("file", file);
-    return uploadMultipart<Profile>("/auth/me/avatar", formData);
+    const updated = await uploadMultipart<Profile>("/auth/me/avatar", formData);
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/certificates/me");
+    return updated;
   },
 
   async forgotPassword(email: string): Promise<{ detail: string }> {
@@ -397,7 +408,7 @@ export const communitiesApi = {
       () =>
         apiRequest<Community[]>(`/communities/${suffix}`, {
           method: "GET",
-          cache: swr?.force ? "no-store" : undefined,
+          cache: "no-store",
         }),
       swr
     );
@@ -406,6 +417,7 @@ export const communitiesApi = {
   async get(slugOrId: string): Promise<Community> {
     return apiRequest<Community>(`/communities/${encodeURIComponent(slugOrId)}`, {
       method: "GET",
+      cache: "no-store",
     });
   },
 
@@ -414,9 +426,10 @@ export const communitiesApi = {
       method: "POST",
       body: payload,
       auth: true,
+      cache: "no-store",
     });
     invalidateMemoryCache("/communities");
-    invalidateMemoryCache("/events/eligible-communities");
+    invalidateMemoryCache("/events");
     return created;
   },
 
@@ -425,10 +438,25 @@ export const communitiesApi = {
       method: "PATCH",
       body: payload,
       auth: true,
+      cache: "no-store",
     });
     invalidateMemoryCache("/communities");
-    invalidateMemoryCache("/events/eligible-communities");
+    invalidateMemoryCache("/events");
     return updated;
+  },
+
+  async delete(id: string): Promise<{ detail: string }> {
+    const res = await apiRequest<{ detail: string }>(
+      `/communities/${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+        auth: true,
+        cache: "no-store",
+      }
+    );
+    invalidateMemoryCache("/communities");
+    invalidateMemoryCache("/events");
+    return res;
   },
 
   async assignLeadership(
@@ -441,10 +469,11 @@ export const communitiesApi = {
         method: "POST",
         body: payload,
         auth: true,
+        cache: "no-store",
       }
     );
     invalidateMemoryCache("/communities");
-    invalidateMemoryCache("/events/eligible-communities");
+    invalidateMemoryCache("/events");
     return updated;
   },
 
@@ -453,6 +482,7 @@ export const communitiesApi = {
     return apiRequest<UserDirectoryEntry[]>(`/communities/directory/users${suffix}`, {
       method: "GET",
       auth: true,
+      cache: "no-store",
     });
   },
 };
@@ -554,7 +584,11 @@ export interface RoleAssignmentUpdatePayload {
   scope_id?: string | null;
 }
 
-export type RoleAssignmentBulkAction = "change_role" | "unassign" | "delete_accounts";
+export type RoleAssignmentBulkAction =
+  | "add_role"
+  | "change_role"
+  | "unassign"
+  | "delete_accounts";
 
 export interface RoleAssignmentBulkPayload {
   action: RoleAssignmentBulkAction;
@@ -1953,17 +1987,27 @@ export const adminLogsApi = {
 
 export const accountsApi = {
   async create(payload: AccountCreatePayload): Promise<AccountCreateResponse> {
-    return apiRequest<AccountCreateResponse>("/accounts/", {
+    const res = await apiRequest<AccountCreateResponse>("/accounts/", {
       method: "POST",
       body: payload,
       auth: true,
+      cache: "no-store",
     });
+    invalidateMemoryCache("/communities");
+    invalidateMemoryCache("/events");
+    return res;
   },
 
   async bulkImport(file: File): Promise<BulkImportResponse> {
     const formData = new FormData();
     formData.append("file", file);
-    return uploadMultipart<BulkImportResponse>("/accounts/bulk-import", formData);
+    const res = await uploadMultipart<BulkImportResponse>(
+      "/accounts/bulk-import",
+      formData
+    );
+    invalidateMemoryCache("/communities");
+    invalidateMemoryCache("/events");
+    return res;
   },
 
   async delete(userId: string): Promise<{ detail: string }> {

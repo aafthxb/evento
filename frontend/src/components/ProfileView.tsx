@@ -79,6 +79,7 @@ import {
   type Profile,
   type StudentRegistration,
 } from "@/lib/api";
+import { emitDataSync, useDataSync } from "@/lib/dataSync";
 
 interface DepartmentOption {
   id?: string;
@@ -147,7 +148,7 @@ export function ProfileSkeleton() {
 
 export function ProfileView() {
   const router = useRouter();
-  const { user, authLoading, setUser, logout } = useAuth();
+  const { user, authLoading, setUser, refreshUser, logout } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [departments, setDepartments] = useState<DepartmentOption[]>([
@@ -268,6 +269,54 @@ export function ProfileView() {
     };
   }, [authLoading, user]);
 
+  useDataSync(
+    ["auth", "users", "roles", "communities", "registrations"],
+    (event) => {
+      if (authLoading || !user) return;
+      if (event.source === "ProfileView" && !event.fromBroadcast) return;
+
+      if (event.topic === "communities") {
+        communitiesApi
+          .list({ kind: "department" }, { force: true })
+          .then((deptItems) => {
+            if (deptItems.length > 0) {
+              const mapped = deptItems.map((c) => ({
+                id: c.id,
+                name: c.name,
+                slug: c.slug,
+              }));
+              setDepartments(mapped);
+            }
+          })
+          .catch(() => undefined);
+        if (user.department_id && event.communityId === user.department_id) {
+          void refreshUser();
+        }
+        return;
+      }
+
+      if (event.topic === "registrations") {
+        Promise.all([
+          registrationsApi.myTickets(undefined, { force: true }).catch(() => null),
+          certificatesApi.myCertificates({ force: true }).catch(() => null),
+        ]).then(([nextTickets, nextCerts]) => {
+          if (nextTickets) setTickets(nextTickets);
+          if (nextCerts) setCertificates(nextCerts);
+        });
+        return;
+      }
+
+      if (
+        event.topic === "auth" ||
+        event.topic === "roles" ||
+        (event.topic === "users" && (!event.userId || event.userId === user.id))
+      ) {
+        void refreshUser();
+      }
+    },
+    { enabled: !authLoading && Boolean(user) }
+  );
+
   const attendedCount = useMemo(
     () =>
       tickets.filter(
@@ -355,6 +404,29 @@ export function ProfileView() {
         const updated = await authApi.uploadAvatar(prepared.file);
         setUser(updated);
         hydrateFromProfile(updated);
+        emitDataSync(["auth", "users"], {
+          source: "ProfileView",
+          action: "update",
+          userId: updated.id,
+          departmentId: updated.department_id,
+          departmentName: updated.department_name,
+          userPatch: {
+            fullName: updated.full_name,
+            email: updated.email,
+            phone: updated.phone,
+            avatarUrl: updated.avatar_url,
+            accountType: updated.account_type,
+            designation: updated.designation,
+            staffId: updated.staff_id,
+            programLevel: updated.program_level,
+            departmentId: updated.department_id,
+            departmentName: updated.department_name,
+            yearOfStudy: updated.year_of_study,
+            rollNumber: updated.roll_number,
+            academicLabel: updated.academic_label,
+            baseRole: updated.base_role,
+          },
+        });
         setSuccessMessage("Profile photo updated.");
       } catch (err) {
         setPhotoPreview(user.avatar_url || null);
@@ -425,6 +497,29 @@ export function ProfileView() {
       );
       setUser(updated);
       hydrateFromProfile(updated);
+      emitDataSync(["auth", "users"], {
+        source: "ProfileView",
+        action: "update",
+        userId: updated.id,
+        departmentId: updated.department_id,
+        departmentName: updated.department_name,
+        userPatch: {
+          fullName: updated.full_name,
+          email: updated.email,
+          phone: updated.phone,
+          avatarUrl: updated.avatar_url,
+          accountType: updated.account_type,
+          designation: updated.designation,
+          staffId: updated.staff_id,
+          programLevel: updated.program_level,
+          departmentId: updated.department_id,
+          departmentName: updated.department_name,
+          yearOfStudy: updated.year_of_study,
+          rollNumber: updated.roll_number,
+          academicLabel: updated.academic_label,
+          baseRole: updated.base_role,
+        },
+      });
       setSuccessMessage("Profile updated.");
       setIsEditing(false);
     } catch (err) {

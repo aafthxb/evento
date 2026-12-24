@@ -6,15 +6,138 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileTopBar } from "@/components/MobileTabBar";
 import { Sidebar } from "@/components/Sidebar";
+import {
+  STAFF_DESIGNATIONS,
+  YEAR_OPTIONS_BY_LEVEL,
+  type AccountType,
+  type ProgramLevel,
+  type StaffDesignation,
+} from "@/config/brand";
+import { getAccessToken, type Profile } from "@/lib/api";
+import { useDataSync, type DataSyncPayload } from "@/lib/dataSync";
 
 interface AppShellProps {
   children: ReactNode;
   hideMobileTopBar?: boolean;
 }
 
+function computeAcademicLabel(profile: Profile): string {
+  const dept = profile.department_name || "";
+  if (
+    profile.account_type === "staff" ||
+    ["teacher", "hod", "principal", "admin"].includes(profile.base_role)
+  ) {
+    const desigLabel = STAFF_DESIGNATIONS.find(
+      (d) => d.value === profile.designation
+    )?.label;
+    const roleLabel =
+      desigLabel ||
+      (profile.base_role
+        ? profile.base_role.charAt(0).toUpperCase() +
+          profile.base_role.slice(1).replace("_", " ")
+        : "Staff");
+    return [roleLabel, dept].filter(Boolean).join(" · ");
+  }
+  const level: ProgramLevel = profile.program_level === "PG" ? "PG" : "UG";
+  const yearLabel = profile.year_of_study
+    ? YEAR_OPTIONS_BY_LEVEL[level].find((opt) => opt.value === profile.year_of_study)
+        ?.label
+    : undefined;
+  return [profile.program_level, dept, yearLabel].filter(Boolean).join(" · ");
+}
+
 export function AppShell({ children, hideMobileTopBar = false }: AppShellProps) {
-  const { user, authLoading } = useAuth();
+  const { user, authLoading, setUser, refreshUser } = useAuth();
   const pathname = usePathname();
+
+  useDataSync(
+    ["auth", "users", "roles", "communities"],
+    (event: DataSyncPayload) => {
+      if (!user || !getAccessToken()) return;
+
+      // Same-tick optimistic update for the signed-in user's name/avatar/department label
+      if (
+        event.userId === user.id &&
+        (event.userPatch ||
+          event.departmentId !== undefined ||
+          event.departmentName !== undefined)
+      ) {
+        const up = event.userPatch;
+        const patched: Profile = {
+          ...user,
+          full_name: up?.fullName ?? user.full_name,
+          avatar_url: up?.avatarUrl !== undefined ? up.avatarUrl : user.avatar_url,
+          account_type: (up?.accountType as AccountType | undefined) ?? user.account_type,
+          designation:
+            up?.designation !== undefined
+              ? (up.designation as StaffDesignation | null)
+              : user.designation,
+          program_level:
+            up?.programLevel !== undefined
+              ? (up.programLevel as ProgramLevel | null)
+              : user.program_level,
+          year_of_study:
+            up?.yearOfStudy !== undefined ? up.yearOfStudy : user.year_of_study,
+          department_id:
+            up?.departmentId !== undefined
+              ? up.departmentId
+              : event.departmentId !== undefined
+                ? event.departmentId
+                : user.department_id,
+          department_name:
+            up?.departmentName !== undefined
+              ? up.departmentName
+              : event.departmentName !== undefined
+                ? event.departmentName
+                : user.department_name,
+          base_role: up?.baseRole ?? user.base_role,
+        };
+        patched.academic_label =
+          up?.academicLabel !== undefined
+            ? up.academicLabel
+            : computeAcademicLabel(patched);
+        setUser(patched);
+      } else if (
+        event.topic === "communities" &&
+        event.communityId &&
+        user.department_id === event.communityId
+      ) {
+        const patched: Profile = {
+          ...user,
+          department_id: event.deleted ? null : user.department_id,
+          department_name: event.deleted
+            ? ""
+            : (event.communityName ?? user.department_name),
+        };
+        patched.academic_label = computeAcademicLabel(patched);
+        setUser(patched);
+      }
+
+      const roleAffectsUser =
+        event.topic === "roles" &&
+        !(
+          event.userId &&
+          event.userId !== user.id &&
+          !event.userIds?.includes(user.id)
+        );
+      const communityAffectsUser =
+        event.topic === "communities" &&
+        (event.communityId === user.department_id ||
+          event.action === "delete" ||
+          event.action === "update");
+      const authOrSelfUserChanged =
+        (event.topic === "auth" ||
+          (event.topic === "users" &&
+            (!event.userId || event.userId === user.id))) &&
+        (Boolean(event.fromBroadcast) ||
+          (event.source !== "ProfileView" && event.source !== "AppShell"));
+
+      if (roleAffectsUser || communityAffectsUser || authOrSelfUserChanged) {
+        void refreshUser();
+      }
+    },
+    { enabled: Boolean(user) }
+  );
 
   return (
     <div className="relative min-h-screen w-full flex flex-col md:flex-row">

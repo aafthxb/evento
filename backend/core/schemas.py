@@ -380,7 +380,7 @@ class RoleAssignmentUpdateIn(Schema):
 
 
 class RoleAssignmentBulkIn(Schema):
-    action: Literal["change_role", "unassign", "delete_accounts"]
+    action: Literal["add_role", "change_role", "unassign", "delete_accounts"]
     assignment_ids: list[UUID] = Field(default_factory=list)
     user_ids: list[UUID] = Field(default_factory=list)
     role_id: UUID | None = None
@@ -396,7 +396,7 @@ class RoleAssignmentBulkItemOut(Schema):
 
 
 class RoleAssignmentBulkOut(Schema):
-    action: Literal["change_role", "unassign", "delete_accounts"]
+    action: Literal["add_role", "change_role", "unassign", "delete_accounts"]
     processed_count: int
     succeeded_count: int
     failed_count: int

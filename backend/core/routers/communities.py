@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
@@ -432,3 +433,66 @@ def assign_leadership(request, community_id: UUID, payload: CommunityLeadershipI
         },
     )
     return 200, _serialize_community(comm)
+
+
+@router.delete(
+    "/{slug_or_id}",
+    response={200: MessageOut, 404: MessageOut, 409: MessageOut},
+    auth=JWTAuth(),
+)
+@require_permission("communities.manage")
+def delete_community(request, slug_or_id: str):
+    """Delete a community when no events depend on it, cleaning up roles and profile links."""
+    comm = _resolve_community_by_slug_or_id(slug_or_id)
+    if comm is None:
+        return 404, {"detail": "Community not found."}
+
+    event_count = comm.events.count()
+    if event_count > 0:
+        return 409, {
+            "detail": (
+                f"Cannot delete '{comm.name}' because {event_count} "
+                f"event{'s are' if event_count != 1 else ' is'} linked to it. "
+                "Archive (deactivate) the community instead, or delete its events first."
+            )
+        }
+
+    comm_id = comm.id
+    comm_name = comm.name
+    comm_slug = comm.slug
+    comm_kind = comm.kind
+
+    try:
+        with transaction.atomic():
+            removed_roles_count, _ = UserRole.objects.filter(
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=comm.id,
+            ).delete()
+            detached_profiles_count = Profile.objects.filter(department=comm).update(
+                department=None,
+                department_name="",
+            )
+            comm.delete()
+    except ProtectedError:
+        return 409, {
+            "detail": (
+                f"Cannot delete '{comm_name}' because it is still referenced by "
+                "protected records. Archive it instead."
+            )
+        }
+
+    invalidate_public_communities_cache()
+    log_activity(
+        actor=request.auth,
+        action="community.delete",
+        target_type="community",
+        target_id=comm_id,
+        target_label=comm_name,
+        metadata={
+            "kind": comm_kind,
+            "slug": comm_slug,
+            "detached_profiles_count": detached_profiles_count,
+            "removed_role_assignments_count": removed_roles_count,
+        },
+    )
+    return 200, {"detail": f"Deleted community {comm_name}."}

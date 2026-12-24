@@ -157,14 +157,16 @@ export function swrFetch<T>(
   }
 
   const scopedKey = makeScopedKey(scopeAtStart, key);
-  const existing = inFlight.get(scopedKey) as Promise<T> | undefined;
-  if (existing) {
-    return existing;
+  if (!force) {
+    const existing = inFlight.get(scopedKey) as Promise<T> | undefined;
+    if (existing) {
+      return existing;
+    }
   }
 
   const promise = fetcher()
     .then((data) => {
-      if (getActiveAuthScope() === scopeAtStart) {
+      if (getActiveAuthScope() === scopeAtStart && inFlight.get(scopedKey) === promise) {
         cache.set(scopedKey, { data, updatedAt: Date.now() });
         onRevalidated?.(data);
       }

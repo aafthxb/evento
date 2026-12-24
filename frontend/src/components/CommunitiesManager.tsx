@@ -3,10 +3,12 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Building2,
   Pencil,
   Plus,
+  Trash2,
   Users,
 } from "lucide-react";
 
@@ -21,6 +23,7 @@ import {
   type Community,
   type CommunityKind,
 } from "@/lib/api";
+import { emitDataSync } from "@/lib/dataSync";
 import { invalidateMemoryCache } from "@/lib/memoryCache";
 import { canManageCommunities } from "@/lib/permissions";
 import { useCommunitiesDirectory } from "@/lib/useCommunitiesDirectory";
@@ -39,7 +42,7 @@ function slugifyCommunity(value: string): string {
 export function CommunitiesManager() {
   const router = useRouter();
   const { user, authLoading } = useAuth();
-  const { communities, loading, error, reload, upsertCommunity } =
+  const { communities, loading, error, reload, upsertCommunity, removeCommunity } =
     useCommunitiesDirectory();
 
   const [kindFilter, setKindFilter] = useState<"all" | CommunityKind>("all");
@@ -56,6 +59,8 @@ export function CommunitiesManager() {
   const [formDesc, setFormDesc] = useState("");
   const [formActive, setFormActive] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
   // Annual handover modal
@@ -109,6 +114,7 @@ export function CommunitiesManager() {
     setFormKind(defaultKind);
     setFormDesc("");
     setFormActive(true);
+    setConfirmingDelete(false);
     setModalError(null);
     setEditorOpen(true);
   };
@@ -120,12 +126,15 @@ export function CommunitiesManager() {
     setFormKind(comm.kind);
     setFormDesc(comm.description);
     setFormActive(comm.is_active);
+    setConfirmingDelete(false);
     setModalError(null);
     setEditorOpen(true);
   };
 
   const closeEditorModal = () => {
+    if (deleting) return;
     setEditorOpen(false);
+    setConfirmingDelete(false);
     setModalError(null);
   };
 
@@ -161,7 +170,16 @@ export function CommunitiesManager() {
       setNotice(editing ? `Updated ${saved.name}.` : `Created ${saved.name}.`);
       invalidateMemoryCache(CACHE_KEYS.communities("?active_only=false"));
       upsertCommunity(saved);
+      emitDataSync(["communities", "users", "roles", "auth", "events"], {
+        source: "CommunitiesManager",
+        action: editing ? "update" : "create",
+        communityId: saved.id,
+        communityName: saved.name,
+        departmentId: saved.kind === "department" ? saved.id : undefined,
+        departmentName: saved.kind === "department" ? saved.name : undefined,
+      });
       setEditorOpen(false);
+      setConfirmingDelete(false);
       setModalError(null);
       if (kindFilter !== "all" && kindFilter !== saved.kind) {
         setKindFilter(saved.kind);
@@ -175,6 +193,40 @@ export function CommunitiesManager() {
       setModalError(err instanceof ApiError ? err.message : "Failed to save community.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteCommunity = async () => {
+    if (!editing) return;
+    const target = editing;
+    setDeleting(true);
+    setModalError(null);
+    setNotice(null);
+    try {
+      const res = await communitiesApi.delete(target.id);
+      removeCommunity(target.id);
+      emitDataSync(["communities", "users", "roles", "auth", "events"], {
+        source: "CommunitiesManager",
+        action: "delete",
+        communityId: target.id,
+        communityName: target.name,
+        departmentId: target.kind === "department" ? target.id : undefined,
+        departmentName: "",
+        deleted: true,
+      });
+      setNotice(res.detail || `Deleted ${target.name}.`);
+      setEditorOpen(false);
+      setConfirmingDelete(false);
+      setEditing(null);
+      setModalError(null);
+      router.refresh();
+      await reload(true);
+    } catch (err) {
+      setModalError(
+        err instanceof ApiError ? err.message : "Failed to delete community."
+      );
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -198,6 +250,12 @@ export function CommunitiesManager() {
       });
       invalidateMemoryCache(CACHE_KEYS.communities("?active_only=false"));
       upsertCommunity(saved);
+      emitDataSync(["communities", "roles", "users", "auth"], {
+        source: "CommunitiesManager",
+        action: "update",
+        communityId: saved.id,
+        communityName: saved.name,
+      });
       setNotice(`Leadership handed over for ${saved.name}.`);
       setHandoverTarget(null);
       setHandoverError(null);
@@ -414,10 +472,81 @@ export function CommunitiesManager() {
       {/* Create / Edit Community Modal */}
       <AdminModal
         open={editorOpen}
-        title={editing ? "Edit Community" : "Add Community"}
+        title={
+          confirmingDelete
+            ? "Delete Community"
+            : editing
+              ? "Edit Community"
+              : "Add Community"
+        }
         closeLabel="Close modal"
         onClose={closeEditorModal}
       >
+        {confirmingDelete && editing ? (
+          <div className="flex flex-col gap-4">
+            <div className="p-3.5 rounded bg-status-danger-bg border border-status-danger/25 flex items-start gap-2.5 text-status-danger font-body text-body-sm">
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+              <span>
+                This permanently deletes the community. Scoped role assignments for this
+                community will be removed and member department references will be cleared.
+                Communities with linked events cannot be deleted — archive them instead.
+              </span>
+            </div>
+
+            <dl className="divide-y divide-border-footer rounded glass-subtle border border-border-subtle px-4 py-1 font-body text-body-sm">
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <dt className="text-on-surface-secondary">Name</dt>
+                <dd className="font-medium text-on-surface text-right">
+                  {editing.name}
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <dt className="text-on-surface-secondary">Slug</dt>
+                <dd className="font-mono text-mono-sm text-on-surface text-right">
+                  {editing.slug}
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <dt className="text-on-surface-secondary">Kind</dt>
+                <dd className="font-mono text-mono-sm text-on-surface text-right">
+                  {editing.kind}
+                </dd>
+              </div>
+            </dl>
+
+            {modalError && (
+              <div
+                role="alert"
+                className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/30 text-status-danger font-body text-body-sm"
+              >
+                {modalError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setConfirmingDelete(false);
+                  setModalError(null);
+                }}
+                className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary disabled:opacity-60"
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDeleteCommunity}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-status-danger text-white hover:opacity-90 font-label text-label-sm disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{deleting ? "Deleting..." : "Delete Community"}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={handleSaveCommunity} className="flex flex-col gap-3.5">
           <div className="flex flex-col gap-1">
             <label className="font-label text-label-sm text-on-surface">Name</label>
@@ -514,23 +643,44 @@ export function CommunitiesManager() {
               {modalError}
             </div>
           )}
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={closeEditorModal}
-              className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || !trimmedName || !effectiveSlug || hasConflict}
-              className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
-            >
-              {saving ? "Saving..." : "Save"}
-            </button>
+          <div
+            className={`flex items-center gap-2 pt-2 ${
+              editing ? "justify-between" : "justify-end"
+            }`}
+          >
+            {editing && (
+              <button
+                type="button"
+                disabled={saving || deleting}
+                onClick={() => {
+                  setModalError(null);
+                  setConfirmingDelete(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded glass-input border-status-danger/30 text-status-danger hover:bg-status-danger-bg hover:border-status-danger/50 font-label text-label-sm disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Delete</span>
+              </button>
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={closeEditorModal}
+                className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving || !trimmedName || !effectiveSlug || hasConflict}
+                className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+            </div>
           </div>
         </form>
+        )}
       </AdminModal>
 
       {/* Annual Handover Modal */}

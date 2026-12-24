@@ -50,6 +50,7 @@ import {
   type BulkImportResponse,
   type Community,
 } from "@/lib/api";
+import { emitDataSync, useDataSync } from "@/lib/dataSync";
 import { fileToDataUrl, prepareImageForUpload } from "@/lib/imageCompression";
 import {
   canCreateAccounts,
@@ -180,6 +181,16 @@ export function AccountProvisioningPanel() {
       active = false;
     };
   }, []);
+
+  useDataSync("communities", () => {
+    communitiesApi
+      .list({ kind: "department" }, { force: true })
+      .then((items: Community[]) => {
+        if (items.length === 0) return;
+        setDepartments(items.map((c) => ({ id: c.id, name: c.name, slug: c.slug })));
+      })
+      .catch(() => undefined);
+  });
 
   const scopedDepartments = useMemo(() => {
     if (!isDepartmentScoped) return departments;
@@ -379,6 +390,29 @@ export function AccountProvisioningPanel() {
 
       const res = await accountsApi.create(payload);
       setCreatedResult(res);
+      emitDataSync(["users", "roles"], {
+        source: "AccountProvisioningPanel",
+        action: "create",
+        userId: res.user.id,
+        departmentId: res.user.department_id,
+        departmentName: res.user.department_name,
+        userPatch: {
+          fullName: res.user.full_name,
+          email: res.user.email,
+          phone: res.user.phone,
+          avatarUrl: res.user.avatar_url,
+          accountType: res.user.account_type,
+          designation: res.user.designation,
+          staffId: res.user.staff_id,
+          programLevel: res.user.program_level,
+          departmentId: res.user.department_id,
+          departmentName: res.user.department_name,
+          yearOfStudy: res.user.year_of_study,
+          rollNumber: res.user.roll_number,
+          academicLabel: res.user.academic_label,
+          baseRole: res.user.base_role,
+        },
+      });
       // Reset identity fields for rapid sequential provisioning
       setFullName("");
       setEmail("");
@@ -433,6 +467,12 @@ export function AccountProvisioningPanel() {
     try {
       const res = await accountsApi.bulkImport(csvFile);
       setBulkResult(res);
+      if (res.created_count > 0) {
+        emitDataSync(["users", "roles"], {
+          source: "AccountProvisioningPanel",
+          action: "bulk",
+        });
+      }
     } catch (err) {
       setBulkError(
         err instanceof ApiError

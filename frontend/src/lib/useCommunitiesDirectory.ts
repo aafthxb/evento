@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CACHE_KEYS, communitiesApi, type Community } from "@/lib/api";
+import { useDataSync } from "@/lib/dataSync";
 import { readMemoryCache, writeMemoryCache } from "@/lib/memoryCache";
 
 export interface UseCommunitiesDirectoryOptions {
@@ -42,6 +43,15 @@ export function useCommunitiesDirectory(
     });
   }, []);
 
+  const removeCommunity = useCallback((id: string) => {
+    setCommunities((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      hasDataRef.current = true;
+      writeMemoryCache(COMMUNITIES_CACHE_KEY, next);
+      return next;
+    });
+  }, []);
+
   const reload = useCallback(async (force = false) => {
     const cached = !force ? readMemoryCache<Community[]>(COMMUNITIES_CACHE_KEY) : null;
     if (cached) {
@@ -71,6 +81,16 @@ export function useCommunitiesDirectory(
     void reload(false);
   }, [enabled, reload]);
 
+  useDataSync(
+    "communities",
+    (event) => {
+      if (!enabled) return;
+      if (event.source === "CommunitiesManager" && !event.fromBroadcast) return;
+      void reload(true);
+    },
+    { enabled }
+  );
+
   return {
     communities,
     loading,
@@ -78,5 +98,6 @@ export function useCommunitiesDirectory(
     setError,
     reload,
     upsertCommunity,
+    removeCommunity,
   };
 }

@@ -1,6 +1,7 @@
 """Unit and API tests for models, RBAC/event scoping, auth, and communities."""
 from datetime import timedelta
 import json
+import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -13,6 +14,7 @@ from config.permissions import (
 )
 from core.models import (
     AttendanceMode,
+    AuditLog,
     BaseRole,
     CollaboratorRole,
     Community,
@@ -5108,6 +5110,187 @@ class CommunityUniquenessTests(TestCase):
         self.assertEqual(body["description"], "Updated department description")
 
 
+class CommunityDeletionTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.bca = Community.objects.get(slug="bca")
+        self.dept = Community.objects.create(
+            name="Disposable Department",
+            slug="disposable-department",
+            kind=CommunityKind.DEPARTMENT,
+        )
+        self.club = Community.objects.create(
+            name="Disposable Club",
+            slug="disposable-club",
+            kind=CommunityKind.CLUB,
+        )
+        self.teacher_role = Role.objects.get(slug="teacher")
+        self.hod_role = Role.objects.get(slug="hod")
+        self.principal_role = Role.objects.get(slug="principal")
+        self.student_role = Role.objects.get(slug="student")
+
+        self.admin = Profile.objects.create_superuser(
+            email="comm.del.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Comm Delete Admin",
+        )
+        self.principal = Profile.objects.create_user(
+            email="comm.del.principal@example.com",
+            password="StrongPassword123!",
+            full_name="Comm Delete Principal",
+            account_type="staff",
+            designation="principal",
+            base_role=BaseRole.PRINCIPAL,
+        )
+        UserRole.objects.create(
+            user=self.principal,
+            role=self.principal_role,
+            scope_type=ScopeType.GLOBAL,
+        )
+        self.hod = Profile.objects.create_user(
+            email="comm.del.hod@example.com",
+            password="StrongPassword123!",
+            full_name="Comm Delete HOD",
+            account_type="staff",
+            designation="hod",
+            base_role=BaseRole.HOD,
+            department=self.dept,
+        )
+        self.hod_scoped_role = UserRole.objects.create(
+            user=self.hod,
+            role=self.hod_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.dept.id,
+        )
+        self.hod_global_role = UserRole.objects.create(
+            user=self.hod,
+            role=self.student_role,
+            scope_type=ScopeType.GLOBAL,
+        )
+        self.teacher = Profile.objects.create_user(
+            email="comm.del.teacher@example.com",
+            password="StrongPassword123!",
+            full_name="Comm Delete Teacher",
+            account_type="staff",
+            designation="teacher",
+            base_role=BaseRole.TEACHER,
+            department=self.dept,
+        )
+        self.student = Profile.objects.create_user(
+            email="comm.del.student@example.com",
+            password="StrongPassword123!",
+            full_name="Comm Delete Student",
+            base_role=BaseRole.STUDENT,
+            department=self.dept,
+        )
+        self.teacher_scoped_role = UserRole.objects.create(
+            user=self.teacher,
+            role=self.teacher_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.dept.id,
+        )
+
+        self.admin_hdr = self._auth_header("comm.del.admin@example.com")
+        self.principal_hdr = self._auth_header("comm.del.principal@example.com")
+        self.hod_hdr = self._auth_header("comm.del.hod@example.com")
+        self.teacher_hdr = self._auth_header("comm.del.teacher@example.com")
+        self.student_hdr = self._auth_header("comm.del.student@example.com")
+
+    def _auth_header(self, email: str, password: str = "StrongPassword123!") -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return {"HTTP_AUTHORIZATION": f"Bearer {res.json()['access']}"}
+
+    def test_delete_community_auth_and_permissions(self):
+        unauth = self.client.delete(f"/api/communities/{self.club.id}")
+        self.assertEqual(unauth.status_code, 401, unauth.content)
+
+        for hdr in (self.student_hdr, self.teacher_hdr, self.hod_hdr):
+            forbidden = self.client.delete(f"/api/communities/{self.club.id}", **hdr)
+            self.assertEqual(forbidden.status_code, 403, forbidden.content)
+            self.assertTrue(Community.objects.filter(id=self.club.id).exists())
+
+        missing = self.client.delete(
+            f"/api/communities/{uuid.uuid4()}",
+            **self.admin_hdr,
+        )
+        self.assertEqual(missing.status_code, 404, missing.content)
+
+    def test_admin_and_principal_can_delete_community_and_cleanup_links(self):
+        # Admin deletes department with linked profiles and community-scoped role assignments
+        res = self.client.delete(
+            f"/api/communities/{self.dept.id}",
+            **self.admin_hdr,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(Community.objects.filter(id=self.dept.id).exists())
+
+        # Linked profiles survive with cleared department FK and denormalized name
+        for profile in (self.hod, self.teacher, self.student):
+            profile.refresh_from_db()
+            self.assertIsNone(profile.department_id)
+            self.assertEqual(profile.department_name, "")
+
+        # Community-scoped roles for deleted department are removed; global role remains
+        self.assertFalse(UserRole.objects.filter(id=self.hod_scoped_role.id).exists())
+        self.assertFalse(UserRole.objects.filter(id=self.teacher_scoped_role.id).exists())
+        self.assertTrue(UserRole.objects.filter(id=self.hod_global_role.id).exists())
+
+        # Audit log recorded
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="community.delete",
+                target_type="community",
+                target_id=str(self.dept.id),
+                target_label="Disposable Department",
+            ).exists()
+        )
+
+        # Public list no longer includes deleted community
+        list_res = self.client.get("/api/communities/?active_only=false")
+        self.assertEqual(list_res.status_code, 200, list_res.content)
+        listed_ids = {c["id"] for c in list_res.json()}
+        self.assertNotIn(str(self.dept.id), listed_ids)
+
+        # Principal (communities.manage) can also delete an unlinked club
+        club_res = self.client.delete(
+            f"/api/communities/{self.club.id}",
+            **self.principal_hdr,
+        )
+        self.assertEqual(club_res.status_code, 200, club_res.content)
+        self.assertFalse(Community.objects.filter(id=self.club.id).exists())
+
+    def test_delete_community_with_linked_events_returns_409_and_preserves_data(self):
+        now = timezone.now()
+        Event.objects.create(
+            slug="protected-community-event",
+            title="Protected Community Event",
+            start_at=now + timedelta(days=2),
+            end_at=now + timedelta(days=2, hours=2),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            created_by=self.admin,
+        )
+        res = self.client.delete(
+            f"/api/communities/{self.dept.id}",
+            **self.admin_hdr,
+        )
+        self.assertEqual(res.status_code, 409, res.content)
+        self.assertIn("event", res.json()["detail"].lower())
+
+        # Everything stays intact
+        self.assertTrue(Community.objects.filter(id=self.dept.id).exists())
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.department_id, self.dept.id)
+        self.assertTrue(UserRole.objects.filter(id=self.teacher_scoped_role.id).exists())
+
+
 class RoleAssignmentAndAccountDeletionTests(TestCase):
     """Tests for single/bulk role edits, unassignments, and safe account deletion."""
 
@@ -5713,3 +5896,65 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         call_command("backfill_missing_user_roles", stdout=second_out)
         self.assertEqual(UserRole.objects.count(), count_after_first)
         self.assertIn("already have at least one role", second_out.getvalue())
+
+    def test_bulk_add_role_stacks_without_removing_existing_roles(self):
+        unassigned = Profile.objects.create_user(
+            email="bulk.add.unassigned@example.com",
+            password="StrongPassword123!",
+            full_name="Bulk Add Unassigned",
+            base_role=BaseRole.STUDENT,
+            department=self.bca,
+        )
+        res = self.client.post(
+            "/api/roles/assignments/bulk",
+            data=json.dumps(
+                {
+                    "action": "add_role",
+                    "user_ids": [str(self.user_a.id), str(unassigned.id)],
+                    "role_id": str(self.student_role.id),
+                    "scope_type": "community",
+                    "scope_id": str(self.bca.id),
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertEqual(body["action"], "add_role")
+        self.assertEqual(body["processed_count"], 2)
+        self.assertEqual(body["succeeded_count"], 2)
+        self.assertEqual(body["failed_count"], 0)
+        # Existing teacher assignment on user_a is preserved alongside the new student assignment
+        self.assertTrue(UserRole.objects.filter(id=self.assign_a.id).exists())
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=self.user_a,
+                role=self.student_role,
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.bca.id,
+            ).exists()
+        )
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=unassigned,
+                role=self.student_role,
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.bca.id,
+            ).exists()
+        )
+        # Backwards compatibility: PATCH /api/roles/assignments/{id} still works
+        patch_res = self.client.patch(
+            f"/api/roles/assignments/{self.assign_b.id}",
+            data=json.dumps(
+                {
+                    "role_id": str(self.hod_role.id),
+                    "scope_type": "community",
+                    "scope_id": str(self.commerce.id),
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(patch_res.status_code, 200, patch_res.content)
+        self.assertEqual(patch_res.json()["role_slug"], "hod")

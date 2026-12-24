@@ -49,6 +49,7 @@ import {
   type EventSummary,
   type RegistrationStatus,
 } from "@/lib/api";
+import { emitDataSync, useDataSync, type DataSyncPayload } from "@/lib/dataSync";
 
 type GuestStatusFilter =
   | "all"
@@ -63,6 +64,7 @@ type YearFilter = "all" | "1" | "2" | "3" | "4";
 
 export interface GuestRecord {
   id: string;
+  student_id?: string;
   event_id: string;
   event_slug: string;
   event_title: string;
@@ -410,6 +412,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
   const [addingGuest, setAddingGuest] = useState(false);
   const lookupSeqRef = useRef(0);
   const lastLookedUpKeyRef = useRef<string>("");
+  const loadGuestsSeqRef = useRef(0);
 
   const resetAddGuestModal = useCallback(() => {
     lookupSeqRef.current += 1;
@@ -557,11 +560,11 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadGuests() {
-      setLoading(true);
+  const loadGuests = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const seq = ++loadGuestsSeqRef.current;
+      const silent = Boolean(options?.silent);
+      if (!silent) setLoading(true);
       const token = getAccessToken();
 
       if (event) {
@@ -576,10 +579,10 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
         setNewEventId(event.id);
 
         if (!token) {
-          if (!active) return;
+          if (loadGuestsSeqRef.current !== seq) return;
           setGuests([]);
           setUsingFallback(false);
-          setLoading(false);
+          if (!silent) setLoading(false);
           return;
         }
 
@@ -588,7 +591,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
             registrationsApi.verificationQueue(event.id).catch(() => null),
             attendanceApi.roster(event.id).catch(() => null),
           ]);
-          if (!active) return;
+          if (loadGuestsSeqRef.current !== seq) return;
 
           const resolvedMode: AttendanceMode =
             rosterRes?.attendance_mode || event.attendance_mode || "single";
@@ -601,6 +604,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
             const parsed = parseAcademicLabel(reg.student_academic_label);
             return {
               id: reg.id,
+              student_id: reg.student_id,
               event_id: event.id,
               event_slug: event.slug,
               event_title: event.title,
@@ -631,35 +635,38 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           setGuests(mapped);
           setUsingFallback(false);
         } catch {
-          if (!active) return;
-          setGuests([]);
+          if (loadGuestsSeqRef.current !== seq) return;
+          if (!silent) setGuests([]);
           setUsingFallback(false);
         } finally {
-          if (active) setLoading(false);
+          if (loadGuestsSeqRef.current === seq && !silent) setLoading(false);
         }
         return;
       }
 
       if (!token) {
-        if (!active) return;
+        if (loadGuestsSeqRef.current !== seq) return;
         setEvents(FALLBACK_EVENTS);
         setGuests(FALLBACK_GUESTS);
         setNewEventId(FALLBACK_EVENTS[0].id);
         setUsingFallback(true);
-        setLoading(false);
+        if (!silent) setLoading(false);
         return;
       }
 
       try {
-        const managed: EventSummary[] = await eventsApi.listManaged();
-        if (!active) return;
+        const managed: EventSummary[] = await eventsApi.listManaged(
+          undefined,
+          silent ? { force: true } : undefined
+        );
+        if (loadGuestsSeqRef.current !== seq) return;
 
         if (managed.length === 0) {
           setEvents(FALLBACK_EVENTS);
           setGuests(FALLBACK_GUESTS);
           setNewEventId(FALLBACK_EVENTS[0].id);
           setUsingFallback(true);
-          setLoading(false);
+          if (!silent) setLoading(false);
           return;
         }
 
@@ -670,7 +677,9 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           attendance_mode: "single" as AttendanceMode,
         }));
         setEvents(eventMeta);
-        setNewEventId(eventMeta[0].id);
+        setNewEventId((prev) =>
+          eventMeta.some((e) => e.id === prev) ? prev : eventMeta[0].id
+        );
 
         // Fetch verification queue + attendance roster for up to 8 managed events in parallel
         const targetEvents = managed.slice(0, 8);
@@ -691,6 +700,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
               const parsed = parseAcademicLabel(reg.student_academic_label);
               return {
                 id: reg.id,
+                student_id: reg.student_id,
                 event_id: ev.id,
                 event_slug: ev.slug,
                 event_title: ev.title,
@@ -722,7 +732,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           })
         );
 
-        if (!active) return;
+        if (loadGuestsSeqRef.current !== seq) return;
         const merged = perEventResults.flat();
         if (merged.length === 0) {
           setGuests(FALLBACK_GUESTS);
@@ -734,21 +744,80 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           setUsingFallback(false);
         }
       } catch {
-        if (!active) return;
-        setEvents(FALLBACK_EVENTS);
-        setGuests(FALLBACK_GUESTS);
-        setNewEventId(FALLBACK_EVENTS[0].id);
-        setUsingFallback(true);
+        if (loadGuestsSeqRef.current !== seq) return;
+        if (!silent) {
+          setEvents(FALLBACK_EVENTS);
+          setGuests(FALLBACK_GUESTS);
+          setNewEventId(FALLBACK_EVENTS[0].id);
+          setUsingFallback(true);
+        }
       } finally {
-        if (active) setLoading(false);
+        if (loadGuestsSeqRef.current === seq && !silent) setLoading(false);
+      }
+    },
+    [event]
+  );
+
+  useEffect(() => {
+    void loadGuests();
+    return () => {
+      loadGuestsSeqRef.current += 1;
+    };
+  }, [loadGuests]);
+
+  useDataSync(
+    ["users", "communities", "registrations", "events"],
+    (syncEvent: DataSyncPayload) => {
+      if (syncEvent.topic === "users") {
+        if (syncEvent.userId && syncEvent.deleted) {
+          setGuests((prev) => prev.filter((g) => g.student_id !== syncEvent.userId));
+          setActiveGuest((prev) =>
+            prev && prev.student_id === syncEvent.userId ? null : prev
+          );
+        } else if (syncEvent.userId || syncEvent.userPatch?.email) {
+          const up = syncEvent.userPatch;
+          const targetEmail = up?.email?.trim().toLowerCase();
+          const patchGuest = (g: GuestRecord): GuestRecord => {
+            const matchesId = Boolean(syncEvent.userId && g.student_id === syncEvent.userId);
+            const matchesEmail = Boolean(
+              targetEmail && g.student_email.trim().toLowerCase() === targetEmail
+            );
+            if (!matchesId && !matchesEmail) return g;
+            const nextDept =
+              up?.departmentName ?? syncEvent.departmentName ?? g.department_name;
+            const nextLevel =
+              up?.programLevel !== undefined
+                ? ((up.programLevel as ProgramLevel | null) ?? null)
+                : g.program_level;
+            const nextYear =
+              up?.yearOfStudy !== undefined ? up.yearOfStudy : g.year_of_study;
+            return {
+              ...g,
+              student_name: up?.fullName ?? g.student_name,
+              student_phone: up?.phone ?? g.student_phone,
+              student_roll_number:
+                up?.rollNumber !== undefined ? up.rollNumber : g.student_roll_number,
+              department_name: nextDept,
+              program_level: nextLevel,
+              year_of_study: nextYear,
+              academic_label:
+                up?.academicLabel ?? formatAcademicLabel(nextDept, nextLevel, nextYear),
+            };
+          };
+          setGuests((prev) => prev.map(patchGuest));
+          setActiveGuest((prev) => (prev ? patchGuest(prev) : prev));
+        }
+      }
+
+      if (
+        (syncEvent.source !== "GuestsPanel" || syncEvent.fromBroadcast) &&
+        !usingFallback &&
+        getAccessToken()
+      ) {
+        void loadGuests({ silent: true });
       }
     }
-
-    loadGuests();
-    return () => {
-      active = false;
-    };
-  }, [event]);
+  );
 
   // Scoped by selected event first for summary stats
   const eventScopedGuests = useMemo(() => {
@@ -832,6 +901,12 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           status: updated.status,
           qr_token: updated.qr_token,
         });
+        emitDataSync("registrations", {
+          source: "GuestsPanel",
+          action: "update",
+          eventId: guest.event_id,
+          registrationId: guest.id,
+        });
         showToast("success", `${guest.student_name} approved.`);
         return;
       } catch (err) {
@@ -856,6 +931,12 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           guest.status === "payment_pending" ? "reject_payment" : "reject_waitlist"
         );
         updateGuestLocal(guest.id, { status: updated.status });
+        emitDataSync("registrations", {
+          source: "GuestsPanel",
+          action: "update",
+          eventId: guest.event_id,
+          registrationId: guest.id,
+        });
         showToast("info", `${guest.student_name} marked as cancelled.`);
         return;
       } catch (err) {
@@ -879,6 +960,13 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
     if (!guest.is_mock && getAccessToken()) {
       try {
         await registrationsApi.remove(guest.event_id, guest.id);
+        emitDataSync("registrations", {
+          source: "GuestsPanel",
+          action: "delete",
+          eventId: guest.event_id,
+          registrationId: guest.id,
+          deleted: true,
+        });
       } catch (err) {
         showToast(
           "error",
@@ -910,6 +998,12 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           status: res.status,
           morning_scanned_at: res.morning_scanned_at,
           afternoon_scanned_at: res.afternoon_scanned_at,
+        });
+        emitDataSync("registrations", {
+          source: "GuestsPanel",
+          action: "update",
+          eventId: guest.event_id,
+          registrationId: guest.id,
         });
         showToast("success", res.message || `Checked in ${guest.student_name}.`);
         return;
@@ -1042,6 +1136,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
         const parsed = parseAcademicLabel(reg.student_academic_label);
         const added: GuestRecord = {
           id: reg.id,
+          student_id: reg.student_id,
           event_id: reg.event_id,
           event_slug: reg.event_slug,
           event_title: reg.event_title,
@@ -1073,6 +1168,12 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           created_at: reg.created_at,
         };
         setGuests((prev) => [added, ...prev.filter((g) => g.id !== added.id)]);
+        emitDataSync("registrations", {
+          source: "GuestsPanel",
+          action: "create",
+          eventId: added.event_id,
+          registrationId: added.id,
+        });
         closeAddGuestModal();
         showToast("success", `Added ${added.student_name} to ${targetEv.title}.`);
       } catch (err) {
