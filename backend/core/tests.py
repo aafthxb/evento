@@ -2856,7 +2856,7 @@ class EventoBackendTests(TestCase):
 
         admin_role = Role.objects.get(slug="admin")
         self.assertEqual(admin_role.name, "Admin")
-        self.assertEqual(Role.objects.get(slug="community_lead").name, "Community Lead")
+        self.assertEqual(Role.objects.get(slug="community_lead").name, "Club Lead")
 
         # Legacy super_admin slug is recognized for full access
         legacy_role = Role.objects.create(
@@ -2906,37 +2906,36 @@ class EventoBackendTests(TestCase):
         now = timezone.now()
 
         # Cannot assign community_lead globally or to a department
-        self.assertEqual(
-            self.client.post(
-                "/api/roles/assignments",
-                data=json.dumps(
-                    {
-                        "role_id": str(lead_role.id),
-                        "user_email": self.student_a.email,
-                        "scope_type": "global",
-                    }
-                ),
-                content_type="application/json",
-                HTTP_AUTHORIZATION=f"Bearer {admin_token}",
-            ).status_code,
-            400,
+        global_resp = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(lead_role.id),
+                    "user_email": self.student_a.email,
+                    "scope_type": "global",
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
         )
-        self.assertEqual(
-            self.client.post(
-                "/api/roles/assignments",
-                data=json.dumps(
-                    {
-                        "role_id": str(lead_role.id),
-                        "user_email": self.student_a.email,
-                        "scope_type": "community",
-                        "scope_id": str(self.bca.id),
-                    }
-                ),
-                content_type="application/json",
-                HTTP_AUTHORIZATION=f"Bearer {admin_token}",
-            ).status_code,
-            400,
+        self.assertEqual(global_resp.status_code, 400)
+        self.assertIn("Club Lead", global_resp.json()["detail"])
+
+        dept_resp = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(lead_role.id),
+                    "user_email": self.student_a.email,
+                    "scope_type": "community",
+                    "scope_id": str(self.bca.id),
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
         )
+        self.assertEqual(dept_resp.status_code, 400)
+        self.assertIn("Club Lead", dept_resp.json()["detail"])
 
         # Assign community_lead stacked with Student on club (mulearn)
         assign_club_lead = self.client.post(
@@ -5958,3 +5957,49 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         )
         self.assertEqual(patch_res.status_code, 200, patch_res.content)
         self.assertEqual(patch_res.json()["role_slug"], "hod")
+
+    def test_rename_community_lead_migration_and_seed_idempotent(self):
+        import importlib
+        from django.apps import apps as django_apps
+
+        migration_mod = importlib.import_module(
+            "core.migrations.0011_rename_community_lead_to_club_lead"
+        )
+        lead_role = Role.objects.get(slug="community_lead")
+        assignment = UserRole.objects.create(
+            user=self.user_a,
+            role=lead_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.club.id,
+        )
+        # Simulate legacy display name
+        Role.objects.filter(pk=lead_role.pk).update(name="Community Lead")
+        self.assertEqual(Role.objects.get(slug="community_lead").name, "Community Lead")
+
+        # Run migration function twice (idempotent)
+        migration_mod.rename_community_lead_to_club_lead(django_apps, None)
+        migration_mod.rename_community_lead_to_club_lead(django_apps, None)
+        lead_role.refresh_from_db()
+        self.assertEqual(lead_role.name, "Club Lead")
+        self.assertEqual(lead_role.slug, "community_lead")
+        self.assertTrue(
+            UserRole.objects.filter(
+                id=assignment.id,
+                role__slug="community_lead",
+                scope_id=self.club.id,
+            ).exists()
+        )
+
+        # Reset and verify seed_builtin_roles also renames cleanly and preserves assignments
+        Role.objects.filter(pk=lead_role.pk).update(name="Community Lead")
+        seed_builtin_roles()
+        lead_role.refresh_from_db()
+        self.assertEqual(lead_role.name, "Club Lead")
+        self.assertEqual(lead_role.slug, "community_lead")
+        self.assertTrue(
+            UserRole.objects.filter(
+                id=assignment.id,
+                role__slug="community_lead",
+                scope_id=self.club.id,
+            ).exists()
+        )

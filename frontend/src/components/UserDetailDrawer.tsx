@@ -116,7 +116,6 @@ export function UserDetailDrawer({
   isAdminUser,
   canModifyAssignment,
   canAddUserRole,
-  modifiableAssignments,
   revokingAssignmentId,
   suspendClose,
   feedbackError,
@@ -129,7 +128,6 @@ export function UserDetailDrawer({
 }: UserDetailDrawerProps) {
   const [mounted, setMounted] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
-  const [showRemovePicker, setShowRemovePicker] = useState(false);
   const [localPatch, setLocalPatch] = useState<Partial<GroupedUser> | null>(null);
 
   const open = Boolean(user);
@@ -223,14 +221,7 @@ export function UserDetailDrawer({
 
   useEffect(() => {
     setImgFailed(false);
-    setShowRemovePicker(false);
   }, [displayUser?.userId, displayUser?.avatarUrl]);
-
-  useEffect(() => {
-    if (modifiableAssignments.length <= 1) {
-      setShowRemovePicker(false);
-    }
-  }, [modifiableAssignments.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -257,8 +248,7 @@ export function UserDetailDrawer({
   const accountTypeLabel = formatAccountTypeLabel(displayUser.accountType);
   const designationLabel = formatDesignationLabel(displayUser.designation);
   const initials = getUserInitials(displayUser.fullName, displayUser.email);
-  const canRemoveAny = displayUser.hasRole && modifiableAssignments.length > 0;
-  const showFooterActions = canAddUserRole || canRemoveAny || isAdminUser;
+  const showFooterActions = canAddUserRole || isAdminUser;
 
   return createPortal(
     <div
@@ -539,49 +529,7 @@ export function UserDetailDrawer({
 
         {/* Sticky Footer Actions */}
         {showFooterActions && (
-          <div className="px-5 py-4 border-t border-border-subtle/80 bg-surface/65 flex flex-col gap-3 shrink-0">
-            {showRemovePicker && modifiableAssignments.length > 1 && (
-              <div className="p-3 rounded-md glass-subtle border border-border-subtle flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-label text-label-sm text-on-surface">
-                    Select role assignment to remove
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowRemovePicker(false)}
-                    className="font-label text-[11px] text-primary hover:underline"
-                  >
-                    Cancel
-                  </button>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  {modifiableAssignments.map((assignment) => {
-                    const isRevokingThis =
-                      Boolean(assignment.id) && revokingAssignmentId === assignment.id;
-                    return (
-                      <div
-                        key={assignment.id ?? assignment.role_id}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-surface/85 border border-border-subtle"
-                      >
-                        <span className="font-body text-[12px] text-on-surface truncate">
-                          {assignment.role_name} · {formatScopeLabel(assignment)}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isRevokingThis || revokingAssignmentId !== null}
-                          onClick={() => onRevokeAssignment(assignment)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded glass-input font-label text-[11px] text-on-surface-secondary hover:border-primary hover:text-primary shrink-0 disabled:opacity-50"
-                        >
-                          <UserMinus className="w-3 h-3" aria-hidden="true" />
-                          <span>{isRevokingThis ? "Removing…" : "Remove"}</span>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
+          <div className="px-5 py-4 border-t border-border-subtle/80 bg-surface/65 shrink-0">
             <div className="flex flex-wrap items-center gap-2">
               {canAddUserRole && (
                 <button
@@ -593,32 +541,7 @@ export function UserDetailDrawer({
                   <span>Add Role</span>
                 </button>
               )}
-              {canRemoveAny && (
-                <button
-                  type="button"
-                  disabled={revokingAssignmentId !== null}
-                  onClick={() => {
-                    if (modifiableAssignments.length === 1) {
-                      onRevokeAssignment(modifiableAssignments[0]);
-                    } else {
-                      setShowRemovePicker((prev) => !prev);
-                    }
-                  }}
-                  className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:border-primary hover:text-primary disabled:opacity-50"
-                >
-                  <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    {modifiableAssignments.length === 1 &&
-                    revokingAssignmentId === modifiableAssignments[0].id
-                      ? "Removing…"
-                      : "Remove Role"}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {isAdminUser && (
-              <div className="flex flex-col gap-1">
+              {isAdminUser && (
                 <button
                   type="button"
                   disabled={isSelf}
@@ -628,18 +551,13 @@ export function UserDetailDrawer({
                       : `Delete account ${displayUser.email}`
                   }
                   onClick={() => onDeleteAccount(displayUser)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40 disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <UserX className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Delete Account</span>
                 </button>
-                {isSelf && (
-                  <p className="text-center font-body text-[11px] text-on-surface-muted">
-                    Disabled for your signed-in account (You).
-                  </p>
-                )}
-              </div>
-            )}
+              )}
+            </div>
           </div>
         )}
       </div>

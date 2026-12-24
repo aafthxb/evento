@@ -273,13 +273,13 @@ def _validate_target_role_and_scope(
         if disallowed:
             return 403, f"Cannot assign a role containing permissions you do not possess: {', '.join(sorted(disallowed))}."
 
-    # Community Lead is strictly valid for club communities only (all actors).
+    # Club Lead is strictly valid for club communities only (all actors).
     if role.slug == "community_lead" and (
         scope_type != ScopeType.COMMUNITY
         or comm is None
         or comm.kind != CommunityKind.CLUB
     ):
-        return 400, "Community Lead role can only be assigned to club communities."
+        return 400, "Club Lead role can only be assigned to club communities."
     return None
 
 

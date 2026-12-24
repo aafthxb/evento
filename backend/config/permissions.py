@@ -65,7 +65,7 @@ BUILTIN_ROLES: dict[str, dict] = {
         "permissions": frozenset({"event.create_proposal"}),
     },
     "community_lead": {
-        "name": "Community Lead",
+        "name": "Club Lead",
         "rank": 20,
         "permissions": frozenset(
             {
@@ -584,7 +584,7 @@ def can_create_event_for_community(user, community: Community) -> bool:
       `event.create_community` (excluding dept-scoped teacher/hod), OR
     - Department HOD / Teacher for their respective department(s), OR
     - Community coordinator (Teacher in Charge) for the community, OR
-    - Community Lead for an assigned CLUB (`kind == "club"` only), OR
+    - Club Lead for an assigned CLUB (`kind == "club"` only), OR
     - Holds a community-scoped UserRole granting event creation/editing on `community`, OR
     - A member whose profile department matches an active department community.
     """
@@ -617,7 +617,7 @@ def can_create_event_for_community(user, community: Community) -> bool:
         scope_id=community.id,
     ).select_related("role")
     for assignment in assignments:
-        # Community Lead is strictly valid for clubs only
+        # Club Lead is strictly valid for clubs only
         if assignment.role.slug == "community_lead" and community.kind != CommunityKind.CLUB:
             continue
         role_perms = _resolve_role_permissions(assignment.role)
@@ -958,7 +958,7 @@ def has_event_permission(user, event_or_id, permission: str) -> bool:
     7. Pre-assigned reviewer (`event.approver_id == user.id`): approve/view_manage/view_all_past.
     8. Event creator (`event.created_by_id == user.id`): always `event.view_manage`; edit/delete/
        ticket.customize ONLY while `status in (draft, rejected)`.
-    9. Community Lead (clubs only `kind == "club"`): `event.create_proposal` & `event.view_manage`.
+    9. Club Lead (clubs only `kind == "club"`): `event.create_proposal` & `event.view_manage`.
     10. Custom stacked `UserRole` assignments (global or matching `event.community_id`).
     11. Faculty read-only past event list (`attendance.view_all_past`).
     12. Strict per-event collaborator (`EventCollaborator` matching both `event_id` and `user_id`).
@@ -1087,7 +1087,7 @@ def has_event_permission(user, event_or_id, permission: str) -> bool:
     }:
         return True
 
-    # 8. Event creator (Student / Community Lead / general) — editable only in draft or rejected
+    # 8. Event creator (Student / Club Lead / general) — editable only in draft or rejected
     if event.created_by_id == user.id:
         if permission == "event.view_manage":
             return True
@@ -1098,7 +1098,7 @@ def has_event_permission(user, event_or_id, permission: str) -> bool:
         }:
             return True
 
-    # 9. Community Lead (clubs only)
+    # 9. Club Lead (clubs only)
     if community.kind == CommunityKind.CLUB:
         lead_ids = {str(x) for x in (community.lead_user_ids or [])}
         is_club_lead = str(user.id) in lead_ids or any(
