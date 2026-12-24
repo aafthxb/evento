@@ -136,7 +136,7 @@ export function snapshotToDisplayProfile(snapshot: AuthSessionSnapshot): Profile
     department_id: null,
     department_name: "",
     year_of_study: snapshot.year,
-    register_no: null,
+    roll_number: null,
     base_role: "",
     is_superuser: false,
     can_manage_roles: false,

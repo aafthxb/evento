@@ -235,7 +235,7 @@ export function PaymentsWaitlistPanel({
                         <td className="py-3 px-4">
                           <div className="font-medium text-on-surface">{reg.student_name}</div>
                           <div className="font-mono text-[11px] text-on-surface-muted">
-                            {reg.student_register_no || reg.student_email}
+                            {reg.student_roll_number || reg.student_email}
                           </div>
                         </td>
                         <td className="py-3 px-3 text-on-surface-secondary">

@@ -582,10 +582,11 @@ def _stamp_fields(
             continue
 
         text = values.get(key, "")
-        if key == "register_no":
+        if key in ("roll_number", "register_no"):
+            text = values.get("roll_number", "")
             if not text.strip():
                 continue
-            text = f"Reg. No: {text.strip()}"
+            text = f"Roll No: {text.strip()}"
         elif key == "signature_seal" and not text:
             text = str(field.get("placeholder") or "Principal · Coordinator")
         elif not text:
@@ -630,7 +631,7 @@ def generate_certificate_pdf(reg: Registration) -> bytes:
         "qr_code": reg.qr_token or cert_id,
         "attendee_name": student.full_name,
         "program_dept_year": student.academic_label or student.department_name or "Student",
-        "register_no": student.register_no or "",
+        "roll_number": student.roll_number or "",
         "event_title": event.title,
         "competition_tier": ticket_label,
         "date_venue": f"{local_start.strftime('%b %d, %Y')} · {venue}",

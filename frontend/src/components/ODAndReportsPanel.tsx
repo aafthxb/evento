@@ -383,7 +383,7 @@ export function ODAndReportsPanel({
                                     {stu.full_name}
                                   </td>
                                   <td className="py-2 px-3 font-mono text-mono-sm text-on-surface-secondary">
-                                    {formatOptionalRollNumber(stu.register_no)}
+                                    {formatOptionalRollNumber(stu.roll_number)}
                                   </td>
                                   <td className="py-2 px-3 text-on-surface-muted text-right">
                                     {stu.ticket_name || "General"}

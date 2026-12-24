@@ -173,7 +173,7 @@ export function ProfileView() {
   const [programLevel, setProgramLevel] = useState<ProgramLevel>("UG");
   const [department, setDepartment] = useState<string>(FALLBACK_DEPARTMENTS[0].name);
   const [yearOfStudy, setYearOfStudy] = useState<number>(1);
-  const [registerNo, setRegisterNo] = useState("");
+  const [rollNumber, setRollNumber] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -214,7 +214,7 @@ export function ProfileView() {
         ? savedYear
         : 1
     );
-    setRegisterNo(profile.register_no || "");
+    setRollNumber(profile.roll_number || "");
     setPhotoPreview(profile.avatar_url || null);
   }, []);
 
@@ -392,7 +392,7 @@ export function ProfileView() {
       departmentId: isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
       department: isStaffPrincipal && !department ? null : department,
       yearOfStudy: accountType === "student" ? yearOfStudy : null,
-      registerNo: accountType === "student" ? registerNo : null,
+      rollNumber: accountType === "student" ? rollNumber : null,
       designation: accountType === "staff" ? designation : null,
       staffId: accountType === "staff" ? staffId : null,
     });
@@ -416,7 +416,7 @@ export function ProfileView() {
             departmentId: isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
             department: isStaffPrincipal && !department ? null : department,
             yearOfStudy: accountType === "student" ? yearOfStudy : null,
-            registerNo: accountType === "student" ? registerNo : null,
+            rollNumber: accountType === "student" ? rollNumber : null,
             designation: accountType === "staff" ? designation : null,
             staffId: accountType === "staff" ? staffId : null,
           },
@@ -785,13 +785,13 @@ export function ProfileView() {
                       {academicSummary || "Not set"}
                     </dd>
                   </div>
-                  {formatOptionalRollNumber(user.register_no) && (
+                  {formatOptionalRollNumber(user.roll_number) && (
                     <div className="py-2.5 md:py-3.5 flex items-center justify-between gap-3">
                       <dt className="text-[12.5px] md:text-body-sm font-medium text-on-surface-secondary shrink-0">
                         Roll Number
                       </dt>
                       <dd className="font-mono text-[13px] md:text-mono-md font-semibold text-on-surface tracking-wide text-right truncate">
-                        {formatOptionalRollNumber(user.register_no)}
+                        {formatOptionalRollNumber(user.roll_number)}
                       </dd>
                     </div>
                   )}
@@ -990,18 +990,18 @@ export function ProfileView() {
 
                     <div className="flex flex-col gap-1.5 md:col-span-2">
                       <label
-                        htmlFor="register-no"
+                        htmlFor="roll-number"
                         className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface"
                       >
                         Roll Number <span className="text-primary">*</span>
                       </label>
                       <input
-                        id="register-no"
+                        id="roll-number"
                         type="text"
                         required
-                        value={registerNo}
-                        onChange={(e) => setRegisterNo(e.target.value.toUpperCase())}
-                        placeholder="e.g. 07"
+                        value={rollNumber}
+                        onChange={(e) => setRollNumber(e.target.value.toUpperCase())}
+                        placeholder="e.g. 12"
                         className="h-11 px-3.5 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-mono text-[13px] md:text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
                       />
                     </div>

@@ -870,8 +870,12 @@ export function buildSamplePrintDocumentHtml({
   const fieldsHtml = config.fields
     .filter((f) => f.enabled)
     .map((f) => {
-      const val = resolvedValues[f.key] ?? f.placeholder ?? f.label;
-      if (f.key === "register_no" && !String(val || "").trim()) return "";
+      const val =
+        resolvedValues[f.key] ??
+        (f.key === "register_no" ? resolvedValues.roll_number : undefined) ??
+        f.placeholder ??
+        f.label;
+      if ((f.key === "roll_number" || f.key === "register_no") && !String(val || "").trim()) return "";
       const transform =
         f.align === "center"
           ? "translateX(-50%)"

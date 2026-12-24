@@ -142,7 +142,7 @@ export function AccountProvisioningPanel() {
   const [programLevel, setProgramLevel] = useState<ProgramLevel>("UG");
   const [department, setDepartment] = useState<string>(FALLBACK_DEPARTMENTS[0].name);
   const [yearOfStudy, setYearOfStudy] = useState<number>(1);
-  const [registerNo, setRegisterNo] = useState("");
+  const [rollNumber, setRollNumber] = useState("");
   const [designation, setDesignation] = useState<StaffDesignation>("teacher");
   const [staffId, setStaffId] = useState("");
 
@@ -349,7 +349,7 @@ export function AccountProvisioningPanel() {
             isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
           department: isStaffPrincipal && !department ? null : department,
           yearOfStudy: accountType === "student" ? yearOfStudy : null,
-          registerNo: accountType === "student" ? registerNo : null,
+          rollNumber: accountType === "student" ? rollNumber : null,
           designation: accountType === "staff" ? designation : null,
           staffId: accountType === "staff" ? staffId : null,
         },
@@ -372,7 +372,7 @@ export function AccountProvisioningPanel() {
           isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
         department: isStaffPrincipal && !department ? null : department,
         yearOfStudy: accountType === "student" ? yearOfStudy : null,
-        registerNo: accountType === "student" ? registerNo : null,
+        rollNumber: accountType === "student" ? rollNumber : null,
         designation: accountType === "staff" ? designation : null,
         staffId: accountType === "staff" ? staffId : null,
       });
@@ -384,7 +384,7 @@ export function AccountProvisioningPanel() {
       setEmail("");
       setPhone("");
       setPassword("");
-      setRegisterNo("");
+      setRollNumber("");
       setStaffId("");
       setPhotoPreview(null);
     } catch (err) {
@@ -668,16 +668,16 @@ export function AccountProvisioningPanel() {
 
               {accountType === "student" ? (
                 <div className="flex flex-col gap-1.5">
-                  <label htmlFor="provision-register-no" className="font-label text-label-md text-on-surface">
+                  <label htmlFor="provision-roll-number" className="font-label text-label-md text-on-surface">
                     Roll Number <span className="text-status-danger">*</span>
                   </label>
                   <input
-                    id="provision-register-no"
+                    id="provision-roll-number"
                     type="text"
                     required
-                    value={registerNo}
-                    onChange={(e) => setRegisterNo(e.target.value.toUpperCase())}
-                    placeholder="e.g. BCA202607"
+                    value={rollNumber}
+                    onChange={(e) => setRollNumber(e.target.value.toUpperCase())}
+                    placeholder="e.g. 7"
                     className="h-11 px-3 rounded glass-input font-mono text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                   />
                 </div>

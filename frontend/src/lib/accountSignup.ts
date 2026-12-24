@@ -29,7 +29,7 @@ export interface AccountFormFields {
   departmentId?: string | null;
   department?: string | null;
   yearOfStudy?: number | null;
-  registerNo?: string | null;
+  rollNumber?: string | null;
   designation?: string | null;
   staffId?: string | null;
 }
@@ -115,7 +115,7 @@ export function validateAccountFields(
   if (fields.programLevel === "UG" && year > 4) {
     return "UG students must select 1st through 4th Year.";
   }
-  if (!fields.registerNo?.trim()) {
+  if (!fields.rollNumber?.trim()) {
     return "Roll Number is required for student accounts.";
   }
   return null;
@@ -142,7 +142,7 @@ export function buildSignupPayload(fields: AccountFormFields) {
       staff_id: fields.staffId?.trim() ? fields.staffId.trim().toUpperCase() : null,
       program_level: null,
       year_of_study: null,
-      register_no: null,
+      roll_number: null,
     };
   }
 
@@ -152,7 +152,7 @@ export function buildSignupPayload(fields: AccountFormFields) {
     staff_id: null,
     program_level: fields.programLevel ?? "UG",
     year_of_study: fields.yearOfStudy ?? 1,
-    register_no: fields.registerNo?.trim() ? fields.registerNo.trim().toUpperCase() : null,
+    roll_number: fields.rollNumber?.trim() ? fields.rollNumber.trim().toUpperCase() : null,
   };
 }
 
@@ -180,7 +180,7 @@ export function buildProfileUpdatePayload(
       staff_id: fields.staffId?.trim() ? fields.staffId.trim().toUpperCase() : null,
       program_level: null,
       year_of_study: null,
-      register_no: null,
+      roll_number: null,
     };
   }
 
@@ -190,7 +190,7 @@ export function buildProfileUpdatePayload(
     staff_id: null,
     program_level: fields.programLevel ?? "UG",
     year_of_study: fields.yearOfStudy ?? 1,
-    register_no: fields.registerNo?.trim() ? fields.registerNo.trim().toUpperCase() : null,
+    roll_number: fields.rollNumber?.trim() ? fields.rollNumber.trim().toUpperCase() : null,
   };
 }
 
@@ -231,7 +231,7 @@ export function buildAccountCreatePayload(fields: AccountFormFields) {
       staff_id: fields.staffId?.trim() ? fields.staffId.trim().toUpperCase() : null,
       program_level: null,
       year_of_study: null,
-      register_no: null,
+      roll_number: null,
     };
   }
 
@@ -241,7 +241,7 @@ export function buildAccountCreatePayload(fields: AccountFormFields) {
     staff_id: null,
     program_level: fields.programLevel ?? "UG",
     year_of_study: fields.yearOfStudy ?? 1,
-    register_no: fields.registerNo?.trim() ? fields.registerNo.trim().toUpperCase() : null,
+    roll_number: fields.rollNumber?.trim() ? fields.rollNumber.trim().toUpperCase() : null,
   };
 }
 
@@ -281,7 +281,7 @@ export function buildSampleAccountsRows(options: {
       dept,
       "UG",
       "2",
-      "BCA202601",
+      "7",
       "",
       "",
     ],

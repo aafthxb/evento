@@ -131,7 +131,7 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         department_id=user.department_id,
         department_name=user.department_name or (user.department.name if user.department_id else ""),
         year_of_study=user.year_of_study,
-        register_no=user.register_no,
+        roll_number=user.roll_number,
         base_role=user.base_role,
         is_superuser=bool(user.is_superuser),
         can_manage_roles=bool(role_scope["can_manage_roles"]),
@@ -372,19 +372,16 @@ def update_me(request, payload: ProfileUpdateIn):
             user.program_level = data["program_level"]
         if "year_of_study" in data:
             user.year_of_study = data["year_of_study"]
-        if "register_no" in data:
-            reg = data["register_no"]
-            if reg and Profile.objects.filter(register_no__iexact=reg).exclude(id=user.id).exists():
-                return 409, {"detail": "This roll number is already linked to another account."}
-            user.register_no = reg
+        if "roll_number" in data:
+            user.roll_number = data["roll_number"]
         if "account_type" in data and data["account_type"] == AccountType.STAFF:
             # Clear stale student-only fields when switching from student to staff
             if "program_level" not in data:
                 user.program_level = None
             if "year_of_study" not in data:
                 user.year_of_study = None
-            if "register_no" not in data:
-                user.register_no = None
+            if "roll_number" not in data:
+                user.roll_number = None
     else:
         user.designation = None
         if "staff_id" in data:
@@ -393,15 +390,13 @@ def update_me(request, payload: ProfileUpdateIn):
             user.program_level = data["program_level"]
         if "year_of_study" in data:
             user.year_of_study = data["year_of_study"]
-        if "register_no" in data:
-            reg = data["register_no"]
+        if "roll_number" in data:
+            reg = data["roll_number"]
             if not reg:
                 return 400, {"detail": "Roll number is required for student accounts."}
-            if Profile.objects.filter(register_no__iexact=reg).exclude(id=user.id).exists():
-                return 409, {"detail": "This roll number is already linked to another account."}
-            user.register_no = reg
+            user.roll_number = reg
         if "account_type" in data and data["account_type"] == AccountType.STUDENT:
-            if not user.register_no:
+            if not user.roll_number:
                 return 400, {"detail": "Roll number is required for student accounts."}
             if not user.program_level:
                 return 400, {"detail": "Program (UG or PG) is required for student accounts."}

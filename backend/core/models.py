@@ -217,9 +217,8 @@ class Profile(AbstractBaseUser, PermissionsMixin):
         null=True,
         blank=True,
     )
-    register_no = models.CharField(
+    roll_number = models.CharField(
         max_length=40,
-        unique=True,
         null=True,
         blank=True,
         db_index=True,
@@ -274,9 +273,9 @@ class Profile(AbstractBaseUser, PermissionsMixin):
         super().clean()
         if self.email:
             self.email = self.email.strip().lower()
-        if self.register_no is not None:
-            cleaned_reg = self.register_no.strip().upper()
-            self.register_no = cleaned_reg or None
+        if self.roll_number is not None:
+            cleaned_reg = self.roll_number.strip().upper()
+            self.roll_number = cleaned_reg or None
         if self.staff_id is not None:
             cleaned_staff_id = self.staff_id.strip().upper()
             self.staff_id = cleaned_staff_id or None
@@ -308,8 +307,8 @@ class Profile(AbstractBaseUser, PermissionsMixin):
     def save(self, *args, **kwargs):
         if self.email:
             self.email = self.email.strip().lower()
-        if self.register_no is not None:
-            self.register_no = self.register_no.strip().upper() or None
+        if self.roll_number is not None:
+            self.roll_number = self.roll_number.strip().upper() or None
         if self.staff_id is not None:
             self.staff_id = self.staff_id.strip().upper() or None
         if self.department_id:

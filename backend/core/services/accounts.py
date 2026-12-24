@@ -8,20 +8,22 @@ from uuid import UUID
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import ProtectedError, Q
 from ninja.errors import HttpError
 
-from config.permissions import get_account_provisioning_scope
+from config.permissions import get_account_provisioning_scope, is_admin
 from config.upload_policy import AVATAR_IMAGE_MAX_BYTES
 from core.models import (
     AccountType,
     BaseRole,
     Community,
     CommunityKind,
+    Event,
     EventCollaborator,
     Profile,
     StaffDesignation,
 )
+from core.services.audit import log_activity
 from core.services.bootstrap import assign_signup_role
 from core.services.media_validation import validate_image_url
 from core.services.storage import (
@@ -331,19 +333,16 @@ def provision_single_account(
             )
         resolved_program_level = None
         resolved_year = None
-        resolved_register_no = None
+        resolved_roll_number = None
         resolved_designation = designation
         resolved_staff_id = staff_id_raw
     else:
-        register_no_raw = (
-            _clean_str(raw.get("register_no"))
-            or _clean_str(raw.get("roll_number"))
-        ).upper()
-        if not register_no_raw:
+        roll_number_raw = _clean_str(raw.get("roll_number")).upper()
+        if not roll_number_raw:
             raise AccountProvisionError(
                 400, "Roll number is required for student accounts."
             )
-        if len(register_no_raw) > 40:
+        if len(roll_number_raw) > 40:
             raise AccountProvisionError(
                 400, "Roll number must be 40 characters or fewer."
             )
@@ -374,14 +373,9 @@ def provision_single_account(
                 400, "UG students must select 1st through 4th Year (1–4)."
             )
 
-        if Profile.objects.filter(register_no__iexact=register_no_raw).exists():
-            raise AccountProvisionError(
-                409, "This roll number is already linked to another account."
-            )
-
         resolved_program_level = program_raw
         resolved_year = year_val
-        resolved_register_no = register_no_raw
+        resolved_roll_number = roll_number_raw
         resolved_designation = None
         resolved_staff_id = None
 
@@ -411,7 +405,7 @@ def provision_single_account(
                 department=dept_obj,
                 department_name=dept_name,
                 year_of_study=resolved_year,
-                register_no=resolved_register_no,
+                roll_number=resolved_roll_number,
                 base_role=assigned_base_role,
             )
             if validated_avatar is not None:
@@ -456,7 +450,70 @@ def provision_single_account(
         raise AccountProvisionError(400, "; ".join(exc.messages))
     except IntegrityError:
         raise AccountProvisionError(
-            409, "Account with this email, roll number, or staff ID already exists."
+            409, "Account with this email or staff ID already exists."
         )
 
     return user, generated_password, linked_count
+
+
+def delete_user_account(
+    actor: Profile,
+    target: Profile,
+    *,
+    bulk: bool = False,
+) -> dict[str, Any]:
+    """Safely delete a user account after reassigning protected Event FKs and cleaning references."""
+    if not is_admin(actor):
+        raise AccountProvisionError(
+            403, "Admin privileges are required to delete user accounts."
+        )
+    if target.id == actor.id:
+        raise AccountProvisionError(400, "You cannot delete your own account.")
+    if target.is_superuser and not actor.is_superuser:
+        raise AccountProvisionError(
+            403, "Only a superuser can delete another superuser account."
+        )
+
+    deleted_id = str(target.id)
+    deleted_email = target.email
+    deleted_name = target.full_name
+    deleted_role = target.base_role
+    reassigned_events = 0
+
+    try:
+        with transaction.atomic():
+            reassigned_events = Event.objects.filter(created_by=target).update(
+                created_by=actor
+            )
+            for comm in Community.objects.exclude(lead_user_ids=[]):
+                leads = comm.lead_user_ids or []
+                filtered = [uid for uid in leads if str(uid) != deleted_id]
+                if len(filtered) != len(leads):
+                    comm.lead_user_ids = filtered
+                    comm.save(update_fields=["lead_user_ids", "updated_at"])
+            target.delete()
+    except (ProtectedError, IntegrityError):
+        raise AccountProvisionError(
+            409,
+            "Unable to delete this account because related protected records still reference it.",
+        )
+
+    log_activity(
+        actor=actor,
+        action="account.delete",
+        target_type="profile",
+        target_id=deleted_id,
+        target_label=deleted_email,
+        metadata={
+            "full_name": deleted_name,
+            "base_role": deleted_role,
+            "reassigned_events_count": reassigned_events,
+            "bulk": bulk,
+        },
+    )
+    return {
+        "id": deleted_id,
+        "email": deleted_email,
+        "full_name": deleted_name,
+        "reassigned_events_count": reassigned_events,
+    }

@@ -34,7 +34,7 @@ test("student signup requires roll_number, program_level, year_of_study, and dep
       programLevel: "UG",
       department: "BCA",
       yearOfStudy: 2,
-      registerNo: "",
+      rollNumber: "",
     },
     { requireEmail: true, requirePassword: true }
   );
@@ -49,7 +49,7 @@ test("student signup requires roll_number, program_level, year_of_study, and dep
     programLevel: "UG",
     department: "BCA",
     yearOfStudy: 2,
-    registerNo: "wmo26bca001",
+    rollNumber: "7",
   };
   assert.equal(
     validateAccountFields(validStudent, { requireEmail: true, requirePassword: true }),
@@ -57,7 +57,7 @@ test("student signup requires roll_number, program_level, year_of_study, and dep
   );
   const payload = buildSignupPayload(validStudent);
   assert.equal(payload.account_type, "student");
-  assert.equal(payload.register_no, "WMO26BCA001");
+  assert.equal(payload.roll_number, "7");
   assert.equal(payload.program_level, "UG");
   assert.equal(payload.year_of_study, 2);
   assert.equal(payload.designation, null);
@@ -74,7 +74,7 @@ test("staff signup omits roll_number/program/year for teacher, hod, and principa
       designation,
       department: designation === "principal" ? "" : "BCA",
       staffId: designation === "teacher" ? "emp-042" : "",
-      registerNo: "SHOULD-BE-CLEARED",
+      rollNumber: "SHOULD-BE-CLEARED",
       programLevel: "UG",
       yearOfStudy: 3,
     };
@@ -85,7 +85,7 @@ test("staff signup omits roll_number/program/year for teacher, hod, and principa
     const payload = buildSignupPayload(fields);
     assert.equal(payload.account_type, "staff");
     assert.equal(payload.designation, designation);
-    assert.equal(payload.register_no, null);
+    assert.equal(payload.roll_number, null);
     assert.equal(payload.program_level, null);
     assert.equal(payload.year_of_study, null);
     assert.equal(payload.staff_id, designation === "teacher" ? "EMP-042" : null);
@@ -123,14 +123,14 @@ test("buildProfileUpdatePayload clears student fields for staff updates", () => 
     designation: "teacher",
     department: "BCA",
     staffId: "fac-09",
-    registerNo: "OLD123",
+    rollNumber: "OLD123",
     programLevel: "PG",
     yearOfStudy: 2,
   });
   assert.equal(payload.account_type, "staff");
   assert.equal(payload.designation, "teacher");
   assert.equal(payload.staff_id, "FAC-09");
-  assert.equal(payload.register_no, null);
+  assert.equal(payload.roll_number, null);
   assert.equal(payload.program_level, null);
   assert.equal(payload.year_of_study, null);
 });
@@ -142,7 +142,8 @@ test("formatOptionalRollNumber hides empty values and placeholders", () => {
   assert.equal(formatOptionalRollNumber("   "), "");
   assert.equal(formatOptionalRollNumber("(No Roll Number)"), "");
   assert.equal(formatOptionalRollNumber("N/A"), "");
-  assert.equal(formatOptionalRollNumber("WMO26BCA007"), "WMO26BCA007");
+  assert.equal(formatOptionalRollNumber("7"), "7");
+  assert.equal(formatOptionalRollNumber("12"), "12");
 });
 
 test("buildAccountCreatePayload sends null password when omitted so backend auto-generates", () => {
@@ -155,11 +156,11 @@ test("buildAccountCreatePayload sends null password when omitted so backend auto
     programLevel: "UG",
     department: "BCA",
     yearOfStudy: 2,
-    registerNo: "bca26009",
+    rollNumber: "12",
   });
   assert.equal(payload.email, "auto.user@campus.edu");
   assert.equal(payload.password, null);
-  assert.equal(payload.register_no, "BCA26009");
+  assert.equal(payload.roll_number, "12");
 });
 
 test("buildSampleAccountsRows and formatCsvString respect caller scope and escaping", () => {
@@ -182,6 +183,7 @@ test("buildSampleAccountsRows and formatCsvString respect caller scope and escap
   });
   assert.equal(hodRows.length, 2);
   assert.equal(hodRows[0][5], "Physics");
+  assert.equal(hodRows[0][8], "7");
   assert.equal(hodRows[1][4], "teacher");
   assert.equal(hodRows[1][5], "Physics");
 

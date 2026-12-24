@@ -304,9 +304,9 @@ def default_cert_config() -> dict:
                 "align": "center",
             },
             {
-                "key": "register_no",
-                "label": "Register No (auto-hidden if empty)",
-                "placeholder": "{{Register_No}}",
+                "key": "roll_number",
+                "label": "Roll Number (auto-hidden if empty)",
+                "placeholder": "{{Roll_Number}}",
                 "enabled": True,
                 "x": 350,
                 "y": 286,

@@ -89,7 +89,7 @@ def group_attendees_for_od(event: Event, department: str | None = None) -> list[
             {
                 "registration_id": reg.id,
                 "full_name": student.full_name,
-                "register_no": student.register_no,
+                "roll_number": student.roll_number,
                 "email": student.email,
                 "phone": student.phone,
                 "ticket_name": reg.ticket.name if reg.ticket_id else None,
@@ -285,7 +285,7 @@ def generate_od_letters_pdf(
                 Paragraph("<b>Sl.</b>", ParagraphStyle("TH", parent=st["cell_bold"], textColor=colors.white)),
                 Paragraph("<b>Student Name</b>", ParagraphStyle("TH", parent=st["cell_bold"], textColor=colors.white)),
                 Paragraph("<b>Program &amp; Year</b>", ParagraphStyle("TH", parent=st["cell_bold"], textColor=colors.white)),
-                Paragraph("<b>Register No</b>", ParagraphStyle("TH", parent=st["cell_bold"], textColor=colors.white)),
+                Paragraph("<b>Roll Number</b>", ParagraphStyle("TH", parent=st["cell_bold"], textColor=colors.white)),
                 Paragraph("<b>Tier / Session</b>", ParagraphStyle("TH", parent=st["cell_bold"], textColor=colors.white)),
             ]
         ]
@@ -330,7 +330,7 @@ def generate_od_letters_pdf(
                         Paragraph(str(sl), st["cell"]),
                         Paragraph(student["full_name"], st["cell"]),
                         Paragraph(cohort["cohort_label"], st["cell"]),
-                        Paragraph(student["register_no"] or "", st["cell"]),
+                        Paragraph(student["roll_number"] or "", st["cell"]),
                         Paragraph(session_note, st["cell"]),
                     ]
                 )

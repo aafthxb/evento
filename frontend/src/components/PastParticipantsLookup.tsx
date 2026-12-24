@@ -168,7 +168,7 @@ export function PastParticipantsLookup({ eventId, isPast }: PastParticipantsLook
                       .join(" · ") || "—"}
                   </td>
                   <td className="py-2.5 px-3 font-mono text-mono-sm text-on-surface-secondary">
-                    {p.register_no || "—"}
+                    {p.roll_number || "—"}
                   </td>
                   <td className="py-2.5 px-3 text-on-surface-secondary whitespace-nowrap">
                     {p.ticket_name || "General"}

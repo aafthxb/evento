@@ -489,7 +489,7 @@ export async function renderTicketPassDataUrl(
     event_title: reg.event_title,
     attendee_name: reg.student_name,
     program_dept_year: programDeptYear,
-    register_no: reg.student_register_no || "",
+    roll_number: reg.student_roll_number || "",
     competition_tier: reg.ticket_name || "General Entry Pass",
     date_venue: `${formatPassDate(reg.event_start_at)} · ${venueLabel}`,
     ticket_code: reg.qr_token || "",
@@ -557,8 +557,11 @@ export async function renderTicketPassDataUrl(
       continue;
     }
 
-    let text = fieldValues[field.key] ?? "";
-    if (field.key === "register_no") {
+    let text =
+      fieldValues[field.key] ??
+      (field.key === "register_no" ? fieldValues.roll_number : "") ??
+      "";
+    if (field.key === "roll_number" || field.key === "register_no") {
       if (!text.trim()) continue;
     } else if (!text && field.placeholder) {
       const placeholder = field.placeholder.trim();

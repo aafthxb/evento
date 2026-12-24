@@ -633,9 +633,9 @@ export function QRScannerPanel({
                     </td>
                     <td className="py-2.5 px-3 text-on-surface-secondary whitespace-nowrap">
                       <div>{entry.academic_label || "—"}</div>
-                      {entry.register_no && (
+                      {entry.roll_number && (
                         <div className="font-mono text-[11px] text-on-surface-muted">
-                          {entry.register_no}
+                          {entry.roll_number}
                         </div>
                       )}
                     </td>

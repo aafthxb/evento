@@ -68,7 +68,7 @@ export interface Profile {
   department_id: string | null;
   department_name: string;
   year_of_study: number | null;
-  register_no: string | null;
+  roll_number: string | null;
   base_role: string;
   is_superuser?: boolean;
   can_manage_roles?: boolean;
@@ -104,7 +104,7 @@ export interface AccountCreatePayload {
   department_id?: string | null;
   department?: string | null;
   year_of_study?: number | null;
-  register_no?: string | null;
+  roll_number?: string | null;
 }
 
 export interface AccountCreateResponse {
@@ -146,7 +146,7 @@ export interface ProfileUpdatePayload {
   department_id?: string | null;
   department?: string | null;
   year_of_study?: number | null;
-  register_no?: string | null;
+  roll_number?: string | null;
 }
 
 export type CommunityKind = "department" | "club";
@@ -535,6 +535,39 @@ export interface RoleAssignment {
   community_name: string | null;
 }
 
+export interface RoleAssignmentUpdatePayload {
+  role_id: string;
+  scope_type: "global" | "community";
+  scope_id?: string | null;
+}
+
+export type RoleAssignmentBulkAction = "change_role" | "unassign" | "delete_accounts";
+
+export interface RoleAssignmentBulkPayload {
+  action: RoleAssignmentBulkAction;
+  assignment_ids?: string[];
+  user_ids?: string[];
+  role_id?: string | null;
+  scope_type?: "global" | "community";
+  scope_id?: string | null;
+}
+
+export interface RoleAssignmentBulkItemResult {
+  id: string;
+  label: string;
+  status: "succeeded" | "skipped" | "failed";
+  reason: string;
+}
+
+export interface RoleAssignmentBulkResponse {
+  action: RoleAssignmentBulkAction;
+  processed_count: number;
+  succeeded_count: number;
+  failed_count: number;
+  detail: string;
+  results: RoleAssignmentBulkItemResult[];
+}
+
 export const rolesApi = {
   async list(): Promise<Role[]> {
     return apiRequest<Role[]>("/roles/", {
@@ -594,6 +627,40 @@ export const rolesApi = {
       auth: true,
       cache: "no-store",
     });
+  },
+
+  async updateAssignment(
+    assignmentId: string,
+    payload: RoleAssignmentUpdatePayload
+  ): Promise<RoleAssignment> {
+    return apiRequest<RoleAssignment>(
+      `/roles/assignments/${encodeURIComponent(assignmentId)}`,
+      {
+        method: "PATCH",
+        body: payload,
+        auth: true,
+        cache: "no-store",
+      }
+    );
+  },
+
+  async bulkAction(
+    payload: RoleAssignmentBulkPayload
+  ): Promise<RoleAssignmentBulkResponse> {
+    const res = await apiRequest<RoleAssignmentBulkResponse>(
+      "/roles/assignments/bulk",
+      {
+        method: "POST",
+        body: payload,
+        auth: true,
+        cache: "no-store",
+      }
+    );
+    if (payload.action === "delete_accounts") {
+      invalidateMemoryCache("/communities");
+      invalidateMemoryCache("/events");
+    }
+    return res;
   },
 
   async revoke(assignmentId: string): Promise<{ detail: string }> {
@@ -746,7 +813,7 @@ export interface PastParticipant {
   program_level: string | null;
   department_name: string;
   year_of_study: number | null;
-  register_no: string | null;
+  roll_number: string | null;
   ticket_name: string | null;
   status: string;
   morning_scanned_at: string | null;
@@ -1040,7 +1107,7 @@ export interface StudentRegistration {
   student_name: string;
   student_email: string;
   student_phone: string;
-  student_register_no: string | null;
+  student_roll_number: string | null;
   student_department_name?: string;
   student_program_level?: ProgramLevel | null;
   student_year_of_study?: number | null;
@@ -1268,7 +1335,7 @@ export const registrationsApi = {
 
   async register(
     eventId: string,
-    payload: { ticket_ids?: string[]; payment_note?: string; register_no?: string }
+    payload: { ticket_ids?: string[]; payment_note?: string; roll_number?: string }
   ): Promise<StudentRegistration[]> {
     const res = await apiRequest<StudentRegistration[]>(
       `/events/${encodeURIComponent(eventId)}/register`,
@@ -1505,7 +1572,7 @@ export interface AttendanceScanResponse {
   student_name: string;
   student_email: string;
   student_phone: string;
-  student_register_no: string | null;
+  student_roll_number: string | null;
   student_department_name?: string;
   student_program_level?: ProgramLevel | null;
   student_year_of_study?: number | null;
@@ -1529,7 +1596,7 @@ export interface AttendanceEntry {
   full_name: string;
   email: string;
   phone: string;
-  register_no: string | null;
+  roll_number: string | null;
   academic_label: string;
   program_level: string | null;
   department_name: string;
@@ -1689,7 +1756,7 @@ export const certificatesApi = {
 export interface OdStudentItem {
   registration_id: string;
   full_name: string;
-  register_no: string | null;
+  roll_number: string | null;
   email: string;
   phone: string;
   ticket_name: string | null;
@@ -1884,6 +1951,20 @@ export const accountsApi = {
     const formData = new FormData();
     formData.append("file", file);
     return uploadMultipart<BulkImportResponse>("/accounts/bulk-import", formData);
+  },
+
+  async delete(userId: string): Promise<{ detail: string }> {
+    const res = await apiRequest<{ detail: string }>(
+      `/accounts/${encodeURIComponent(userId)}`,
+      {
+        method: "DELETE",
+        auth: true,
+        cache: "no-store",
+      }
+    );
+    invalidateMemoryCache("/communities");
+    invalidateMemoryCache("/events");
+    return res;
   },
 };
 

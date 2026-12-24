@@ -94,27 +94,27 @@ const SAMPLE_PROFILES = [
     values: {
       attendee_name: "Aafthab Rahman",
       program_dept_year: "Teacher / Faculty · BCA",
-      register_no: "",
+      roll_number: "",
       competition_tier: "Coding Contest (Solo)",
     },
   },
   {
     id: "sample-2",
-    label: "Fathima Hanna (WMAYBCA019)",
+    label: "Fathima Hanna (Roll 12)",
     values: {
       attendee_name: "Fathima Hanna",
       program_dept_year: "UG · BCA · 2nd Year",
-      register_no: "WMAYBCA019",
+      roll_number: "12",
       competition_tier: "UI/UX Sprint (Team of 2)",
     },
   },
   {
     id: "sample-3",
-    label: "Muhammed Shamil (WMAYCOM042)",
+    label: "Muhammed Shamil (Roll 7)",
     values: {
       attendee_name: "Muhammed Shamil",
       program_dept_year: "PG · Commerce · 1st Year",
-      register_no: "WMAYCOM042",
+      roll_number: "7",
       competition_tier: "Tech Quiz (Free)",
     },
   },
@@ -271,7 +271,7 @@ export function TemplateBuilderPanel({
     event_title: eventTitle,
     attendee_name: activeSample.values.attendee_name,
     program_dept_year: activeSample.values.program_dept_year,
-    register_no: activeSample.values.register_no,
+    roll_number: activeSample.values.roll_number,
     competition_tier: activeSample.values.competition_tier,
     date_venue: `${eventDateLabel} · ${eventVenue || "Campus"}`,
     issue_date: new Date().toLocaleDateString("en-IN", {
@@ -851,8 +851,14 @@ export function TemplateBuilderPanel({
                   {activeConfig.fields
                     .filter((field) => field.enabled)
                     .map((field) => {
-                      const rawVal = resolvedValues[field.key] ?? field.placeholder ?? field.label;
-                      const hiddenEmptyReg = field.key === "register_no" && !String(rawVal || "").trim();
+                      const rawVal =
+                        resolvedValues[field.key] ??
+                        (field.key === "register_no" ? resolvedValues.roll_number : undefined) ??
+                        field.placeholder ??
+                        field.label;
+                      const hiddenEmptyReg =
+                        (field.key === "roll_number" || field.key === "register_no") &&
+                        !String(rawVal || "").trim();
                       const isSelected = selectedKey === field.key;
                       if (hiddenEmptyReg && !isSelected) return null;
                       const isDraggingThis = activeDragKey === field.key;

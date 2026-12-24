@@ -125,7 +125,7 @@ def _serialize_registration(
         student_name=reg.student.full_name,
         student_email=reg.student.email,
         student_phone=reg.student.phone,
-        student_register_no=reg.student.register_no,
+        student_roll_number=reg.student.roll_number,
         student_department_name=(
             reg.student.department_name
             or (reg.student.department.name if reg.student.department_id else "")
@@ -385,12 +385,11 @@ def register_for_event(request, event_id: UUID, payload: RegisterEventIn):
     if event.reg_close_at and now > event.reg_close_at:
         raise HttpError(400, "Registration window has closed.")
 
-    # Optional register_no update if explicitly submitted for an event
-    if payload.register_no and payload.register_no.strip():
-        cleaned_reg = payload.register_no.strip().upper()
-        if not Profile.objects.filter(register_no__iexact=cleaned_reg).exclude(id=user.id).exists():
-            user.register_no = cleaned_reg
-            user.save(update_fields=["register_no", "updated_at"])
+    # Optional roll_number update if explicitly submitted for an event
+    if payload.roll_number and payload.roll_number.strip():
+        cleaned_reg = payload.roll_number.strip().upper()
+        user.roll_number = cleaned_reg
+        user.save(update_fields=["roll_number", "updated_at"])
 
     # Determine selected tiers
     selected_tickets: list[EventTicket] = []
@@ -833,7 +832,7 @@ def get_verification_queue(
         qs = qs.filter(
             Q(student__full_name__icontains=term)
             | Q(student__email__icontains=term)
-            | Q(student__register_no__icontains=term)
+            | Q(student__roll_number__icontains=term)
             | Q(utr_number__icontains=term)
             | Q(qr_token__icontains=term)
         )
@@ -1101,17 +1100,17 @@ def preview_event_template(request, event_id: UUID, payload: TemplatePreviewIn):
     if student:
         attendee_name = student.full_name
         program_dept_year = student.academic_label or student.department_name or "Student"
-        register_no = student.register_no or ""
+        roll_number = student.roll_number or ""
     else:
         attendee_name = "Aafthab Rahman"
         program_dept_year = "UG · BCA · 3rd Year"
-        register_no = ""
+        roll_number = ""
 
     values = {
         "event_title": event.title,
         "attendee_name": attendee_name,
         "program_dept_year": program_dept_year,
-        "register_no": register_no,
+        "roll_number": roll_number,
         "competition_tier": "Coding Contest (Solo)",
         "date_venue": f"{event.start_at.strftime('%b %d, %Y')} · {event.venue or 'Campus'}",
         "issue_date": timezone.now().strftime("%b %d, %Y"),

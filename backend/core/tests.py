@@ -78,7 +78,7 @@ class EventoBackendTests(TestCase):
             program_level=ProgramLevel.UG,
             department=self.bca,
             year_of_study=3,
-            register_no=None,
+            roll_number=None,
         )
         self.student_b = Profile.objects.create_user(
             email="student.b@example.com",
@@ -88,7 +88,7 @@ class EventoBackendTests(TestCase):
             program_level=ProgramLevel.PG,
             department=self.commerce,
             year_of_study=2,
-            register_no="",  # normalized to None
+            roll_number="",  # normalized to None
         )
 
         now = timezone.now()
@@ -111,9 +111,9 @@ class EventoBackendTests(TestCase):
             created_by=self.admin,
         )
 
-    def test_optional_register_no_allows_multiple_nulls_and_pg_year_validation(self):
-        self.assertIsNone(self.student_a.register_no)
-        self.assertIsNone(self.student_b.register_no)
+    def test_optional_roll_number_allows_multiple_nulls_and_pg_year_validation(self):
+        self.assertIsNone(self.student_a.roll_number)
+        self.assertIsNone(self.student_b.roll_number)
 
         bad_pg = Profile(
             full_name="Invalid PG",
@@ -222,7 +222,7 @@ class EventoBackendTests(TestCase):
                     "program_level": "UG",
                     "department": "BCA",
                     "year_of_study": 2,
-                    "register_no": "WMO26BCA555",
+                    "roll_number": "WMO26BCA555",
                 }
             ),
             content_type="application/json",
@@ -242,7 +242,7 @@ class EventoBackendTests(TestCase):
                     "program_level": "UG",
                     "department": "BCA",
                     "year_of_study": 2,
-                    "register_no": "WMO26BCA555",
+                    "roll_number": "WMO26BCA555",
                 }
             ),
             content_type="application/json",
@@ -251,7 +251,7 @@ class EventoBackendTests(TestCase):
         self.assertEqual(res.status_code, 201, res.content)
         body = res.json()
         self.assertEqual(body["user"]["linked_collaborations_count"], 1)
-        self.assertEqual(body["user"]["register_no"], "WMO26BCA555")
+        self.assertEqual(body["user"]["roll_number"], "WMO26BCA555")
         self.assertEqual(body["user"]["department_name"], "BCA")
         self.assertIsNone(body["generated_password"])
 
@@ -782,7 +782,7 @@ class EventoBackendTests(TestCase):
         )
         self.assertEqual(prev_res.status_code, 200, prev_res.content)
         self.assertEqual(prev_res.json()["values"]["attendee_name"], self.student_a.full_name)
-        self.assertEqual(prev_res.json()["values"]["register_no"], "")
+        self.assertEqual(prev_res.json()["values"]["roll_number"], "")
         self.assertTrue(prev_res.json()["email_sent"])
 
         # Default unsaved ticket template returned on student registration
@@ -2623,7 +2623,7 @@ class EventoBackendTests(TestCase):
                     "program_level": "UG",
                     "department": "BCA",
                     "year_of_study": 1,
-                    "register_no": "WMO26BCA999",
+                    "roll_number": "WMO26BCA999",
                 }
             ),
             content_type="application/json",
@@ -3352,7 +3352,7 @@ class EventoBackendTests(TestCase):
                     "program_level": "UG",
                     "department": "BCA",
                     "year_of_study": 1,
-                    "register_no": "WMO26BCA701",
+                    "roll_number": "WMO26BCA701",
                 }
             ),
             content_type="application/json",
@@ -3382,7 +3382,7 @@ class EventoBackendTests(TestCase):
                     "program_level": "UG",
                     "department": "Unlisted Dept",
                     "year_of_study": 1,
-                    "register_no": "WMO26GEN702",
+                    "roll_number": "WMO26GEN702",
                 }
             ),
             content_type="application/json",
@@ -3565,7 +3565,7 @@ class ImageUploadPolicyTests(TestCase):
             program_level=ProgramLevel.UG,
             department=self.bca,
             year_of_study=2,
-            register_no="WMO26UP001",
+            roll_number="WMO26UP001",
         )
         now = timezone.now()
         self.event = Event.objects.create(
@@ -3699,7 +3699,7 @@ class ImageUploadPolicyTests(TestCase):
                         "program_level": "UG",
                         "department": "BCA",
                         "year_of_study": 1,
-                        "register_no": "WMO26UP002",
+                        "roll_number": "WMO26UP002",
                     }
                 ),
                 content_type="application/json",
@@ -4118,7 +4118,7 @@ class AccountTypeSignupRBACTests(TestCase):
                     "program_level": "UG",
                     "department": "BCA",
                     "year_of_study": 3,
-                    "register_no": "wmo26bca099",
+                    "roll_number": "wmo26bca099",
                 }
             ),
             content_type="application/json",
@@ -4128,7 +4128,7 @@ class AccountTypeSignupRBACTests(TestCase):
         user_data = ok.json()["user"]
         self.assertEqual(user_data["account_type"], "student")
         self.assertEqual(user_data["base_role"], "student")
-        self.assertEqual(user_data["register_no"], "WMO26BCA099")
+        self.assertEqual(user_data["roll_number"], "WMO26BCA099")
         self.assertIsNone(user_data["designation"])
         self.assertTrue(
             any(
@@ -4170,7 +4170,7 @@ class AccountTypeSignupRBACTests(TestCase):
             self.assertEqual(user_data["account_type"], "staff")
             self.assertEqual(user_data["designation"], designation)
             self.assertEqual(user_data["base_role"], expected_role)
-            self.assertIsNone(user_data["register_no"])
+            self.assertIsNone(user_data["roll_number"])
             self.assertIsNone(user_data["program_level"])
             self.assertIsNone(user_data["year_of_study"])
             self.assertEqual(user_data["staff_id"], staff_id)
@@ -4191,7 +4191,7 @@ class AccountTypeSignupRBACTests(TestCase):
             {"account_type": "staff", "designation": "admin"},
             {"account_type": "staff", "designation": "super_admin"},
             {"account_type": "staff", "designation": "teacher", "role": "admin", "department": "BCA"},
-            {"account_type": "student", "base_role": "super_admin", "program_level": "UG", "year_of_study": 1, "department": "BCA", "register_no": "X1"},
+            {"account_type": "student", "base_role": "super_admin", "program_level": "UG", "year_of_study": 1, "department": "BCA", "roll_number": "X1"},
         ]
         for idx, extra in enumerate(attempts):
             payload = {
@@ -4261,7 +4261,7 @@ class AccountTypeSignupRBACTests(TestCase):
                 {
                     "full_name": "Dr. Alice Nair",
                     "staff_id": "fac-77",
-                    "register_no": None,
+                    "roll_number": None,
                 }
             ),
             content_type="application/json",
@@ -4269,7 +4269,7 @@ class AccountTypeSignupRBACTests(TestCase):
         )
         self.assertEqual(upd.status_code, 200, upd.content)
         self.assertEqual(upd.json()["staff_id"], "FAC-77")
-        self.assertIsNone(upd.json()["register_no"])
+        self.assertIsNone(upd.json()["roll_number"])
         self.assertEqual(upd.json()["academic_label"], "Teacher / Faculty · BCA")
 
         blocked = self.client.patch(
@@ -4293,7 +4293,7 @@ class AccountTypeSignupRBACTests(TestCase):
             designation="teacher",
             base_role=BaseRole.TEACHER,
             department=self.bca,
-            register_no=None,
+            roll_number=None,
         )
         reg = Registration.objects.create(
             event=self.event,
@@ -4306,6 +4306,7 @@ class AccountTypeSignupRBACTests(TestCase):
         cert_text = "".join(p.extract_text() or "" for p in PdfReader(BytesIO(cert_bytes)).pages)
         self.assertNotIn("No Roll Number", cert_text)
         self.assertNotIn("Reg. No:", cert_text)
+        self.assertNotIn("Roll No:", cert_text)
 
         login = self.client.post(
             "/api/auth/login",
@@ -4373,7 +4374,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
             department=self.bca,
             program_level=ProgramLevel.UG,
             year_of_study=1,
-            register_no="BCA26001",
+            roll_number="BCA26001",
         )
 
         self.admin_hdr = self._auth_header("hier.admin@example.com")
@@ -4421,7 +4422,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
                     "program_level": "UG",
                     "department": "BCA",
                     "year_of_study": 1,
-                    "register_no": "SELF001",
+                    "roll_number": "SELF001",
                 }
             ),
             content_type="application/json",
@@ -4437,7 +4438,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
             "program_level": "UG",
             "department": "BCA",
             "year_of_study": 1,
-            "register_no": "BLK001",
+            "roll_number": "BLK001",
         }
         # Unauthenticated -> 401
         self.assertEqual(self._post_account(sample_student).status_code, 401)
@@ -4478,7 +4479,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
         self.assertEqual(stu.status_code, 201, stu.content)
         stu_body = stu.json()
         self.assertEqual(stu_body["user"]["department_name"], "BCA")
-        self.assertEqual(stu_body["user"]["register_no"], "BCA26H01")
+        self.assertEqual(stu_body["user"]["roll_number"], "BCA26H01")
         self.assertTrue(stu_body["generated_password"] and len(stu_body["generated_password"]) >= 8)
         # Generated temp password actually works for login
         self._auth_header("hod.stu@example.com", stu_body["generated_password"])
@@ -4498,7 +4499,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
         )
         self.assertEqual(tch.status_code, 201, tch.content)
         self.assertEqual(tch.json()["user"]["base_role"], "teacher")
-        self.assertIsNone(tch.json()["user"]["register_no"])
+        self.assertIsNone(tch.json()["user"]["roll_number"])
 
         # Blocked (403): student in other dept by name
         other_name = self._post_account(
@@ -4510,7 +4511,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
                 "department": "Commerce",
                 "program_level": "UG",
                 "year_of_study": 1,
-                "register_no": "COM26001",
+                "roll_number": "COM26001",
             },
             self.hod_hdr,
         )
@@ -4540,7 +4541,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
                 "department": "Astrology",
                 "program_level": "UG",
                 "year_of_study": 1,
-                "register_no": "AST26001",
+                "roll_number": "AST26001",
             },
             self.hod_hdr,
         )
@@ -4572,7 +4573,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
                 "department": "Commerce",
                 "program_level": "PG",
                 "year_of_study": 1,
-                "register_no": "COM26PG1",
+                "roll_number": "COM26PG1",
             },
             self.principal_hdr,
         )
@@ -4622,7 +4623,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
         # Admin CAN create student, teacher, hod, principal in any dept (principal dept optional)
         for idx, (acct_type, desig, dept, extra) in enumerate(
             [
-                ("student", None, "Commerce", {"program_level": "UG", "year_of_study": 4, "register_no": "ADM26S1"}),
+                ("student", None, "Commerce", {"program_level": "UG", "year_of_study": 4, "roll_number": "ADM26S1"}),
                 ("staff", "teacher", "Commerce", {"staff_id": "ADM-TCH-1"}),
                 ("staff", "hod", "Physics", {"staff_id": "ADM-HOD-1"}),
                 ("staff", "principal", None, {"staff_id": "ADM-PRN-1"}),
@@ -4724,6 +4725,51 @@ class HierarchicalAccountProvisioningTests(TestCase):
         self.assertEqual(adm_report["failed_count"], 1)
         self.assertEqual(adm_report["results"][0]["status"], "created")
         self.assertEqual(adm_report["results"][1]["status"], "failed")
+
+    def test_duplicate_short_numeric_roll_number_allowed_across_depts_and_years(self):
+        # Single account creation: same roll_number "7" across different departments and years
+        for idx, (dept, year) in enumerate([("BCA", 1), ("Commerce", 1), ("BCA", 2)]):
+            res = self._post_account(
+                {
+                    "account_type": "student",
+                    "full_name": f"Roll Seven {idx}",
+                    "email": f"roll7.{idx}@example.com",
+                    "phone": f"+91984707000{idx}",
+                    "program_level": "UG",
+                    "department": dept,
+                    "year_of_study": year,
+                    "roll_number": "7",
+                },
+                self.admin_hdr,
+            )
+            self.assertEqual(res.status_code, 201, f"case {idx}: {res.content}")
+            self.assertEqual(res.json()["user"]["roll_number"], "7")
+
+        # Bulk CSV import: two students in different departments/years both with roll_number "12"
+        dup_csv = "\n".join(
+            [
+                "full_name,email,phone,account_type,designation,department,program,year,roll_number,staff_id,password",
+                "CSV Roll Twelve BCA,csv.r12.bca@example.com,+919847071001,student,,BCA,UG,1,12,,",
+                "CSV Roll Twelve COM,csv.r12.com@example.com,+919847071002,student,,Commerce,PG,2,12,,",
+            ]
+        )
+        csv_res = self._upload_csv(dup_csv, self.admin_hdr)
+        self.assertEqual(csv_res.status_code, 200, csv_res.content)
+        report = csv_res.json()
+        self.assertEqual(report["created_count"], 2, report)
+        self.assertEqual(report["failed_count"], 0, report)
+        self.assertEqual(Profile.objects.get(email="csv.r12.bca@example.com").roll_number, "12")
+        self.assertEqual(Profile.objects.get(email="csv.r12.com@example.com").roll_number, "12")
+
+        # Profile self-update: updating an existing student to roll_number "7" succeeds (no 409)
+        upd = self.client.patch(
+            "/api/auth/me",
+            data=json.dumps({"roll_number": "7"}),
+            content_type="application/json",
+            **self.student_hdr,
+        )
+        self.assertEqual(upd.status_code, 200, upd.content)
+        self.assertEqual(upd.json()["roll_number"], "7")
 
 
 class NotificationTests(TestCase):
@@ -5060,3 +5106,324 @@ class CommunityUniquenessTests(TestCase):
         self.assertEqual(body["name"], "bca")
         self.assertEqual(body["slug"], "bca")
         self.assertEqual(body["description"], "Updated department description")
+
+
+class RoleAssignmentAndAccountDeletionTests(TestCase):
+    """Tests for single/bulk role edits, unassignments, and safe account deletion."""
+
+    def setUp(self):
+        self.client = Client()
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.bca = Community.objects.get(slug="bca")
+        self.commerce = Community.objects.get(slug="commerce")
+        self.club = Community.objects.create(
+            name="Tech Club Delete Test",
+            slug="tech-club-delete-test",
+            kind=CommunityKind.CLUB,
+        )
+        self.teacher_role = Role.objects.get(slug="teacher")
+        self.hod_role = Role.objects.get(slug="hod")
+        self.principal_role = Role.objects.get(slug="principal")
+        self.student_role = Role.objects.get(slug="student")
+
+        self.admin = Profile.objects.create_superuser(
+            email="rbac.del.admin@example.com",
+            password="StrongPassword123!",
+            full_name="RBAC Admin",
+        )
+        self.principal = Profile.objects.create_user(
+            email="rbac.del.principal@example.com",
+            password="StrongPassword123!",
+            full_name="RBAC Principal",
+            account_type="staff",
+            designation="principal",
+            base_role=BaseRole.PRINCIPAL,
+        )
+        UserRole.objects.create(
+            user=self.principal,
+            role=self.principal_role,
+            scope_type=ScopeType.GLOBAL,
+        )
+        self.user_a = Profile.objects.create_user(
+            email="rbac.del.a@example.com",
+            password="StrongPassword123!",
+            full_name="User Alpha",
+            account_type="staff",
+            designation="teacher",
+            base_role=BaseRole.TEACHER,
+            department=self.bca,
+        )
+        self.user_b = Profile.objects.create_user(
+            email="rbac.del.b@example.com",
+            password="StrongPassword123!",
+            full_name="User Beta",
+            account_type="staff",
+            designation="teacher",
+            base_role=BaseRole.TEACHER,
+            department=self.commerce,
+        )
+        self.assign_a = UserRole.objects.create(
+            user=self.user_a,
+            role=self.teacher_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.bca.id,
+        )
+        self.assign_b = UserRole.objects.create(
+            user=self.user_b,
+            role=self.teacher_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.commerce.id,
+        )
+        self.admin_hdr = self._auth_header("rbac.del.admin@example.com")
+        self.principal_hdr = self._auth_header("rbac.del.principal@example.com")
+
+    def _auth_header(self, email: str, password: str = "StrongPassword123!") -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return {"HTTP_AUTHORIZATION": f"Bearer {res.json()['access']}"}
+
+    def test_unassign_role_removes_assignment_without_deleting_user(self):
+        res = self.client.delete(
+            f"/api/roles/assignments/{self.assign_a.id}",
+            **self.admin_hdr,
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(UserRole.objects.filter(id=self.assign_a.id).exists())
+        self.assertTrue(Profile.objects.filter(id=self.user_a.id).exists())
+        # User can still authenticate after role unassignment
+        self._auth_header(self.user_a.email)
+
+    def test_change_role_assignment_single_and_duplicate_merge(self):
+        upd = self.client.patch(
+            f"/api/roles/assignments/{self.assign_a.id}",
+            data=json.dumps(
+                {
+                    "role_id": str(self.hod_role.id),
+                    "scope_type": "community",
+                    "scope_id": str(self.commerce.id),
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(upd.status_code, 200, upd.content)
+        body = upd.json()
+        self.assertEqual(body["role_slug"], "hod")
+        self.assertEqual(body["scope_type"], "community")
+        self.assertEqual(body["scope_id"], str(self.commerce.id))
+        self.assertEqual(body["community_name"], self.commerce.name)
+        self.assertEqual(UserRole.objects.filter(user=self.user_a).count(), 1)
+
+        # Updating into an already-held (role, scope) merges cleanly without 500
+        UserRole.objects.create(
+            user=self.user_a,
+            role=self.student_role,
+            scope_type=ScopeType.GLOBAL,
+        )
+        merge = self.client.patch(
+            f"/api/roles/assignments/{self.assign_a.id}",
+            data=json.dumps(
+                {
+                    "role_id": str(self.student_role.id),
+                    "scope_type": "global",
+                    "scope_id": None,
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(merge.status_code, 200, merge.content)
+        self.assertEqual(UserRole.objects.filter(user=self.user_a).count(), 1)
+
+        # Non-admin (Principal rank 80) cannot escalate an assignment to Principal (80)
+        denied = self.client.patch(
+            f"/api/roles/assignments/{self.assign_b.id}",
+            data=json.dumps(
+                {
+                    "role_id": str(self.principal_role.id),
+                    "scope_type": "global",
+                }
+            ),
+            content_type="application/json",
+            **self.principal_hdr,
+        )
+        self.assertEqual(denied.status_code, 403, denied.content)
+
+    def test_delete_account_reassigns_protected_events_and_blocks_self_delete(self):
+        from core.models import AuditLog, Notification
+
+        # Attach protected Event.created_by, Registration, Notification, AuditLog, and club lead ref
+        now = timezone.now()
+        event = Event.objects.create(
+            slug="del-protected-event",
+            title="Protected Event",
+            start_at=now + timedelta(days=2),
+            end_at=now + timedelta(days=2, hours=2),
+            community=self.bca,
+            status=EventStatus.PUBLISHED,
+            created_by=self.user_a,
+        )
+        Registration.objects.create(
+            event=event,
+            student=self.user_a,
+            qr_token="EV-DEL-TEST-1",
+            status=RegistrationStatus.REGISTERED,
+        )
+        Notification.objects.create(
+            recipient=self.user_a,
+            title="Welcome",
+            message="Hello",
+        )
+        audit = AuditLog.objects.create(
+            actor=self.user_a,
+            action="test.actor_action",
+            target_type="event",
+            target_id=str(event.id),
+        )
+        self.club.lead_user_ids = [str(self.user_a.id), str(self.user_b.id)]
+        self.club.save(update_fields=["lead_user_ids"])
+
+        # Non-admin cannot delete accounts
+        self.assertEqual(
+            self.client.delete(
+                f"/api/accounts/{self.user_a.id}", **self.principal_hdr
+            ).status_code,
+            403,
+        )
+
+        # Admin cannot delete self
+        self_res = self.client.delete(
+            f"/api/accounts/{self.admin.id}", **self.admin_hdr
+        )
+        self.assertEqual(self_res.status_code, 400, self_res.content)
+        self.assertTrue(Profile.objects.filter(id=self.admin.id).exists())
+
+        # Admin deletes user_a cleanly
+        del_res = self.client.delete(
+            f"/api/accounts/{self.user_a.id}", **self.admin_hdr
+        )
+        self.assertEqual(del_res.status_code, 200, del_res.content)
+        self.assertFalse(Profile.objects.filter(id=self.user_a.id).exists())
+        self.assertFalse(UserRole.objects.filter(user_id=self.user_a.id).exists())
+        self.assertFalse(Registration.objects.filter(student_id=self.user_a.id).exists())
+        self.assertFalse(Notification.objects.filter(recipient_id=self.user_a.id).exists())
+
+        # Protected event survives and is reassigned to deleting admin
+        event.refresh_from_db()
+        self.assertEqual(event.created_by_id, self.admin.id)
+
+        # Community lead_user_ids cleaned up
+        self.club.refresh_from_db()
+        self.assertEqual(self.club.lead_user_ids, [str(self.user_b.id)])
+
+        # Existing AuditLog retained with actor=None, new account.delete log added
+        audit.refresh_from_db()
+        self.assertIsNone(audit.actor_id)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="account.delete", target_id=str(self.user_a.id)
+            ).exists()
+        )
+
+    def test_bulk_role_change_unassign_and_account_deletion(self):
+        # 1. Bulk change role
+        chg = self.client.post(
+            "/api/roles/assignments/bulk",
+            data=json.dumps(
+                {
+                    "action": "change_role",
+                    "assignment_ids": [str(self.assign_a.id), str(self.assign_b.id)],
+                    "role_id": str(self.hod_role.id),
+                    "scope_type": "community",
+                    "scope_id": str(self.bca.id),
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(chg.status_code, 200, chg.content)
+        self.assertEqual(chg.json()["succeeded_count"], 2)
+        self.assertEqual(chg.json()["failed_count"], 0)
+        self.assertEqual(
+            UserRole.objects.filter(role=self.hod_role, scope_id=self.bca.id).count(),
+            2,
+        )
+
+        # 2. Bulk unassign (users survive)
+        unassign = self.client.post(
+            "/api/roles/assignments/bulk",
+            data=json.dumps(
+                {
+                    "action": "unassign",
+                    "assignment_ids": [str(self.assign_a.id), str(self.assign_b.id)],
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(unassign.status_code, 200, unassign.content)
+        self.assertEqual(unassign.json()["succeeded_count"], 2)
+        self.assertEqual(UserRole.objects.filter(user__in=[self.user_a, self.user_b]).count(), 0)
+        self.assertTrue(Profile.objects.filter(id=self.user_a.id).exists())
+        self.assertTrue(Profile.objects.filter(id=self.user_b.id).exists())
+
+        # 3. Bulk delete denied for non-admin
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/assignments/bulk",
+                data=json.dumps(
+                    {
+                        "action": "delete_accounts",
+                        "user_ids": [str(self.user_a.id)],
+                    }
+                ),
+                content_type="application/json",
+                **self.principal_hdr,
+            ).status_code,
+            403,
+        )
+
+        # 4. Bulk delete solo self rejected with 400
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/assignments/bulk",
+                data=json.dumps(
+                    {
+                        "action": "delete_accounts",
+                        "user_ids": [str(self.admin.id)],
+                    }
+                ),
+                content_type="application/json",
+                **self.admin_hdr,
+            ).status_code,
+            400,
+        )
+
+        # 5. Bulk delete mixed (user_a, user_b, admin): deletes user_a & user_b, skips/fails admin
+        bulk_del = self.client.post(
+            "/api/roles/assignments/bulk",
+            data=json.dumps(
+                {
+                    "action": "delete_accounts",
+                    "user_ids": [
+                        str(self.user_a.id),
+                        str(self.user_b.id),
+                        str(self.admin.id),
+                    ],
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(bulk_del.status_code, 200, bulk_del.content)
+        body = bulk_del.json()
+        self.assertEqual(body["succeeded_count"], 2)
+        self.assertEqual(body["failed_count"], 1)
+        self.assertFalse(Profile.objects.filter(id=self.user_a.id).exists())
+        self.assertFalse(Profile.objects.filter(id=self.user_b.id).exists())
+        self.assertTrue(Profile.objects.filter(id=self.admin.id).exists())

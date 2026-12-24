@@ -70,7 +70,7 @@ export interface GuestRecord {
   student_name: string;
   student_email: string;
   student_phone: string;
-  student_register_no: string | null;
+  student_roll_number: string | null;
   department_name: string;
   program_level: ProgramLevel | null;
   year_of_study: number | null;
@@ -115,7 +115,7 @@ const FALLBACK_GUESTS: GuestRecord[] = [
     student_name: "Aisha Mariyam",
     student_email: "aisha.m@campus.edu",
     student_phone: "+91 98470 11204",
-    student_register_no: "WMO24BCA012",
+    student_roll_number: "12",
     department_name: "BCA",
     program_level: "UG",
     year_of_study: 3,
@@ -142,7 +142,7 @@ const FALLBACK_GUESTS: GuestRecord[] = [
     student_name: "Muhammed Nihal",
     student_email: "nihal.k@campus.edu",
     student_phone: "+91 97452 88319",
-    student_register_no: "WMO25CS008",
+    student_roll_number: "8",
     department_name: "Computer Science",
     program_level: "PG",
     year_of_study: 1,
@@ -169,7 +169,7 @@ const FALLBACK_GUESTS: GuestRecord[] = [
     student_name: "Fathima Sana",
     student_email: "sana.f@campus.edu",
     student_phone: "+91 99612 44018",
-    student_register_no: null,
+    student_roll_number: null,
     department_name: "Commerce",
     program_level: "UG",
     year_of_study: 2,
@@ -196,7 +196,7 @@ const FALLBACK_GUESTS: GuestRecord[] = [
     student_name: "Arjun Krishnan",
     student_email: "arjun.kr@campus.edu",
     student_phone: "+91 94471 55209",
-    student_register_no: "WMO23BCA041",
+    student_roll_number: "41",
     department_name: "BCA",
     program_level: "UG",
     year_of_study: 4,
@@ -223,7 +223,7 @@ const FALLBACK_GUESTS: GuestRecord[] = [
     student_name: "Sneha Varghese",
     student_email: "sneha.v@campus.edu",
     student_phone: "+91 98950 61233",
-    student_register_no: "WMO25ENG019",
+    student_roll_number: "19",
     department_name: "English",
     program_level: "PG",
     year_of_study: 2,
@@ -250,7 +250,7 @@ const FALLBACK_GUESTS: GuestRecord[] = [
     student_name: "Rohan Dev",
     student_email: "rohan.d@campus.edu",
     student_phone: "+91 95390 77812",
-    student_register_no: null,
+    student_roll_number: null,
     department_name: "Physics",
     program_level: "UG",
     year_of_study: 1,
@@ -608,7 +608,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
               student_name: reg.student_name,
               student_email: reg.student_email,
               student_phone: reg.student_phone,
-              student_register_no: reg.student_register_no,
+              student_roll_number: reg.student_roll_number,
               department_name: rosterEntry?.department_name || parsed.department,
               program_level:
                 (rosterEntry?.program_level as ProgramLevel | null) || parsed.level,
@@ -698,7 +698,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                 student_name: reg.student_name,
                 student_email: reg.student_email,
                 student_phone: reg.student_phone,
-                student_register_no: reg.student_register_no,
+                student_roll_number: reg.student_roll_number,
                 department_name: rosterEntry?.department_name || parsed.department,
                 program_level:
                   (rosterEntry?.program_level as ProgramLevel | null) || parsed.level,
@@ -787,7 +787,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           g.student_phone,
           g.department_name,
           g.event_title,
-          g.student_register_no || "",
+          g.student_roll_number || "",
         ]
           .join(" ")
           .toLowerCase();
@@ -986,7 +986,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
       g.student_name,
       g.student_email,
       g.student_phone,
-      g.student_register_no || "",
+      g.student_roll_number || "",
       g.department_name,
       g.program_level || "",
       g.year_of_study ? String(g.year_of_study) : "",
@@ -1049,7 +1049,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           student_name: reg.student_name,
           student_email: reg.student_email,
           student_phone: reg.student_phone,
-          student_register_no: reg.student_register_no,
+          student_roll_number: reg.student_roll_number,
           department_name: reg.student_department_name || parsed.department,
           program_level: (reg.student_program_level as ProgramLevel | null) || parsed.level,
           year_of_study: reg.student_year_of_study ?? parsed.year,
@@ -1098,7 +1098,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
       student_name: newName.trim(),
       student_email: normalizedEmail,
       student_phone: newPhone.trim(),
-      student_register_no: null,
+      student_roll_number: null,
       department_name: resolvedDept,
       program_level: resolvedLevel,
       year_of_study: resolvedYear,
@@ -1838,11 +1838,11 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                   <Phone className="w-4 h-4 text-primary shrink-0" />
                   <span>{activeGuest.student_phone || "No phone provided"}</span>
                 </div>
-                {activeGuest.student_register_no && (
+                {activeGuest.student_roll_number && (
                   <div className="flex items-center justify-between pt-1 border-t border-white/35">
                     <span className="text-on-surface-secondary">Roll Number</span>
                     <span className="font-mono text-mono-sm text-on-surface">
-                      {activeGuest.student_register_no}
+                      {activeGuest.student_roll_number}
                     </span>
                   </div>
                 )}

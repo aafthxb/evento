@@ -21,14 +21,14 @@ from core.models import (
 @admin.register(Profile)
 class ProfileAdmin(UserAdmin):
     model = Profile
-    list_display = ("email", "full_name", "base_role", "program_level", "department", "year_of_study", "register_no", "is_active")
+    list_display = ("email", "full_name", "base_role", "program_level", "department", "year_of_study", "roll_number", "is_active")
     list_filter = ("base_role", "program_level", "department", "is_active", "is_staff")
-    search_fields = ("email", "full_name", "phone", "register_no")
+    search_fields = ("email", "full_name", "phone", "roll_number")
     ordering = ("email",)
     fieldsets = (
         (None, {"fields": ("email", "password")}),
         ("Personal", {"fields": ("full_name", "phone", "avatar_url")}),
-        ("Academic", {"fields": ("program_level", "department", "department_name", "year_of_study", "register_no")}),
+        ("Academic", {"fields": ("program_level", "department", "department_name", "year_of_study", "roll_number")}),
         ("Permissions", {"fields": ("base_role", "is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
         ("Important dates", {"fields": ("last_login",)}),
     )

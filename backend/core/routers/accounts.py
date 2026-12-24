@@ -1,13 +1,16 @@
 """Hierarchical account provisioning and bulk CSV import router."""
 import csv
 import io
+from uuid import UUID
 
+from django.shortcuts import get_object_or_404
 from ninja import File, Router, UploadedFile
 from ninja_jwt.authentication import JWTAuth
 
 from config.permissions import (
     get_account_provisioning_scope,
     require_account_provisioning,
+    require_admin,
 )
 from core.models import Profile
 from core.routers.auth import serialize_profile
@@ -18,7 +21,11 @@ from core.schemas import (
     BulkImportRowResultOut,
     MessageOut,
 )
-from core.services.accounts import AccountProvisionError, provision_single_account
+from core.services.accounts import (
+    AccountProvisionError,
+    delete_user_account,
+    provision_single_account,
+)
 from core.services.audit import log_activity
 
 router = Router(tags=["Accounts"])
@@ -150,7 +157,7 @@ def bulk_import_accounts(request, file: UploadedFile = File(...)):
             "department_id": norm.get("department_id") or None,
             "program_level": norm.get("program") or norm.get("program_level") or None,
             "year_of_study": norm.get("year") or norm.get("year_of_study") or None,
-            "register_no": norm.get("roll_number") or norm.get("register_no") or None,
+            "roll_number": norm.get("roll_number") or None,
             "staff_id": norm.get("staff_id") or None,
         }
 
@@ -206,3 +213,26 @@ def bulk_import_accounts(request, file: UploadedFile = File(...)):
         failed_count=failed_count,
         results=results,
     )
+
+
+@router.delete(
+    "/{user_id}",
+    response={
+        200: MessageOut,
+        400: MessageOut,
+        403: MessageOut,
+        404: MessageOut,
+        409: MessageOut,
+    },
+    auth=JWTAuth(),
+)
+@require_admin
+def delete_account(request, user_id: UUID):
+    """Permanently delete a user account (admin-only, blocks self-deletion)."""
+    actor: Profile = request.auth
+    target = get_object_or_404(Profile, id=user_id)
+    try:
+        info = delete_user_account(actor, target)
+    except AccountProvisionError as exc:
+        return exc.status_code, {"detail": exc.detail}
+    return 200, {"detail": f"Deleted account {info['full_name']} ({info['email']})."}

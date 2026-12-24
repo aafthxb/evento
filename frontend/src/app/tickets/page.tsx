@@ -498,9 +498,9 @@ export default function TicketsPage() {
                             <div className="pt-1 flex flex-wrap gap-3 font-body text-label-sm text-on-surface-muted">
                               <span>{reg.ticket_name || "General Entry"}</span>
                               <span className="capitalize">{reg.attendance_mode} session</span>
-                              {reg.student_register_no && (
+                              {reg.student_roll_number && (
                                 <span className="font-mono text-on-surface">
-                                  {reg.student_register_no}
+                                  {reg.student_roll_number}
                                 </span>
                               )}
                             </div>

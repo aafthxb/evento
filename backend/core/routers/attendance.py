@@ -98,7 +98,7 @@ def get_attendance_roster(
             Q(student__full_name__icontains=term)
             | Q(student__email__icontains=term)
             | Q(student__phone__icontains=term)
-            | Q(student__register_no__icontains=term)
+            | Q(student__roll_number__icontains=term)
             | Q(qr_token__icontains=term)
         )
 
@@ -109,7 +109,7 @@ def get_attendance_roster(
             full_name=r.student.full_name,
             email=r.student.email,
             phone=r.student.phone,
-            register_no=r.student.register_no,
+            roll_number=r.student.roll_number,
             academic_label=r.student.academic_label,
             program_level=r.student.program_level,
             department_name=_dept_name(r.student),
@@ -273,7 +273,7 @@ def scan_attendance(request, event_id: UUID, payload: AttendanceScanIn):
         student_name=reg.student.full_name,
         student_email=reg.student.email,
         student_phone=reg.student.phone,
-        student_register_no=reg.student.register_no,
+        student_roll_number=reg.student.roll_number,
         student_academic_label=reg.student.academic_label,
         ticket_id=reg.ticket_id,
         ticket_name=reg.ticket.name if reg.ticket_id else None,

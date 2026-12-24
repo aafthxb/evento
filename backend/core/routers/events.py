@@ -811,7 +811,7 @@ def list_event_participants(
             Q(student__full_name__icontains=term)
             | Q(student__email__icontains=term)
             | Q(student__phone__icontains=term)
-            | Q(student__register_no__icontains=term)
+            | Q(student__roll_number__icontains=term)
         )
 
     return [
@@ -824,7 +824,7 @@ def list_event_participants(
             program_level=reg.student.program_level,
             department_name=reg.student.department_name or (reg.student.department.name if reg.student.department_id else ""),
             year_of_study=reg.student.year_of_study,
-            register_no=reg.student.register_no,
+            roll_number=reg.student.roll_number,
             ticket_name=reg.ticket.name if reg.ticket_id else None,
             status=reg.status,
             morning_scanned_at=reg.morning_scanned_at,

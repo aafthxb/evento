@@ -32,7 +32,7 @@ class SignupIn(Schema):
     department_id: UUID | None = None
     department: str | None = None
     year_of_study: int | None = Field(default=None, ge=1, le=4)
-    register_no: str | None = Field(default=None, max_length=40)
+    roll_number: str | None = Field(default=None, max_length=40)
 
     @field_validator("full_name", "phone")
     @classmethod
@@ -60,7 +60,7 @@ class SignupIn(Schema):
         cleaned = value.strip().lower()
         return cleaned or None
 
-    @field_validator("register_no", "staff_id")
+    @field_validator("roll_number", "staff_id")
     @classmethod
     def normalize_identifier(cls, value: str | None) -> str | None:
         if value is None:
@@ -137,7 +137,7 @@ class ProfileUpdateIn(Schema):
     department_id: UUID | None = None
     department: str | None = None
     year_of_study: int | None = Field(default=None, ge=1, le=4)
-    register_no: str | None = Field(default=None, max_length=40)
+    roll_number: str | None = Field(default=None, max_length=40)
 
     @field_validator("account_type", "designation")
     @classmethod
@@ -147,7 +147,7 @@ class ProfileUpdateIn(Schema):
         cleaned = value.strip().lower()
         return cleaned or None
 
-    @field_validator("register_no", "staff_id")
+    @field_validator("roll_number", "staff_id")
     @classmethod
     def normalize_identifier(cls, value: str | None) -> str | None:
         if value is None:
@@ -185,7 +185,7 @@ class ProfileOut(Schema):
     department_id: UUID | None = None
     department_name: str = ""
     year_of_study: int | None = None
-    register_no: str | None = None
+    roll_number: str | None = None
     base_role: str
     is_superuser: bool = False
     can_manage_roles: bool = False
@@ -223,7 +223,6 @@ class AccountCreateIn(Schema):
     department_id: UUID | None = None
     department: str | None = None
     year_of_study: int | None = Field(default=None, ge=1, le=4)
-    register_no: str | None = Field(default=None, max_length=40)
     roll_number: str | None = Field(default=None, max_length=40)
 
     @field_validator("full_name", "phone")
@@ -263,7 +262,7 @@ class AccountCreateIn(Schema):
         cleaned = value.strip().lower()
         return cleaned or None
 
-    @field_validator("register_no", "roll_number", "staff_id")
+    @field_validator("roll_number", "staff_id")
     @classmethod
     def normalize_identifier(cls, value: str | None) -> str | None:
         if value is None:
@@ -280,9 +279,7 @@ class AccountCreateIn(Schema):
         return cleaned or None
 
     @model_validator(mode="after")
-    def normalize_roll_and_year(self) -> "AccountCreateIn":
-        if not self.register_no and self.roll_number:
-            self.register_no = self.roll_number
+    def validate_program_year(self) -> "AccountCreateIn":
         if self.program_level == "PG" and self.year_of_study is not None and self.year_of_study > 2:
             raise ValueError("PG students must select 1st Year (1) or 2nd Year (2).")
         if self.program_level == "UG" and self.year_of_study is not None and self.year_of_study > 4:
@@ -361,6 +358,37 @@ class RoleAssignmentOut(Schema):
     scope_type: str
     scope_id: UUID | None = None
     community_name: str | None = None
+
+
+class RoleAssignmentUpdateIn(Schema):
+    role_id: UUID
+    scope_type: Literal["global", "community"] = "global"
+    scope_id: UUID | None = None
+
+
+class RoleAssignmentBulkIn(Schema):
+    action: Literal["change_role", "unassign", "delete_accounts"]
+    assignment_ids: list[UUID] = Field(default_factory=list)
+    user_ids: list[UUID] = Field(default_factory=list)
+    role_id: UUID | None = None
+    scope_type: Literal["global", "community"] = "global"
+    scope_id: UUID | None = None
+
+
+class RoleAssignmentBulkItemOut(Schema):
+    id: str
+    label: str = ""
+    status: Literal["succeeded", "skipped", "failed"]
+    reason: str = ""
+
+
+class RoleAssignmentBulkOut(Schema):
+    action: Literal["change_role", "unassign", "delete_accounts"]
+    processed_count: int
+    succeeded_count: int
+    failed_count: int
+    detail: str
+    results: list[RoleAssignmentBulkItemOut] = Field(default_factory=list)
 
 
 class CommunityOut(Schema):
@@ -689,7 +717,7 @@ class PastParticipantOut(Schema):
     program_level: str | None = None
     department_name: str = ""
     year_of_study: int | None = None
-    register_no: str | None = None
+    roll_number: str | None = None
     ticket_name: str | None = None
     status: str
     morning_scanned_at: datetime | None = None
@@ -766,7 +794,7 @@ class UpiSubtotalOut(Schema):
 class RegisterEventIn(Schema):
     ticket_ids: list[UUID] = Field(default_factory=list)
     payment_note: str = ""
-    register_no: str | None = None
+    roll_number: str | None = None
 
 
 class PaymentSubmitIn(Schema):
@@ -850,7 +878,7 @@ class StudentRegistrationOut(Schema):
     student_name: str
     student_email: str
     student_phone: str = ""
-    student_register_no: str | None = None
+    student_roll_number: str | None = None
     student_department_name: str = ""
     student_program_level: str | None = None
     student_year_of_study: int | None = None
@@ -939,7 +967,7 @@ class AttendanceScanOut(Schema):
     student_name: str
     student_email: str
     student_phone: str = ""
-    student_register_no: str | None = None
+    student_roll_number: str | None = None
     student_department_name: str = ""
     student_program_level: str | None = None
     student_year_of_study: int | None = None
@@ -963,7 +991,7 @@ class AttendanceEntryOut(Schema):
     full_name: str
     email: str
     phone: str = ""
-    register_no: str | None = None
+    roll_number: str | None = None
     academic_label: str = ""
     program_level: str | None = None
     department_name: str = ""
@@ -1050,7 +1078,7 @@ class CertificateBatchOut(Schema):
 class OdStudentOut(Schema):
     registration_id: UUID
     full_name: str
-    register_no: str | None = None
+    roll_number: str | None = None
     email: str
     phone: str = ""
     ticket_name: str | None = None
