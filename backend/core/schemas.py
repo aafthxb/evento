@@ -356,6 +356,13 @@ class RoleAssignmentOut(Schema):
     user_is_superuser: bool = False
     user_department_id: UUID | None = None
     user_department_name: str = ""
+    user_avatar_url: str | None = None
+    user_program_level: str | None = None
+    user_year_of_study: int | None = None
+    user_roll_number: str | None = None
+    user_designation: str | None = None
+    user_staff_id: str | None = None
+    user_phone: str = ""
     has_role: bool = True
     role_id: UUID | None = None
     role_slug: str | None = None

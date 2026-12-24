@@ -6,8 +6,10 @@ import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRightLeft,
+  ChevronRight,
   Pencil,
   Plus,
+  Search,
   Shield,
   ShieldAlert,
   Trash2,
@@ -15,10 +17,18 @@ import {
   UserPlus,
   UserX,
   Users,
+  X,
 } from "lucide-react";
 
 import { AdminModal } from "@/components/AdminModal";
 import { useAuth } from "@/components/AuthProvider";
+import {
+  UserDetailDrawer,
+  formatAccountTypeLabel,
+  formatScopeLabel,
+  getUserInitials,
+  type GroupedUser,
+} from "@/components/UserDetailDrawer";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
   ApiError,
@@ -71,6 +81,47 @@ function isTargetAdmin(row: RoleAssignment): boolean {
       row.user_base_role === "super_admin" ||
       row.role_slug === "admin" ||
       row.role_slug === "super_admin"
+  );
+}
+
+function isGroupedUserAdmin(u: GroupedUser): boolean {
+  return Boolean(
+    u.isSuperuser ||
+      u.baseRole === "admin" ||
+      u.baseRole === "super_admin" ||
+      u.roleAssignments.some(isTargetAdmin)
+  );
+}
+
+function UserRowAvatar({
+  fullName,
+  email,
+  avatarUrl,
+}: {
+  fullName: string;
+  email: string;
+  avatarUrl: string | null;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
+
+  return (
+    <span className="w-8 h-8 rounded-full bg-primary-container border border-border-strong/60 text-primary font-label text-[11px] font-semibold flex items-center justify-center shrink-0 overflow-hidden">
+      {avatarUrl && !imgFailed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={avatarUrl}
+          alt=""
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        getUserInitials(fullName, email)
+      )}
+    </span>
   );
 }
 
@@ -152,6 +203,8 @@ export function RolesManager() {
   );
   const [assignments, setAssignments] = useState<RoleAssignment[]>([]);
   const [loadingRoles, setLoadingRoles] = useState(false);
+  const [loadingAssignments, setLoadingAssignments] = useState(false);
+  const [hasLoadedAssignments, setHasLoadedAssignments] = useState(false);
   const [refreshingRoles, setRefreshingRoles] = useState(false);
   const [refreshingAssignments, setRefreshingAssignments] = useState(false);
   const hasLoadedRolesRef = useRef(false);
@@ -189,13 +242,19 @@ export function RolesManager() {
   const [savingChangeRole, setSavingChangeRole] = useState(false);
 
   // Delete Account confirmation modals (single & bulk)
-  const [deleteUserTarget, setDeleteUserTarget] = useState<RoleAssignment | null>(null);
+  const [deleteUserTarget, setDeleteUserTarget] = useState<GroupedUser | null>(null);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [revokingAssignmentId, setRevokingAssignmentId] = useState<string | null>(null);
 
-  // Multi-select state for Users
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  // User detail drawer & client-side search
+  const [inspectedUserId, setInspectedUserId] = useState<string | null>(null);
+  const [userSearchQuery, setUserSearchQuery] = useState("");
+  const userSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Multi-select state for Users (deduplicated by user_id)
+  const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(() => new Set());
   const selectAllRef = useRef<HTMLInputElement | null>(null);
 
   const isAdminUser = isAdmin(user);
@@ -292,86 +351,228 @@ export function RolesManager() {
     ]
   );
 
-  const canUnassignRow = useCallback(
-    (a: RoleAssignment) => isRowAssigned(a) && canModifyAssignment(a),
-    [canModifyAssignment]
+  const groupedUsers = useMemo<GroupedUser[]>(() => {
+    const map = new Map<string, RoleAssignment[]>();
+    for (const row of assignments) {
+      const existing = map.get(row.user_id);
+      if (existing) {
+        existing.push(row);
+      } else {
+        map.set(row.user_id, [row]);
+      }
+    }
+
+    const result: GroupedUser[] = [];
+    map.forEach((rows, userId) => {
+      const active = rows.filter(isRowAssigned).sort((a, b) => {
+        const rankDiff = (b.role_rank ?? -1) - (a.role_rank ?? -1);
+        if (rankDiff !== 0) return rankDiff;
+        const nameDiff = (a.role_name || "").localeCompare(b.role_name || "");
+        if (nameDiff !== 0) return nameDiff;
+        return (a.community_name || "").localeCompare(b.community_name || "");
+      });
+
+      const primary = active[0] ?? rows[0];
+      const selfProfile = user && user.id === userId ? user : null;
+      const pick = <T,>(getter: (r: RoleAssignment) => T | null | undefined): T | undefined => {
+        for (const r of rows) {
+          const val = getter(r);
+          if (val !== undefined && val !== null && val !== "") return val;
+        }
+        return undefined;
+      };
+
+      const hasRole = active.length > 0;
+      const highestRank = hasRole
+        ? Math.max(...active.map((r) => r.role_rank ?? 0))
+        : -1;
+
+      result.push({
+        userId,
+        fullName: pick((r) => r.user_full_name) ?? selfProfile?.full_name ?? primary.user_full_name,
+        email: pick((r) => r.user_email) ?? selfProfile?.email ?? primary.user_email,
+        baseRole: pick((r) => r.user_base_role) ?? selfProfile?.base_role ?? "",
+        accountType: pick((r) => r.user_account_type) ?? selfProfile?.account_type ?? "",
+        isSuperuser: rows.some((r) => Boolean(r.user_is_superuser)) || Boolean(selfProfile?.is_superuser),
+        departmentId: pick((r) => r.user_department_id) ?? selfProfile?.department_id ?? null,
+        departmentName: pick((r) => r.user_department_name) ?? selfProfile?.department_name ?? "",
+        avatarUrl: pick((r) => r.user_avatar_url) ?? selfProfile?.avatar_url ?? null,
+        programLevel: pick((r) => r.user_program_level) ?? selfProfile?.program_level ?? null,
+        yearOfStudy:
+          rows.find((r) => typeof r.user_year_of_study === "number")?.user_year_of_study ??
+          selfProfile?.year_of_study ??
+          null,
+        rollNumber: pick((r) => r.user_roll_number) ?? selfProfile?.roll_number ?? null,
+        designation: pick((r) => r.user_designation) ?? selfProfile?.designation ?? null,
+        staffId: pick((r) => r.user_staff_id) ?? selfProfile?.staff_id ?? null,
+        phone: pick((r) => r.user_phone) ?? selfProfile?.phone ?? "",
+        hasRole,
+        roleAssignments: active,
+        primaryAssignment: primary,
+        highestRank,
+      });
+    });
+
+    return result.sort((a, b) => {
+      const rankDiff = b.highestRank - a.highestRank;
+      if (rankDiff !== 0) return rankDiff;
+      const nameDiff = a.fullName.localeCompare(b.fullName, undefined, {
+        sensitivity: "base",
+      });
+      if (nameDiff !== 0) return nameDiff;
+      return a.email.localeCompare(b.email, undefined, { sensitivity: "base" });
+    });
+  }, [assignments, user]);
+
+  const totalUsersCount = groupedUsers.length;
+
+  const trimmedSearchQuery = userSearchQuery.trim();
+  const isSearchFiltered = trimmedSearchQuery.length > 0;
+
+  const filteredUsers = useMemo(() => {
+    if (!isSearchFiltered) return groupedUsers;
+    const q = trimmedSearchQuery.toLowerCase();
+    return groupedUsers.filter((u) => {
+      if (
+        u.fullName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.departmentName.toLowerCase().includes(q) ||
+        u.accountType.toLowerCase().includes(q) ||
+        (u.rollNumber && u.rollNumber.toLowerCase().includes(q)) ||
+        (u.staffId && u.staffId.toLowerCase().includes(q))
+      ) {
+        return true;
+      }
+      if (!u.hasRole) {
+        return "no role".includes(q) || "unassigned".includes(q);
+      }
+      return u.roleAssignments.some((a) => {
+        const scopeWord = a.scope_type === "community" ? "community" : "global";
+        return (
+          (a.role_name && a.role_name.toLowerCase().includes(q)) ||
+          (a.role_slug && a.role_slug.toLowerCase().includes(q)) ||
+          (a.community_name && a.community_name.toLowerCase().includes(q)) ||
+          scopeWord.includes(q)
+        );
+      });
+    });
+  }, [groupedUsers, isSearchFiltered, trimmedSearchQuery]);
+
+  const getModifiableAssignments = useCallback(
+    (u: GroupedUser): RoleAssignment[] => {
+      if (!isAdminUser && isGroupedUserAdmin(u)) return [];
+      return u.roleAssignments.filter(canModifyAssignment);
+    },
+    [isAdminUser, canModifyAssignment]
   );
 
-  const isRowSelectable = useCallback(
-    (a: RoleAssignment) =>
-      canModifyAssignment(a) || (isAdminUser && a.user_id !== user?.id),
-    [canModifyAssignment, isAdminUser, user?.id]
+  const canChangeUserRole = useCallback(
+    (u: GroupedUser) => {
+      if (assignableRoles.length === 0) return false;
+      if (u.hasRole) return getModifiableAssignments(u).length > 0;
+      return !isGroupedUserAdmin(u) || isAdminUser
+        ? canModifyAssignment(u.primaryAssignment)
+        : false;
+    },
+    [assignableRoles.length, getModifiableAssignments, isAdminUser, canModifyAssignment]
   );
 
-  const totalUsersCount = useMemo(
-    () => new Set(assignments.map((a) => a.user_id)).size,
-    [assignments]
+  const isUserSelectable = useCallback(
+    (u: GroupedUser) =>
+      canChangeUserRole(u) ||
+      getModifiableAssignments(u).length > 0 ||
+      (isAdminUser && u.userId !== user?.id),
+    [canChangeUserRole, getModifiableAssignments, isAdminUser, user?.id]
   );
 
-  const selectableAssignments = useMemo(
-    () => assignments.filter(isRowSelectable),
-    [assignments, isRowSelectable]
+  const visibleSelectableUsers = useMemo(
+    () => filteredUsers.filter(isUserSelectable),
+    [filteredUsers, isUserSelectable]
   );
 
-  const selectedAssignments = useMemo(
-    () => assignments.filter((a) => selectedIds.has(getRowKey(a))),
-    [assignments, selectedIds]
+  const selectedUsers = useMemo(
+    () => groupedUsers.filter((u) => selectedUserIds.has(u.userId)),
+    [groupedUsers, selectedUserIds]
   );
-  const selectedCount = selectedAssignments.length;
-  const selectedModifiableRows = useMemo(
-    () => selectedAssignments.filter(canModifyAssignment),
-    [selectedAssignments, canModifyAssignment]
-  );
+  const selectedCount = selectedUsers.length;
+
   const selectedModifiableAssignmentIds = useMemo(
     () =>
-      selectedModifiableRows
-        .filter(isRowAssigned)
-        .map((a) => a.id as string),
-    [selectedModifiableRows]
+      Array.from(
+        new Set(
+          selectedUsers.flatMap((u) =>
+            getModifiableAssignments(u)
+              .map((a) => a.id)
+              .filter((id): id is string => Boolean(id))
+          )
+        )
+      ),
+    [selectedUsers, getModifiableAssignments]
   );
   const selectedModifiableUnassignedUserIds = useMemo(
     () =>
       Array.from(
         new Set(
-          selectedModifiableRows
-            .filter((a) => !isRowAssigned(a))
-            .map((a) => a.user_id)
+          selectedUsers
+            .filter(
+              (u) =>
+                !u.hasRole &&
+                (isAdminUser || !isGroupedUserAdmin(u)) &&
+                canModifyAssignment(u.primaryAssignment)
+            )
+            .map((u) => u.userId)
         )
       ),
-    [selectedModifiableRows]
+    [selectedUsers, isAdminUser, canModifyAssignment]
+  );
+  const selectedChangeableUsersCount = useMemo(
+    () =>
+      selectedUsers.filter(
+        (u) =>
+          getModifiableAssignments(u).length > 0 ||
+          (!u.hasRole &&
+            (isAdminUser || !isGroupedUserAdmin(u)) &&
+            canModifyAssignment(u.primaryAssignment))
+      ).length,
+    [selectedUsers, getModifiableAssignments, isAdminUser, canModifyAssignment]
   );
   const selectedChangeableCount =
     selectedModifiableAssignmentIds.length +
     selectedModifiableUnassignedUserIds.length;
-  const selectedUniqueUsers = useMemo(() => {
-    const map = new Map<string, RoleAssignment>();
-    for (const a of selectedAssignments) {
-      if (!map.has(a.user_id)) map.set(a.user_id, a);
-    }
-    return Array.from(map.values());
-  }, [selectedAssignments]);
   const selectedDeletableUsers = useMemo(
-    () => selectedUniqueUsers.filter((a) => a.user_id !== user?.id),
-    [selectedUniqueUsers, user?.id]
+    () => selectedUsers.filter((u) => u.userId !== user?.id),
+    [selectedUsers, user?.id]
   );
   const selectionIncludesSelf = useMemo(
-    () => Boolean(user?.id && selectedUniqueUsers.some((a) => a.user_id === user.id)),
-    [selectedUniqueUsers, user?.id]
+    () => Boolean(user?.id && selectedUsers.some((u) => u.userId === user.id)),
+    [selectedUsers, user?.id]
   );
   const allVisibleSelected =
-    selectableAssignments.length > 0 &&
-    selectableAssignments.every((a) => selectedIds.has(getRowKey(a)));
+    visibleSelectableUsers.length > 0 &&
+    visibleSelectableUsers.every((u) => selectedUserIds.has(u.userId));
   const someVisibleSelected =
-    selectableAssignments.some((a) => selectedIds.has(getRowKey(a))) &&
+    visibleSelectableUsers.some((u) => selectedUserIds.has(u.userId)) &&
     !allVisibleSelected;
 
-  const pruneSelectedKeys = useCallback((assignmentList: RoleAssignment[]) => {
-    setSelectedIds((prev) => {
+  const inspectedUser = useMemo(
+    () =>
+      inspectedUserId
+        ? groupedUsers.find((u) => u.userId === inspectedUserId) ?? null
+        : null,
+    [groupedUsers, inspectedUserId]
+  );
+
+  const isInitialUsersLoading =
+    (loadingRoles || loadingAssignments || !hasLoadedAssignments) &&
+    groupedUsers.length === 0;
+
+  const pruneSelectedUserIds = useCallback((assignmentList: RoleAssignment[]) => {
+    setSelectedUserIds((prev) => {
       if (prev.size === 0) return prev;
-      const validKeys = new Set(assignmentList.map(getRowKey));
+      const validIds = new Set(assignmentList.map((a) => a.user_id));
       const next = new Set<string>();
-      prev.forEach((key) => {
-        if (validKeys.has(key)) next.add(key);
+      prev.forEach((uid) => {
+        if (validIds.has(uid)) next.add(uid);
       });
       return next;
     });
@@ -379,11 +580,15 @@ export function RolesManager() {
 
   const loadAssignmentsData = useCallback(async () => {
     if (!getAccessToken()) return;
-    setRefreshingAssignments(true);
+    if (!hasLoadedAssignments) {
+      setLoadingAssignments(true);
+    } else {
+      setRefreshingAssignments(true);
+    }
     try {
       const assignmentList = await rolesApi.listAssignments();
       setAssignments(assignmentList);
-      pruneSelectedKeys(assignmentList);
+      pruneSelectedUserIds(assignmentList);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -391,9 +596,11 @@ export function RolesManager() {
           : "Could not refresh users. Verify the Django API is running."
       );
     } finally {
+      setLoadingAssignments(false);
       setRefreshingAssignments(false);
+      setHasLoadedAssignments(true);
     }
-  }, [pruneSelectedKeys]);
+  }, [hasLoadedAssignments, pruneSelectedUserIds]);
 
   const loadRolesData = useCallback(
     async (options?: { includeAssignments?: boolean }) => {
@@ -403,6 +610,7 @@ export function RolesManager() {
 
       if (isInitialLoad) {
         setLoadingRoles(true);
+        if (includeAssignments) setLoadingAssignments(true);
       } else {
         setRefreshingRoles(true);
         if (includeAssignments) setRefreshingAssignments(true);
@@ -421,7 +629,8 @@ export function RolesManager() {
         if (permList.length > 0) setAvailablePermissions(permList);
         if (assignmentList !== null) {
           setAssignments(assignmentList);
-          pruneSelectedKeys(assignmentList);
+          pruneSelectedUserIds(assignmentList);
+          setHasLoadedAssignments(true);
         }
       } catch (err) {
         setError(
@@ -432,13 +641,20 @@ export function RolesManager() {
       } finally {
         if (isInitialLoad) {
           setLoadingRoles(false);
+          if (includeAssignments) {
+            setLoadingAssignments(false);
+            setHasLoadedAssignments(true);
+          }
         } else {
           setRefreshingRoles(false);
-          if (includeAssignments) setRefreshingAssignments(false);
+          if (includeAssignments) {
+            setRefreshingAssignments(false);
+            setHasLoadedAssignments(true);
+          }
         }
       }
     },
-    [pruneSelectedKeys]
+    [pruneSelectedUserIds]
   );
 
   const syncAfterRoleMutation = useCallback(async () => {
@@ -685,7 +901,7 @@ export function RolesManager() {
 
   const handleRevokeAssignment = async (assignment: RoleAssignment) => {
     if (!assignment.id) return;
-    const rowKey = getRowKey(assignment);
+    setRevokingAssignmentId(assignment.id);
     setError(null);
     setNotice(null);
     try {
@@ -712,12 +928,6 @@ export function RolesManager() {
         }
         return prev.filter((item) => item.id !== assignment.id);
       });
-      setSelectedIds((prev) => {
-        if (!prev.has(rowKey)) return prev;
-        const next = new Set(prev);
-        next.delete(rowKey);
-        return next;
-      });
       setNotice(
         `Removed ${assignment.role_name || "role"} from ${assignment.user_full_name}.`
       );
@@ -726,6 +936,8 @@ export function RolesManager() {
       setError(
         err instanceof ApiError ? err.message : "Failed to remove role assignment."
       );
+    } finally {
+      setRevokingAssignmentId(null);
     }
   };
 
@@ -810,7 +1022,7 @@ export function RolesManager() {
           const firstFail = res.results.find((r) => r.status === "failed");
           if (firstFail?.reason) setError(`${res.failed_count} failed: ${firstFail.reason}`);
         }
-        setSelectedIds(new Set());
+        setSelectedUserIds(new Set());
       } else if (changeRoleTarget) {
         const updated = isRowAssigned(changeRoleTarget)
           ? await rolesApi.updateAssignment(
@@ -858,15 +1070,17 @@ export function RolesManager() {
     setNotice(null);
     try {
       const target = deleteUserTarget;
-      const res = await accountsApi.delete(target.user_id);
-      setNotice(res.detail || `Deleted account ${target.user_full_name}.`);
+      const res = await accountsApi.delete(target.userId);
+      setNotice(res.detail || `Deleted account ${target.fullName}.`);
       setDeleteUserTarget(null);
-      setAssignments((prev) => prev.filter((a) => a.user_id !== target.user_id));
-      setSelectedIds((prev) => {
+      if (inspectedUserId === target.userId) {
+        setInspectedUserId(null);
+      }
+      setAssignments((prev) => prev.filter((a) => a.user_id !== target.userId));
+      setSelectedUserIds((prev) => {
+        if (!prev.has(target.userId)) return prev;
         const next = new Set(prev);
-        for (const a of assignments) {
-          if (a.user_id === target.user_id) next.delete(getRowKey(a));
-        }
+        next.delete(target.userId);
         return next;
       });
       await syncAfterAssignmentMutation();
@@ -894,11 +1108,11 @@ export function RolesManager() {
         const firstFail = res.results.find((r) => r.status === "failed");
         if (firstFail?.reason) setError(`${res.failed_count} failed: ${firstFail.reason}`);
       }
-      setSelectedIds(new Set());
+      setSelectedUserIds(new Set());
       await syncAfterAssignmentMutation();
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to unassign selected roles."
+        err instanceof ApiError ? err.message : "Failed to remove selected roles."
       );
     } finally {
       setBulkBusy(false);
@@ -911,7 +1125,7 @@ export function RolesManager() {
     setError(null);
     setNotice(null);
     try {
-      const deletedUserIds = new Set(selectedDeletableUsers.map((u) => u.user_id));
+      const deletedUserIds = new Set(selectedDeletableUsers.map((u) => u.userId));
       const res = await rolesApi.bulkAction({
         action: "delete_accounts",
         user_ids: Array.from(deletedUserIds),
@@ -924,8 +1138,11 @@ export function RolesManager() {
       setBulkDeleteModalOpen(false);
       if (res.failed_count === 0) {
         setAssignments((prev) => prev.filter((a) => !deletedUserIds.has(a.user_id)));
+        if (inspectedUserId && deletedUserIds.has(inspectedUserId)) {
+          setInspectedUserId(null);
+        }
       }
-      setSelectedIds(new Set());
+      setSelectedUserIds(new Set());
       await syncAfterAssignmentMutation();
     } catch (err) {
       setError(
@@ -936,21 +1153,25 @@ export function RolesManager() {
     }
   };
 
-  const toggleSelectRow = (rowKey: string) => {
-    setSelectedIds((prev) => {
+  const toggleSelectUser = (userId: string) => {
+    setSelectedUserIds((prev) => {
       const next = new Set(prev);
-      if (next.has(rowKey)) next.delete(rowKey);
-      else next.add(rowKey);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
       return next;
     });
   };
 
   const toggleSelectAllVisible = () => {
-    if (allVisibleSelected) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(selectableAssignments.map(getRowKey)));
-    }
+    setSelectedUserIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleSelectableUsers.forEach((u) => next.delete(u.userId));
+      } else {
+        visibleSelectableUsers.forEach((u) => next.add(u.userId));
+      }
+      return next;
+    });
   };
 
   const togglePermission = (perm: string) => {
@@ -1132,22 +1353,57 @@ export function RolesManager() {
         </section>
 
         <section className="glass-panel rounded-md overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
-            <h2 className="font-headline text-headline-sm text-on-surface">
-              Users
-            </h2>
-            <div className="flex items-center gap-2">
+          <div className="px-5 py-3.5 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <h2 className="font-headline text-headline-sm text-on-surface shrink-0">
+                Users
+              </h2>
               {refreshingAssignments && (
                 <span
                   aria-live="polite"
-                  className="font-body text-body-sm text-on-surface-muted"
+                  className="font-body text-body-sm text-on-surface-muted shrink-0"
                 >
                   Updating…
                 </span>
               )}
-              <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
-                {totalUsersCount} {totalUsersCount === 1 ? "user" : "users"}
+              <span className="font-body text-body-sm text-on-surface-muted tabular-nums shrink-0">
+                {isInitialUsersLoading
+                  ? "—"
+                  : isSearchFiltered
+                    ? `${filteredUsers.length} of ${totalUsersCount} ${
+                        totalUsersCount === 1 ? "user" : "users"
+                      }`
+                    : `${totalUsersCount} ${totalUsersCount === 1 ? "user" : "users"}`}
               </span>
+            </div>
+
+            <div className="relative w-full sm:w-72 md:w-80">
+              <Search
+                className="w-4 h-4 text-on-surface-muted pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                ref={userSearchInputRef}
+                type="search"
+                value={userSearchQuery}
+                onChange={(e) => setUserSearchQuery(e.target.value)}
+                placeholder="Search name, email, role, or scope..."
+                aria-label="Search users"
+                className="w-full h-9 pl-9 pr-8 rounded glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted [&::-webkit-search-cancel-button]:hidden"
+              />
+              {isSearchFiltered && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setUserSearchQuery("");
+                    userSearchInputRef.current?.focus();
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-subtle/70 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -1159,17 +1415,11 @@ export function RolesManager() {
             >
               <div className="flex flex-wrap items-center gap-2 font-body text-body-sm text-on-surface">
                 <span className="font-semibold tabular-nums">
-                  {selectedCount} selected
+                  {selectedCount} {selectedCount === 1 ? "user" : "users"} selected
                 </span>
-                {isAdminUser && selectedUniqueUsers.length !== selectedCount && (
-                  <span className="text-on-surface-secondary tabular-nums">
-                    ({selectedUniqueUsers.length}{" "}
-                    {selectedUniqueUsers.length === 1 ? "user" : "users"})
-                  </span>
-                )}
                 <button
                   type="button"
-                  onClick={() => setSelectedIds(new Set())}
+                  onClick={() => setSelectedUserIds(new Set())}
                   className="ml-1 font-label text-label-sm text-primary hover:underline"
                 >
                   Clear
@@ -1196,7 +1446,7 @@ export function RolesManager() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:border-primary hover:text-primary disabled:opacity-50"
                 >
                   <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Unassign Role</span>
+                  <span>Remove Role</span>
                 </button>
                 {isAdminUser && (
                   <button
@@ -1218,13 +1468,31 @@ export function RolesManager() {
             </div>
           )}
 
-          {assignments.length === 0 ? (
+          {isInitialUsersLoading ? (
+            <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
+              Loading users...
+            </div>
+          ) : groupedUsers.length === 0 ? (
             <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
               No users found.
             </div>
+          ) : filteredUsers.length === 0 ? (
+            <div className="p-8 text-center flex flex-col items-center gap-2 font-body text-body-sm text-on-surface-muted">
+              <span>No users match “{trimmedSearchQuery}”.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserSearchQuery("");
+                  userSearchInputRef.current?.focus();
+                }}
+                className="font-label text-label-sm text-primary hover:underline"
+              >
+                Clear search
+              </button>
+            </div>
           ) : (
             <div className="overflow-x-auto [scrollbar-gutter:stable]">
-              <table className="w-full min-w-[760px] text-left border-collapse">
+              <table className="w-full min-w-[680px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                     <th className="py-2.5 pl-5 pr-2 w-10">
@@ -1233,128 +1501,153 @@ export function RolesManager() {
                         type="checkbox"
                         aria-label="Select all visible users"
                         checked={allVisibleSelected}
-                        disabled={selectableAssignments.length === 0}
+                        disabled={visibleSelectableUsers.length === 0}
                         onChange={toggleSelectAllVisible}
                         className="rounded border-border-strong text-primary focus:ring-primary"
                       />
                     </th>
                     <th className="py-2.5 px-3">User</th>
-                    <th className="py-2.5 px-4">Role</th>
-                    <th className="py-2.5 px-4">Scope</th>
-                    <th className="py-2.5 px-5 text-right">Actions</th>
+                    <th className="py-2.5 px-4">Roles &amp; Scope</th>
+                    <th className="py-2.5 px-4">Department</th>
+                    <th className="py-2.5 px-5 text-right w-36">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-footer font-body text-body-sm">
-                  {assignments.map((a) => {
-                    const rowKey = getRowKey(a);
-                    const assigned = isRowAssigned(a);
-                    const canModify = canModifyAssignment(a);
-                    const canUnassign = canUnassignRow(a);
-                    const selectable = isRowSelectable(a);
-                    const isSelf = a.user_id === user?.id;
-                    const isChecked = selectedIds.has(rowKey);
+                  {filteredUsers.map((u) => {
+                    const selectable = isUserSelectable(u);
+                    const isSelf = u.userId === user?.id;
+                    const isChecked = selectedUserIds.has(u.userId);
+                    const isInspected = inspectedUserId === u.userId;
+                    const visibleRoles = u.roleAssignments.slice(0, 3);
+                    const hiddenRolesCount = Math.max(
+                      0,
+                      u.roleAssignments.length - visibleRoles.length
+                    );
+                    const accountTypeLabel = formatAccountTypeLabel(u.accountType);
                     return (
                       <tr
-                        key={rowKey}
-                        className={isChecked ? "bg-primary-container/25" : undefined}
+                        key={u.userId}
+                        onClick={() => setInspectedUserId(u.userId)}
+                        className={`cursor-pointer transition-colors ${
+                          isInspected
+                            ? "bg-primary-container/35"
+                            : isChecked
+                              ? "bg-primary-container/20 hover:bg-primary-container/30"
+                              : "hover:bg-surface-subtle/45"
+                        }`}
                       >
-                        <td className="py-3 pl-5 pr-2">
+                        <td
+                          className="py-3 pl-5 pr-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <input
                             type="checkbox"
-                            aria-label={`Select ${a.user_full_name} (${
-                              a.role_name || "No Role"
-                            })`}
+                            aria-label={`Select ${u.fullName}`}
                             checked={isChecked}
                             disabled={!selectable}
-                            onChange={() => toggleSelectRow(rowKey)}
+                            onChange={() => toggleSelectUser(u.userId)}
                             className="rounded border-border-strong text-primary focus:ring-primary disabled:opacity-40"
                           />
                         </td>
                         <td className="py-3 px-3">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-medium text-on-surface truncate">
-                              {a.user_full_name}
-                            </span>
-                            {isSelf && (
-                              <span className="px-1.5 py-0.5 rounded-sm bg-surface-subtle text-[10px] font-label text-on-surface-muted shrink-0">
-                                You
-                              </span>
-                            )}
-                          </div>
-                          <div className="font-mono text-[11px] text-on-surface-muted truncate">
-                            {a.user_email}
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <UserRowAvatar
+                              fullName={u.fullName}
+                              email={u.email}
+                              avatarUrl={u.avatarUrl}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-medium text-on-surface truncate">
+                                  {u.fullName}
+                                </span>
+                                {isSelf && (
+                                  <span className="px-1.5 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle text-[10px] font-label text-on-surface-secondary shrink-0">
+                                    You
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-mono text-[11px] text-on-surface-muted truncate">
+                                {u.email}
+                              </div>
+                            </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4 font-medium text-on-surface-secondary whitespace-nowrap">
-                          {assigned ? (
-                            <>
-                              <span>{a.role_name}</span>
-                              <span className="ml-1.5 font-mono text-[11px] text-on-surface-muted tabular-nums">
-                                (Rank {a.role_rank})
-                              </span>
-                            </>
+                        <td className="py-3 px-4">
+                          {u.hasRole ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {visibleRoles.map((a) => {
+                                const scopeLabel = formatScopeLabel(a);
+                                return (
+                                  <span
+                                    key={a.id ?? `${a.role_id}-${scopeLabel}`}
+                                    title={
+                                      a.role_rank !== null
+                                        ? `${a.role_name} · ${scopeLabel} (Rank ${a.role_rank})`
+                                        : `${a.role_name} · ${scopeLabel}`
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-primary-container/70 border border-border-subtle text-on-surface text-[12px] font-medium whitespace-nowrap"
+                                  >
+                                    <span>{a.role_name}</span>
+                                    <span className="text-on-surface-muted font-normal">
+                                      · {scopeLabel}
+                                    </span>
+                                  </span>
+                                );
+                              })}
+                              {hiddenRolesCount > 0 && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle text-on-surface-secondary font-label text-[11px] tabular-nums whitespace-nowrap">
+                                  +{hiddenRolesCount} more
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-status-warning-bg border border-status-warning/25 text-status-warning font-label text-label-sm">
                               No Role
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-on-surface-secondary truncate">
-                          {assigned ? (
-                            a.scope_type === "community" ? (
-                              a.community_name || "Community"
-                            ) : (
-                              "Global"
-                            )
-                          ) : (
-                            <span className="text-on-surface-muted">—</span>
+                        <td className="py-3 px-4">
+                          <div className="text-on-surface-secondary truncate">
+                            {u.departmentName || "—"}
+                          </div>
+                          {accountTypeLabel !== "—" && (
+                            <div className="text-[11px] text-on-surface-muted">
+                              {accountTypeLabel}
+                            </div>
                           )}
                         </td>
-                        <td className="py-3 px-5 text-right whitespace-nowrap">
-                          {canModify || isAdminUser ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              {canModify && assignableRoles.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => openChangeRoleSingleModal(a)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:border-primary hover:text-primary"
-                                >
-                                  <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Change Role</span>
-                                </button>
-                              )}
-                              {canUnassign && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRevokeAssignment(a)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:border-primary hover:text-primary"
-                                >
-                                  <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Unassign Role</span>
-                                </button>
-                              )}
-                              {isAdminUser && (
-                                <button
-                                  type="button"
-                                  disabled={isSelf}
-                                  title={
-                                    isSelf
-                                      ? "You cannot delete your own account"
-                                      : `Delete account ${a.user_email}`
-                                  }
-                                  onClick={() => setDeleteUserTarget(a)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40 disabled:opacity-40 disabled:cursor-not-allowed"
-                                >
-                                  <UserX className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Delete Account</span>
-                                </button>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="font-label text-label-sm text-on-surface-muted">
-                              Restricted
-                            </span>
-                          )}
+                        <td
+                          className="py-3 px-5 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={`View details for ${u.fullName}`}
+                              onClick={() => setInspectedUserId(u.userId)}
+                              className="inline-flex items-center gap-0.5 px-2 py-1.5 rounded hover:bg-surface-subtle font-label text-label-sm text-on-surface-secondary hover:text-primary transition-colors"
+                            >
+                              <span>Details</span>
+                              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            {isAdminUser && (
+                              <button
+                                type="button"
+                                disabled={isSelf}
+                                title={
+                                  isSelf
+                                    ? "You cannot delete your own account"
+                                    : `Delete account ${u.email}`
+                                }
+                                aria-label={`Delete account ${u.fullName}`}
+                                onClick={() => setDeleteUserTarget(u)}
+                                className="inline-flex items-center justify-center p-1.5 rounded glass-input text-status-danger hover:border-status-danger/40 disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <UserX className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1552,8 +1845,8 @@ export function RolesManager() {
         title={changeRoleBulkMode ? "Change Role for Selected" : "Change User Role"}
         subtitle={
           changeRoleBulkMode
-            ? `Updating ${selectedChangeableCount} selected ${
-                selectedChangeableCount === 1 ? "user" : "users"
+            ? `Updating ${selectedChangeableUsersCount} selected ${
+                selectedChangeableUsersCount === 1 ? "user" : "users"
               }.`
             : changeRoleTarget
               ? `${changeRoleTarget.user_full_name} · ${changeRoleTarget.user_email}`
@@ -1670,7 +1963,7 @@ export function RolesManager() {
             <div className="p-3.5 rounded bg-status-danger-bg border border-status-danger/25 flex items-start gap-2.5 text-status-danger font-body text-body-sm">
               <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
               <span>
-                Unlike <strong>Unassign Role</strong>, this permanently deletes the user
+                Unlike <strong>Remove Role</strong>, this permanently deletes the user
                 account, role assignments, registrations, and notifications. Events created
                 by this user will be reassigned to your account.
               </span>
@@ -1680,26 +1973,26 @@ export function RolesManager() {
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-on-surface-secondary">Name</dt>
                 <dd className="font-medium text-on-surface text-right">
-                  {deleteUserTarget.user_full_name}
+                  {deleteUserTarget.fullName}
                 </dd>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-on-surface-secondary">Email</dt>
                 <dd className="font-mono text-mono-sm text-on-surface text-right">
-                  {deleteUserTarget.user_email}
+                  {deleteUserTarget.email}
                 </dd>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-3">
-                <dt className="text-on-surface-secondary">Current Role</dt>
+                <dt className="text-on-surface-secondary">
+                  {deleteUserTarget.roleAssignments.length > 1
+                    ? "Current Roles"
+                    : "Current Role"}
+                </dt>
                 <dd className="font-medium text-on-surface text-right">
-                  {isRowAssigned(deleteUserTarget) ? (
-                    <>
-                      {deleteUserTarget.role_name} (
-                      {deleteUserTarget.scope_type === "community"
-                        ? deleteUserTarget.community_name || "Community"
-                        : "Global"}
-                      )
-                    </>
+                  {deleteUserTarget.hasRole ? (
+                    deleteUserTarget.roleAssignments
+                      .map((a) => `${a.role_name} (${formatScopeLabel(a)})`)
+                      .join(", ")
                   ) : (
                     <span className="text-status-warning">No Role</span>
                   )}
@@ -1759,17 +2052,19 @@ export function RolesManager() {
 
           <ul className="max-h-52 overflow-y-auto divide-y divide-border-footer rounded glass-subtle border border-border-subtle px-3 py-1 font-body text-body-sm">
             {selectedDeletableUsers.map((u) => (
-              <li key={u.user_id} className="py-2 flex items-center justify-between gap-3">
+              <li key={u.userId} className="py-2 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="font-medium text-on-surface truncate">
-                    {u.user_full_name}
+                    {u.fullName}
                   </div>
                   <div className="font-mono text-[11px] text-on-surface-muted truncate">
-                    {u.user_email}
+                    {u.email}
                   </div>
                 </div>
-                <span className="text-on-surface-secondary text-[12px] shrink-0">
-                  {isRowAssigned(u) ? u.role_name : "No Role"}
+                <span className="text-on-surface-secondary text-[12px] shrink-0 text-right max-w-[45%] truncate">
+                  {u.hasRole
+                    ? u.roleAssignments.map((a) => a.role_name).join(", ")
+                    : "No Role"}
                 </span>
               </li>
             ))}
@@ -1802,6 +2097,31 @@ export function RolesManager() {
           </div>
         </div>
       </AdminModal>
+
+      {/* User Detail Slide-over Drawer / Mobile Sheet */}
+      <UserDetailDrawer
+        user={inspectedUser}
+        isSelf={Boolean(inspectedUser && user?.id === inspectedUser.userId)}
+        isAdminUser={isAdminUser}
+        assignableRolesCount={assignableRoles.length}
+        canModifyAssignment={canModifyAssignment}
+        canChangeUserRole={Boolean(inspectedUser && canChangeUserRole(inspectedUser))}
+        modifiableAssignments={
+          inspectedUser ? getModifiableAssignments(inspectedUser) : []
+        }
+        revokingAssignmentId={revokingAssignmentId}
+        suspendClose={
+          changeRoleModalOpen ||
+          Boolean(deleteUserTarget) ||
+          bulkDeleteModalOpen ||
+          roleModalOpen ||
+          assignModalOpen
+        }
+        onClose={() => setInspectedUserId(null)}
+        onChangeRole={openChangeRoleSingleModal}
+        onRevokeAssignment={handleRevokeAssignment}
+        onDeleteAccount={(target) => setDeleteUserTarget(target)}
+      />
     </div>
   );
 }

@@ -531,6 +531,13 @@ export interface RoleAssignment {
   user_is_superuser?: boolean;
   user_department_id?: string | null;
   user_department_name?: string;
+  user_avatar_url?: string | null;
+  user_program_level?: string | null;
+  user_year_of_study?: number | null;
+  user_roll_number?: string | null;
+  user_designation?: string | null;
+  user_staff_id?: string | null;
+  user_phone?: string;
   has_role: boolean;
   role_id: string | null;
   role_slug: string | null;
