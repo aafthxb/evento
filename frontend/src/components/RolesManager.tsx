@@ -68,12 +68,10 @@ const PERMISSION_DESCRIPTIONS: Record<string, string> = {
 };
 
 const GLOBAL_DEFAULT_ROLE_SLUGS = new Set(["admin", "super_admin", "principal"]);
-const DEPARTMENT_SCOPED_ROLE_SLUGS = new Set(["student", "teacher", "hod"]);
-const COMMUNITY_DEFAULT_ROLE_SLUGS = new Set([
+const DEPARTMENT_SCOPED_ROLE_SLUGS = new Set([
   "student",
   "teacher",
   "hod",
-  "community_lead",
   "community_coordinator",
 ]);
 
@@ -298,7 +296,6 @@ export function RolesManager() {
     "global"
   );
   const [assignCommunityId, setAssignCommunityId] = useState("");
-  const [assignScopeOverridden, setAssignScopeOverridden] = useState(false);
   const [assignCommunityOverridden, setAssignCommunityOverridden] = useState(false);
   const [savingAssign, setSavingAssign] = useState(false);
 
@@ -352,6 +349,13 @@ export function RolesManager() {
   const isAssigningGlobalRole = Boolean(
     selectedAssignRole && GLOBAL_DEFAULT_ROLE_SLUGS.has(selectedAssignRole.slug)
   );
+  const showAssignScopeDropdown =
+    !isAssigningGlobalRole && !isAssigningClubLead && !isAssigningDeptRole;
+  const effectiveAssignScopeType: "global" | "community" = isAssigningGlobalRole
+    ? "global"
+    : isAssigningClubLead || isAssigningDeptRole
+      ? "community"
+      : assignScopeType;
   const grantablePermissions = isAdminUser
     ? availablePermissions
     : availablePermissions.filter((p) => Boolean(user?.permissions.includes(p)));
@@ -370,8 +374,10 @@ export function RolesManager() {
     () =>
       isAssigningClubLead
         ? baseAssignCommunities.filter((c) => c.kind === "club")
-        : baseAssignCommunities,
-    [baseAssignCommunities, isAssigningClubLead]
+        : isAssigningDeptRole
+          ? baseAssignCommunities.filter((c) => c.kind === "department")
+          : baseAssignCommunities,
+    [baseAssignCommunities, isAssigningClubLead, isAssigningDeptRole]
   );
   const assignDeptCommunities = useMemo(
     () => scopedAssignCommunities.filter((c) => c.kind === "department"),
@@ -607,7 +613,12 @@ export function RolesManager() {
     ): { scopeType: "global" | "community"; communityId: string } => {
       const clubs = baseAssignCommunities.filter((c) => c.kind === "club");
       const depts = baseAssignCommunities.filter((c) => c.kind === "department");
-      const userDeptId =
+      const matchedDeptId =
+        resolveUserDepartmentCommunityId(targetUser, depts) ??
+        (sharedDeptId && depts.some((c) => c.id === sharedDeptId)
+          ? sharedDeptId
+          : null);
+      const matchedAnyCommunityId =
         resolveUserDepartmentCommunityId(targetUser, baseAssignCommunities) ??
         sharedDeptId ??
         null;
@@ -618,34 +629,20 @@ export function RolesManager() {
           communityId: clubs[0]?.id || "",
         };
       }
-      if (!canManageRolesGlobally) {
-        return {
-          scopeType: "community",
-          communityId:
-            userDeptId || depts[0]?.id || baseAssignCommunities[0]?.id || "",
-        };
-      }
       if (role && GLOBAL_DEFAULT_ROLE_SLUGS.has(role.slug)) {
         return { scopeType: "global", communityId: "" };
       }
       if (role && DEPARTMENT_SCOPED_ROLE_SLUGS.has(role.slug)) {
-        if (baseAssignCommunities.length > 0) {
-          return {
-            scopeType: "community",
-            communityId:
-              userDeptId || depts[0]?.id || baseAssignCommunities[0].id,
-          };
-        }
-        return { scopeType: "global", communityId: "" };
+        return {
+          scopeType: "community",
+          communityId: matchedDeptId || "",
+        };
       }
-      if (role?.slug === "community_coordinator") {
-        if (baseAssignCommunities.length > 0) {
-          return {
-            scopeType: "community",
-            communityId: userDeptId || baseAssignCommunities[0].id,
-          };
-        }
-        return { scopeType: "global", communityId: "" };
+      if (!canManageRolesGlobally) {
+        return {
+          scopeType: "community",
+          communityId: matchedAnyCommunityId || "",
+        };
       }
       return { scopeType: "global", communityId: "" };
     },
@@ -937,70 +934,112 @@ export function RolesManager() {
   }, [someVisibleSelected]);
 
   useEffect(() => {
-    if (!assignModalOpen || assignMode !== "email" || !matchedAssignUser) return;
-    if (isAssigningClubLead) return;
-    const deptId = resolveUserDepartmentCommunityId(
-      matchedAssignUser,
-      baseAssignCommunities
-    );
-    if (!deptId) return;
-    const isCommunityDefaultRole = Boolean(
-      selectedAssignRole && COMMUNITY_DEFAULT_ROLE_SLUGS.has(selectedAssignRole.slug)
-    );
-    if (isCommunityDefaultRole) {
-      if (!assignScopeOverridden && assignScopeType !== "community") {
-        setAssignScopeType("community");
-      }
-      if (!assignCommunityOverridden && assignCommunityId !== deptId) {
+    if (!assignModalOpen || assignMode !== "email") return;
+    if (isAssigningClubLead || isAssigningGlobalRole) return;
+    if (assignCommunityOverridden) return;
+
+    if (isAssigningDeptRole) {
+      const deptId = matchedAssignUser
+        ? resolveUserDepartmentCommunityId(
+            matchedAssignUser,
+            assignDeptCommunities
+          ) ?? ""
+        : "";
+      if (assignCommunityId !== deptId) {
         setAssignCommunityId(deptId);
       }
-    } else if (
-      assignScopeType === "community" &&
-      !assignCommunityOverridden &&
-      assignCommunityId !== deptId
-    ) {
-      setAssignCommunityId(deptId);
+      return;
+    }
+
+    if (effectiveAssignScopeType === "community" && matchedAssignUser) {
+      const commId = resolveUserDepartmentCommunityId(
+        matchedAssignUser,
+        scopedAssignCommunities
+      );
+      if (commId && assignCommunityId !== commId) {
+        setAssignCommunityId(commId);
+      }
     }
   }, [
     assignModalOpen,
     assignMode,
     matchedAssignUser,
-    selectedAssignRole,
     isAssigningClubLead,
-    assignScopeOverridden,
+    isAssigningGlobalRole,
+    isAssigningDeptRole,
     assignCommunityOverridden,
-    assignScopeType,
+    effectiveAssignScopeType,
     assignCommunityId,
-    baseAssignCommunities,
-    canManageRolesGlobally,
+    assignDeptCommunities,
+    scopedAssignCommunities,
   ]);
 
   useEffect(() => {
-    if (assignModalOpen && isAssigningClubLead && assignScopeType !== "community") {
-      setAssignScopeType("community");
+    if (!assignModalOpen) return;
+    if (isAssigningGlobalRole) {
+      if (assignScopeType !== "global") {
+        setAssignScopeType("global");
+      }
+      if (assignCommunityId !== "") {
+        setAssignCommunityId("");
+      }
+      return;
     }
-    if (assignModalOpen && assignScopeType === "community") {
+    if (isAssigningClubLead) {
+      if (assignScopeType !== "community") {
+        setAssignScopeType("community");
+      }
+      if (assignClubCommunities.length === 0) {
+        if (assignCommunityId !== "") {
+          setAssignCommunityId("");
+        }
+      } else if (!assignClubCommunities.some((c) => c.id === assignCommunityId)) {
+        setAssignCommunityId(assignClubCommunities[0].id);
+      }
+      return;
+    }
+    if (isAssigningDeptRole) {
+      if (assignScopeType !== "community") {
+        setAssignScopeType("community");
+      }
+      if (
+        assignCommunityId !== "" &&
+        !assignDeptCommunities.some((c) => c.id === assignCommunityId)
+      ) {
+        const fallbackDeptId =
+          resolveUserDepartmentCommunityId(
+            matchedAssignUser,
+            assignDeptCommunities
+          ) ?? "";
+        setAssignCommunityId(fallbackDeptId);
+      }
+      return;
+    }
+    if (assignScopeType === "community") {
       if (scopedAssignCommunities.length === 0) {
         if (assignCommunityId !== "") {
           setAssignCommunityId("");
         }
       } else if (!scopedAssignCommunities.some((c) => c.id === assignCommunityId)) {
-        const fallbackId = isAssigningClubLead
-          ? scopedAssignCommunities[0].id
-          : resolveUserDepartmentCommunityId(
-              matchedAssignUser,
-              scopedAssignCommunities
-            ) ??
-            scopedAssignCommunities.find((c) => c.kind === "department")?.id ??
-            scopedAssignCommunities[0].id;
+        const fallbackId =
+          resolveUserDepartmentCommunityId(
+            matchedAssignUser,
+            scopedAssignCommunities
+          ) ??
+          scopedAssignCommunities.find((c) => c.kind === "department")?.id ??
+          scopedAssignCommunities[0].id;
         setAssignCommunityId(fallbackId);
       }
     }
   }, [
     assignModalOpen,
+    isAssigningGlobalRole,
     isAssigningClubLead,
+    isAssigningDeptRole,
     assignScopeType,
     assignCommunityId,
+    assignClubCommunities,
+    assignDeptCommunities,
     scopedAssignCommunities,
     matchedAssignUser,
   ]);
@@ -1102,7 +1141,6 @@ export function RolesManager() {
     setAssignTargetUser(null);
     setAssignRoleId(allowedPreset);
     setAssignUserEmail("");
-    setAssignScopeOverridden(false);
     setAssignCommunityOverridden(false);
     setAssignScopeType(defaults.scopeType);
     setAssignCommunityId(defaults.communityId);
@@ -1123,7 +1161,6 @@ export function RolesManager() {
     setAssignTargetUser(target);
     setAssignRoleId(defaultRoleId);
     setAssignUserEmail(target.email);
-    setAssignScopeOverridden(false);
     setAssignCommunityOverridden(false);
     setAssignScopeType(defaults.scopeType);
     setAssignCommunityId(defaults.communityId);
@@ -1146,7 +1183,6 @@ export function RolesManager() {
     setAssignTargetUser(null);
     setAssignRoleId(defaultRole?.id || "");
     setAssignUserEmail("");
-    setAssignScopeOverridden(false);
     setAssignCommunityOverridden(false);
     setAssignScopeType(defaults.scopeType);
     setAssignCommunityId(defaults.communityId);
@@ -1155,7 +1191,6 @@ export function RolesManager() {
 
   const handleAssignRoleChange = (nextRoleId: string) => {
     setAssignRoleId(nextRoleId);
-    setAssignScopeOverridden(false);
     setAssignCommunityOverridden(false);
     const nextRole = roles.find((r) => r.id === nextRoleId);
     const defaults = computeDefaultScope(
@@ -1228,16 +1263,20 @@ export function RolesManager() {
   const handleAssignRole = async (e: FormEvent) => {
     e.preventDefault();
     if (!assignRoleId) return;
+    if (effectiveAssignScopeType === "community" && !assignCommunityId) return;
     setSavingAssign(true);
     setUserError(null);
     setUserNotice(null);
     const scopePayload = {
       role_id: assignRoleId,
-      scope_type: assignScopeType,
-      scope_id: assignScopeType === "community" ? assignCommunityId || null : null,
+      scope_type: effectiveAssignScopeType,
+      scope_id:
+        effectiveAssignScopeType === "community" ? assignCommunityId || null : null,
     };
     const syncedCommunityId =
-      assignScopeType === "community" ? assignCommunityId || undefined : undefined;
+      effectiveAssignScopeType === "community"
+        ? assignCommunityId || undefined
+        : undefined;
     try {
       if (assignMode === "bulk") {
         const res = await rolesApi.bulkAction({
@@ -2214,117 +2253,150 @@ export function RolesManager() {
               )}
             </div>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {isAssigningGlobalRole ? (
+            <p className="font-body text-[12px] text-on-surface-muted -mt-1">
+              Campus-wide global access
+            </p>
+          ) : isAssigningClubLead ? (
             <div className="flex flex-col gap-1">
-              <label className="font-label text-label-sm text-on-surface">Scope</label>
+              <label className="font-label text-label-sm text-on-surface">Club</label>
               <select
-                value={assignScopeType}
-                disabled={!canManageRolesGlobally || isAssigningClubLead}
+                required
+                value={assignCommunityId}
                 onChange={(e) => {
-                  const nextScope = e.target.value as "global" | "community";
-                  setAssignScopeOverridden(true);
-                  setAssignScopeType(nextScope);
-                  if (nextScope === "community" && !assignCommunityId) {
-                    const fallbackId =
-                      resolveUserDepartmentCommunityId(
-                        matchedAssignUser,
-                        scopedAssignCommunities
-                      ) ??
-                      scopedAssignCommunities.find((c) => c.kind === "department")
-                        ?.id ??
-                      scopedAssignCommunities[0]?.id ??
-                      "";
-                    setAssignCommunityId(fallbackId);
-                  }
+                  setAssignCommunityOverridden(true);
+                  setAssignCommunityId(e.target.value);
                 }}
-                className="h-10 px-3 rounded glass-input font-body text-body-sm disabled:opacity-70"
+                className="h-10 px-3 rounded glass-input font-body text-body-sm"
               >
-                {canManageRolesGlobally && !isAssigningClubLead && (
-                  <option value="global">Global (Campus-wide)</option>
+                {assignClubCommunities.length > 0 ? (
+                  assignClubCommunities.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))
+                ) : (
+                  <option value="" disabled>
+                    No clubs available
+                  </option>
                 )}
-                <option value="community">
-                  {isAssigningClubLead
-                    ? "Club-scoped"
-                    : isAssigningDeptRole
-                      ? "Department / Community"
-                      : "Community-scoped"}
-                </option>
               </select>
+              <p className="font-body text-[12px] text-on-surface-muted">
+                Club Lead is restricted to student clubs only.
+              </p>
             </div>
-            {assignScopeType === "community" && (
-              <div className="flex flex-col gap-1">
-                <label className="font-label text-label-sm text-on-surface">
-                  {isAssigningClubLead
-                    ? "Club"
-                    : isAssigningDeptRole
-                      ? "Department / Community"
-                      : "Community"}
-                </label>
-                <select
-                  required
-                  value={assignCommunityId}
-                  onChange={(e) => {
-                    setAssignCommunityOverridden(true);
-                    setAssignCommunityId(e.target.value);
-                  }}
-                  className="h-10 px-3 rounded glass-input font-body text-body-sm"
-                >
-                  {isAssigningClubLead ? (
-                    assignClubCommunities.length > 0 ? (
-                      assignClubCommunities.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))
-                    ) : (
-                      <option value="" disabled>
-                        No clubs available
+          ) : isAssigningDeptRole ? (
+            <div className="flex flex-col gap-1">
+              <label className="font-label text-label-sm text-on-surface">
+                Department
+              </label>
+              <select
+                required
+                value={assignCommunityId}
+                onChange={(e) => {
+                  setAssignCommunityOverridden(true);
+                  setAssignCommunityId(e.target.value);
+                }}
+                className="h-10 px-3 rounded glass-input font-body text-body-sm"
+              >
+                {assignDeptCommunities.length > 0 ? (
+                  <>
+                    <option value="">Select a department...</option>
+                    {assignDeptCommunities.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
                       </option>
-                    )
-                  ) : (
-                    <>
-                      {assignDeptCommunities.length > 0 && (
-                        <optgroup label="Departments">
-                          {assignDeptCommunities.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {assignClubCommunities.length > 0 && (
-                        <optgroup label="Clubs">
-                          {assignClubCommunities.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {assignDeptCommunities.length === 0 &&
-                        assignClubCommunities.length === 0 && (
-                          <option value="" disabled>
-                            No communities available
-                          </option>
-                        )}
-                    </>
+                    ))}
+                  </>
+                ) : (
+                  <option value="" disabled>
+                    No departments available
+                  </option>
+                )}
+              </select>
+              <p className="font-body text-[12px] text-on-surface-muted">
+                Defaults to the user&apos;s profile department when matched. You can change it above.
+              </p>
+            </div>
+          ) : showAssignScopeDropdown ? (
+            <div
+              className={
+                assignScopeType === "community"
+                  ? "grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  : "flex flex-col gap-1"
+              }
+            >
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-label-sm text-on-surface">Scope</label>
+                <select
+                  value={assignScopeType}
+                  disabled={!canManageRolesGlobally}
+                  onChange={(e) => {
+                    const nextScope = e.target.value as "global" | "community";
+                    setAssignScopeType(nextScope);
+                    if (nextScope === "community" && !assignCommunityId) {
+                      const fallbackId =
+                        resolveUserDepartmentCommunityId(
+                          matchedAssignUser,
+                          scopedAssignCommunities
+                        ) ??
+                        scopedAssignCommunities.find((c) => c.kind === "department")
+                          ?.id ??
+                        scopedAssignCommunities[0]?.id ??
+                        "";
+                      setAssignCommunityId(fallbackId);
+                    }
+                  }}
+                  className="h-10 px-3 rounded glass-input font-body text-body-sm disabled:opacity-70"
+                >
+                  {canManageRolesGlobally && (
+                    <option value="global">Global (Campus-wide)</option>
                   )}
+                  <option value="community">Community-scoped</option>
                 </select>
               </div>
-            )}
-          </div>
-          {isAssigningClubLead ? (
-            <p className="font-body text-[12px] text-on-surface-muted -mt-1">
-              Club Lead is restricted to student clubs only.
-            </p>
-          ) : isAssigningDeptRole ? (
-            <p className="font-body text-[12px] text-on-surface-muted -mt-1">
-              Defaults to the user&apos;s profile department when matched. You can override it above.
-            </p>
-          ) : isAssigningGlobalRole ? (
-            <p className="font-body text-[12px] text-on-surface-muted -mt-1">
-              Defaults to campus-wide global access.
-            </p>
+              {assignScopeType === "community" && (
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-sm text-on-surface">
+                    Community
+                  </label>
+                  <select
+                    required
+                    value={assignCommunityId}
+                    onChange={(e) => {
+                      setAssignCommunityOverridden(true);
+                      setAssignCommunityId(e.target.value);
+                    }}
+                    className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                  >
+                    {assignDeptCommunities.length > 0 && (
+                      <optgroup label="Departments">
+                        {assignDeptCommunities.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {assignClubCommunities.length > 0 && (
+                      <optgroup label="Clubs">
+                        {assignClubCommunities.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {assignDeptCommunities.length === 0 &&
+                      assignClubCommunities.length === 0 && (
+                        <option value="" disabled>
+                          No communities available
+                        </option>
+                      )}
+                  </select>
+                </div>
+              )}
+            </div>
           ) : null}
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -2338,7 +2410,7 @@ export function RolesManager() {
               type="submit"
               disabled={
                 savingAssign ||
-                (assignScopeType === "community" && !assignCommunityId)
+                (effectiveAssignScopeType === "community" && !assignCommunityId)
               }
               className="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
             >

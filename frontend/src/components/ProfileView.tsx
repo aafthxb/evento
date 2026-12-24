@@ -655,15 +655,24 @@ export function ProfileView() {
                       (role.role_slug === "admin" || role.role_slug === "super_admin")
                     )
                 )
-                .map((role) => (
-                  <span
-                    key={role.id}
-                    className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/90 md:bg-surface-subtle border border-slate-200/80 md:border-border-subtle text-on-surface-secondary text-[11px] md:text-xs font-medium whitespace-nowrap"
-                  >
-                    {role.role_name === "Super Admin" ? "Admin" : role.role_name}
-                    {role.scope_type === "community" ? " (Community)" : ""}
-                  </span>
-                ))}
+                .map((role) => {
+                  const roleName =
+                    role.role_name === "Super Admin" ? "Admin" : role.role_name;
+                  const communityName =
+                    role.role_slug === "community_lead"
+                      ? (
+                          role as typeof role & { community_name?: string | null }
+                        ).community_name?.trim()
+                      : "";
+                  return (
+                    <span
+                      key={role.id}
+                      className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/90 md:bg-surface-subtle border border-slate-200/80 md:border-border-subtle text-on-surface-secondary text-[11px] md:text-xs font-medium whitespace-nowrap"
+                    >
+                      {communityName ? `${roleName} · ${communityName}` : roleName}
+                    </span>
+                  );
+                })}
             </div>
           </div>
         </section>
