@@ -11,7 +11,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError, Q
 from ninja.errors import HttpError
 
-from config.permissions import get_account_provisioning_scope, is_admin
+from config.permissions import get_account_provisioning_scope, has_permission, is_admin
 from config.upload_policy import AVATAR_IMAGE_MAX_BYTES
 from core.models import (
     AccountType,
@@ -468,15 +468,19 @@ def delete_user_account(
     bulk: bool = False,
 ) -> dict[str, Any]:
     """Safely delete a user account after reassigning protected Event FKs and cleaning references."""
-    if not is_admin(actor):
+    if not has_permission(actor, "accounts.delete"):
         raise AccountProvisionError(
-            403, "Admin privileges are required to delete user accounts."
+            403, "Missing required permission: accounts.delete"
         )
     if target.id == actor.id:
         raise AccountProvisionError(400, "You cannot delete your own account.")
     if target.is_superuser and not actor.is_superuser:
         raise AccountProvisionError(
             403, "Only a superuser can delete another superuser account."
+        )
+    if is_admin(target) and not is_admin(actor):
+        raise AccountProvisionError(
+            403, "Only an Admin can delete another Admin account."
         )
 
     deleted_id = str(target.id)
@@ -529,10 +533,10 @@ def update_user_profile(
     target: Profile,
     data: dict[str, Any],
 ) -> Profile:
-    """Update a user's profile fields (admin-only) without mutating RBAC roles."""
-    if not is_admin(actor):
+    """Update a user's profile fields (`accounts.edit`) without mutating RBAC roles."""
+    if not has_permission(actor, "accounts.edit"):
         raise AccountProvisionError(
-            403, "Admin privileges are required to update user profiles."
+            403, "Missing required permission: accounts.edit"
         )
 
     tracked_fields = (

@@ -23,6 +23,7 @@ from config.permissions import (
     get_actor_grantable_permissions,
     get_effective_permissions,
     get_role_management_scope,
+    get_user_directory_scope,
     get_user_max_role_rank,
     get_viewable_manage_community_ids,
     has_global_event_view_manage_access,
@@ -116,6 +117,11 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         effective_perms = effective_perms | {"roles.manage"}
         if role_scope["is_global"]:
             effective_perms = effective_perms | get_actor_grantable_permissions(user)
+    directory_scope = get_user_directory_scope(user)
+    if directory_scope["can_view"]:
+        effective_perms = effective_perms | {
+            "users.view_all" if directory_scope["is_global"] else "users.view_department"
+        }
     if has_global_event_view_manage_access(user) or get_viewable_manage_community_ids(user):
         effective_perms = effective_perms | {"event.view_manage"}
     return ProfileOut(

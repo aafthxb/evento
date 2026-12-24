@@ -10,7 +10,7 @@ from ninja_jwt.authentication import JWTAuth
 from config.permissions import (
     get_account_provisioning_scope,
     require_account_provisioning,
-    require_admin,
+    require_permission,
 )
 from core.models import Profile
 from core.routers.auth import serialize_profile
@@ -229,9 +229,9 @@ def bulk_import_accounts(request, file: UploadedFile = File(...)):
     },
     auth=JWTAuth(),
 )
-@require_admin
+@require_permission("accounts.edit")
 def update_account_profile(request, user_id: UUID, payload: AdminProfileUpdateIn):
-    """Update any user's profile fields (admin-only) with audit logging."""
+    """Update any user's profile fields (`accounts.edit`) with audit logging."""
     actor: Profile = request.auth
     target = get_object_or_404(Profile.objects.select_related("department"), id=user_id)
     try:
@@ -254,9 +254,9 @@ def update_account_profile(request, user_id: UUID, payload: AdminProfileUpdateIn
     },
     auth=JWTAuth(),
 )
-@require_admin
+@require_permission("accounts.delete")
 def delete_account(request, user_id: UUID):
-    """Permanently delete a user account (admin-only, blocks self-deletion)."""
+    """Permanently delete a user account (`accounts.delete`, blocks self/superuser protection)."""
     actor: Profile = request.auth
     target = get_object_or_404(Profile, id=user_id)
     try:

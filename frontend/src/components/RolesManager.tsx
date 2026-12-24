@@ -39,10 +39,20 @@ import {
   type RoleAssignment,
 } from "@/lib/api";
 import { emitDataSync, useDataSync, type DataSyncPayload } from "@/lib/dataSync";
-import { canManageCommunities, canManageRoles, isAdmin } from "@/lib/permissions";
+import {
+  canDeleteAccounts,
+  canEditAccounts,
+  canManageCommunities,
+  canManageRoles,
+  canViewUserDirectory,
+  isAdmin,
+} from "@/lib/permissions";
 import { useCommunitiesDirectory } from "@/lib/useCommunitiesDirectory";
 
 const FALLBACK_PERMISSIONS = [
+  "accounts.create",
+  "accounts.delete",
+  "accounts.edit",
   "attendance.scan",
   "attendance.view_all_past",
   "certificate.manage",
@@ -55,6 +65,7 @@ const FALLBACK_PERMISSIONS = [
   "event.manage_collaborators",
   "event.publish_direct",
   "event.view_manage",
+  "logs.view",
   "od_letter.generate",
   "payment.verify",
   "registration.approve",
@@ -64,7 +75,11 @@ const FALLBACK_PERMISSIONS = [
 ];
 
 const PERMISSION_DESCRIPTIONS: Record<string, string> = {
+  "accounts.create": "Create user accounts and bulk import users",
+  "accounts.edit": "Edit other users' profile details",
+  "accounts.delete": "Delete user accounts",
   "event.view_manage": "Read-only access to event management & settings pages",
+  "logs.view": "View system audit logs",
 };
 
 const GLOBAL_DEFAULT_ROLE_SLUGS = new Set(["admin", "super_admin", "principal"]);
@@ -253,11 +268,13 @@ function RolesManagerSkeleton() {
 export function RolesManager() {
   const router = useRouter();
   const { user, authLoading } = useAuth();
-  const hasRoleAccess = canManageRoles(user);
+  const canManageRolesPerm = canManageRoles(user);
+  const viewsAllUsers = Boolean(user?.permissions.includes("users.view_all"));
+  const hasRoleAccess = canViewUserDirectory(user);
   const hasCommunityAccess = canManageCommunities(user);
 
   const { communities } = useCommunitiesDirectory({
-    enabled: !authLoading && Boolean(user) && hasRoleAccess,
+    enabled: !authLoading && Boolean(user) && canManageRolesPerm,
   });
 
   const [roles, setRoles] = useState<Role[]>([]);
@@ -316,11 +333,14 @@ export function RolesManager() {
   const selectAllRef = useRef<HTMLInputElement | null>(null);
 
   const isAdminUser = isAdmin(user);
+  const canEditAccountProfiles = canEditAccounts(user);
+  const canDeleteAccountUsers = canDeleteAccounts(user);
+  const viewerIsSuperuser = Boolean(user?.is_superuser);
   const canManageRolesGlobally = Boolean(
     user && (isAdminUser || user.can_manage_roles_globally)
   );
   const isHodOnly = Boolean(
-    !isAdminUser && !canManageRolesGlobally && hasRoleAccess
+    !isAdminUser && !canManageRolesGlobally && canManageRolesPerm
   );
   const actorMaxRank = isAdminUser ? 100 : (user?.max_role_rank ?? 0);
   const manageableCommunityIds = useMemo(
@@ -390,6 +410,7 @@ export function RolesManager() {
 
   const canModifyAssignment = useCallback(
     (a: RoleAssignment) => {
+      if (!canManageRolesPerm) return false;
       if (isAdminUser) return true;
       if (!isRowAssigned(a)) {
         return !isTargetAdmin(a) && assignableRoles.length > 0;
@@ -401,6 +422,7 @@ export function RolesManager() {
         : (a.role_rank ?? 0) < actorMaxRank;
     },
     [
+      canManageRolesPerm,
       isAdminUser,
       isHodOnly,
       manageableCommunityIds,
@@ -526,6 +548,7 @@ export function RolesManager() {
 
   const canAddRoleToUser = useCallback(
     (u: GroupedUser) => {
+      if (!canManageRolesPerm) return false;
       if (assignableRoles.length === 0) return false;
       if (isAdminUser) return true;
       if (isGroupedUserAdmin(u)) return false;
@@ -538,6 +561,7 @@ export function RolesManager() {
       return true;
     },
     [
+      canManageRolesPerm,
       assignableRoles.length,
       isAdminUser,
       isHodOnly,
@@ -546,12 +570,35 @@ export function RolesManager() {
     ]
   );
 
+  const canDeleteTargetUser = useCallback(
+    (u: GroupedUser) =>
+      canDeleteAccountUsers &&
+      u.userId !== user?.id &&
+      (!u.isSuperuser || viewerIsSuperuser) &&
+      (!isGroupedUserAdmin(u) || isAdminUser),
+    [canDeleteAccountUsers, user?.id, viewerIsSuperuser, isAdminUser]
+  );
+
+  const getDeleteBlockedReason = useCallback(
+    (u: GroupedUser): string | undefined => {
+      if (u.userId === user?.id) return "You cannot delete your own account";
+      if (u.isSuperuser && !viewerIsSuperuser) {
+        return "Only a superuser can delete another superuser account";
+      }
+      if (isGroupedUserAdmin(u) && !isAdminUser) {
+        return "Only an Admin can delete another Admin account";
+      }
+      return undefined;
+    },
+    [user?.id, viewerIsSuperuser, isAdminUser]
+  );
+
   const isUserSelectable = useCallback(
     (u: GroupedUser) =>
       canAddRoleToUser(u) ||
       getModifiableAssignments(u).length > 0 ||
-      (isAdminUser && u.userId !== user?.id),
-    [canAddRoleToUser, getModifiableAssignments, isAdminUser, user?.id]
+      canDeleteTargetUser(u),
+    [canAddRoleToUser, getModifiableAssignments, canDeleteTargetUser]
   );
 
   const visibleSelectableUsers = useMemo(
@@ -649,8 +696,8 @@ export function RolesManager() {
     [baseAssignCommunities, canManageRolesGlobally]
   );
   const selectedDeletableUsers = useMemo(
-    () => selectedUsers.filter((u) => u.userId !== user?.id),
-    [selectedUsers, user?.id]
+    () => selectedUsers.filter(canDeleteTargetUser),
+    [selectedUsers, canDeleteTargetUser]
   );
   const selectionIncludesSelf = useMemo(
     () => Boolean(user?.id && selectedUsers.some((u) => u.userId === user.id)),
@@ -733,8 +780,10 @@ export function RolesManager() {
       setRoleError(null);
       try {
         const [roleList, permList, assignmentList] = await Promise.all([
-          rolesApi.list(),
-          rolesApi.listPermissions().catch(() => FALLBACK_PERMISSIONS),
+          canManageRolesPerm ? rolesApi.list() : Promise.resolve([] as Role[]),
+          canManageRolesPerm
+            ? rolesApi.listPermissions().catch(() => FALLBACK_PERMISSIONS)
+            : Promise.resolve(FALLBACK_PERMISSIONS),
           includeAssignments
             ? rolesApi.listAssignments().catch(() => [] as RoleAssignment[])
             : Promise.resolve(null),
@@ -769,7 +818,7 @@ export function RolesManager() {
         }
       }
     },
-    [pruneSelectedUserIds]
+    [pruneSelectedUserIds, canManageRolesPerm]
   );
 
   const syncAfterRoleMutation = useCallback(async () => {
@@ -1073,9 +1122,11 @@ export function RolesManager() {
               "Sign in with an authorized account that has role management permissions to access RBAC roles and assignments."
             ) : (
               <>
-                Your account does not have the{" "}
-                <code className="font-mono text-mono-sm">roles.manage</code> permission
-                required to view or edit RBAC roles.
+                Your account needs the{" "}
+                <code className="font-mono text-mono-sm">roles.manage</code>,{" "}
+                <code className="font-mono text-mono-sm">users.view_all</code>, or{" "}
+                <code className="font-mono text-mono-sm">users.view_department</code>{" "}
+                permission to view this page.
               </>
             )}
           </p>
@@ -1561,15 +1612,18 @@ export function RolesManager() {
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
           <h1 className="font-headline text-headline-lg text-on-surface">
-            Roles &amp; Access
+            {canManageRolesPerm ? "Roles & Access" : "Users"}
           </h1>
           <p className="font-body text-body-md text-on-surface-secondary">
-            Manage built-in and custom RBAC roles, permission grants, and scoped user role
-            assignments.
+            {canManageRolesPerm
+              ? "Manage built-in and custom RBAC roles, permission grants, and scoped user role assignments."
+              : viewsAllUsers
+                ? "Browse all campus users and their role assignments (read-only)."
+                : "Browse users in your department and their role assignments (read-only)."}
           </p>
         </div>
 
-        {!isHodOnly && (
+        {canManageRolesPerm && !isHodOnly && (
           <button
             type="button"
             onClick={openCreateRoleModal}
@@ -1582,6 +1636,7 @@ export function RolesManager() {
       </header>
 
       <div className="flex flex-col gap-6">
+        {canManageRolesPerm && (
         <section className="glass-panel rounded-md overflow-hidden">
           <div className="px-5 py-3.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-headline text-headline-sm text-on-surface">
@@ -1746,6 +1801,7 @@ export function RolesManager() {
             </div>
           )}
         </section>
+        )}
 
         <section className="glass-panel rounded-md overflow-hidden">
           <div className="px-5 py-3.5 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1753,6 +1809,13 @@ export function RolesManager() {
               <h2 className="font-headline text-headline-sm text-on-surface shrink-0">
                 Users
               </h2>
+              {!canManageRolesPerm && (
+                <span className="px-2 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle font-label text-[11px] text-on-surface-secondary shrink-0">
+                  {viewsAllUsers
+                    ? "All campus users (read-only)"
+                    : "Department users (read-only)"}
+                </span>
+              )}
               {refreshingAssignments && (
                 <span
                   aria-live="polite"
@@ -1839,7 +1902,7 @@ export function RolesManager() {
             </div>
           )}
 
-          {selectedCount > 0 && (
+          {canManageRolesPerm && selectedCount > 0 && (
             <div
               role="region"
               aria-label="Bulk role actions"
@@ -1880,13 +1943,13 @@ export function RolesManager() {
                   <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Remove Role</span>
                 </button>
-                {isAdminUser && (
+                {canDeleteAccountUsers && (
                   <button
                     type="button"
                     disabled={bulkBusy || selectedDeletableUsers.length === 0}
                     title={
                       selectedDeletableUsers.length === 0
-                        ? "You cannot delete your own account"
+                        ? "You cannot delete the selected account(s)"
                         : undefined
                     }
                     onClick={() => setBulkDeleteModalOpen(true)}
@@ -1927,6 +1990,7 @@ export function RolesManager() {
               <table className="w-full min-w-[680px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                    {canManageRolesPerm && (
                     <th className="py-2.5 pl-5 pr-2 w-10">
                       <input
                         ref={selectAllRef}
@@ -1937,8 +2001,8 @@ export function RolesManager() {
                         onChange={toggleSelectAllVisible}
                         className="rounded border-border-strong text-primary focus:ring-primary"
                       />
-                    </th>
-                    <th className="py-2.5 px-3">User</th>
+                    </th>)}
+                    <th className={`py-2.5 ${canManageRolesPerm ? "px-3" : "pl-5 pr-3"}`}>User</th>
                     <th className="py-2.5 px-4">Roles</th>
                     <th className="py-2.5 px-4">Department</th>
                     <th className="py-2.5 px-5 text-right w-36">Actions</th>
@@ -1968,6 +2032,7 @@ export function RolesManager() {
                               : "hover:bg-surface-subtle/45"
                         }`}
                       >
+                        {canManageRolesPerm && (
                         <td
                           className="py-3 pl-5 pr-2"
                           onClick={(e) => e.stopPropagation()}
@@ -1980,8 +2045,8 @@ export function RolesManager() {
                             onChange={() => toggleSelectUser(u.userId)}
                             className="rounded border-border-strong text-primary focus:ring-primary disabled:opacity-40"
                           />
-                        </td>
-                        <td className="py-3 px-3">
+                        </td>)}
+                        <td className={`py-3 ${canManageRolesPerm ? "px-3" : "pl-5 pr-3"}`}>
                           <div className="flex items-center gap-2.5 min-w-0">
                             <UserRowAvatar
                               fullName={u.fullName}
@@ -2066,14 +2131,13 @@ export function RolesManager() {
                               <span>Details</span>
                               <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
-                            {isAdminUser && (
+                            {canDeleteAccountUsers && (
                               <button
                                 type="button"
-                                disabled={isSelf}
+                                disabled={!canDeleteTargetUser(u)}
                                 title={
-                                  isSelf
-                                    ? "You cannot delete your own account"
-                                    : `Delete account ${u.email}`
+                                  getDeleteBlockedReason(u) ??
+                                  `Delete account ${u.email}`
                                 }
                                 aria-label={`Delete account ${u.fullName}`}
                                 onClick={() => setDeleteUserTarget(u)}
@@ -2581,6 +2645,10 @@ export function RolesManager() {
         user={inspectedUser}
         isSelf={Boolean(inspectedUser && user?.id === inspectedUser.userId)}
         isAdminUser={isAdminUser}
+        canEditProfile={canEditAccountProfiles}
+        canDeleteAccount={canDeleteAccountUsers}
+        canManageRoles={canManageRolesPerm}
+        viewerIsSuperuser={viewerIsSuperuser}
         canModifyAssignment={canModifyAssignment}
         canAddUserRole={Boolean(inspectedUser && canAddRoleToUser(inspectedUser))}
         modifiableAssignments={

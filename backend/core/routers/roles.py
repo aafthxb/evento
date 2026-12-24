@@ -16,8 +16,11 @@ from config.permissions import (
     get_actor_grantable_permissions,
     get_role_management_scope,
     get_user_max_role_rank,
+    has_permission,
+    get_user_directory_scope,
     is_admin,
     require_role_management,
+    require_user_directory_access,
 )
 from core.models import Community, CommunityKind, Profile, Role, ScopeType, UserRole
 from core.schemas import (
@@ -122,12 +125,28 @@ def create_role(request, payload: RoleCreateIn):
 
 
 @router.get("/assignments", response=list[RoleAssignmentOut], auth=JWTAuth())
-@require_role_management
+@require_user_directory_access
 def list_role_assignments(request, role_id: UUID | None = None):
+    """Read-only Users directory: campus-wide or scoped to the viewer's department(s)."""
     actor: Profile = request.auth
-    actor_scope = get_role_management_scope(actor)
-    is_global_viewer = is_admin(actor) or actor_scope["is_global"]
-    allowed_comm_ids = set(actor_scope["community_ids"])
+    dir_scope = get_user_directory_scope(actor)
+    is_global_viewer = dir_scope["is_global"]
+    allowed_comm_ids = set(dir_scope["community_ids"])
+
+    visible_user_ids: set[UUID] = set()
+    if not is_global_viewer:
+        member_q = Q(department_id__in=allowed_comm_ids)
+        for dept_name in Community.objects.filter(
+            id__in=allowed_comm_ids, kind=CommunityKind.DEPARTMENT
+        ).values_list("name", flat=True):
+            member_q |= Q(department_name__iexact=dept_name)
+        member_q |= Q(
+            role_assignments__scope_type=ScopeType.COMMUNITY,
+            role_assignments__scope_id__in=allowed_comm_ids,
+        )
+        visible_user_ids = set(
+            Profile.objects.filter(member_q).values_list("id", flat=True)
+        )
 
     qs = UserRole.objects.select_related("user", "user__department", "role").order_by(
         "-role__rank", "role__name", "user__full_name", "user__email"
@@ -135,10 +154,7 @@ def list_role_assignments(request, role_id: UUID | None = None):
     if role_id:
         qs = qs.filter(role_id=role_id)
     if not is_global_viewer:
-        qs = qs.filter(
-            scope_type=ScopeType.COMMUNITY,
-            scope_id__in=allowed_comm_ids,
-        )
+        qs = qs.filter(user_id__in=visible_user_ids)
     assignments = list(qs)
     comm_ids = {a.scope_id for a in assignments if a.scope_type == ScopeType.COMMUNITY and a.scope_id}
     comm_map = {
@@ -163,12 +179,8 @@ def list_role_assignments(request, role_id: UUID | None = None):
     )
     unassigned_rows: list[RoleAssignmentOut] = []
     for profile in unassigned_profiles:
-        if not is_global_viewer:
-            dept_id = profile.department_id
-            if dept_id is None and profile.department_name:
-                dept_id = _resolve_user_department_community_id(profile)
-            if dept_id is None or dept_id not in allowed_comm_ids:
-                continue
+        if not is_global_viewer and profile.id not in visible_user_ids:
+            continue
         unassigned_rows.append(_serialize_unassigned_user(profile))
 
     return assigned_rows + unassigned_rows
@@ -778,8 +790,8 @@ def bulk_assignment_action(request, payload: RoleAssignmentBulkIn):
         )
 
     # action == "delete_accounts"
-    if not is_admin(actor):
-        return 403, {"detail": "Admin privileges are required to delete accounts."}
+    if not has_permission(actor, "accounts.delete"):
+        return 403, {"detail": "Missing required permission: accounts.delete"}
 
     target_user_ids: list[UUID] = list(dict.fromkeys(payload.user_ids))
     if assignment_ids:

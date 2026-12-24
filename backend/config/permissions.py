@@ -18,31 +18,58 @@ from core.models import (
     UserRole,
 )
 
-# All 15 PRD Section 6.2 permissions + event-scoped actions
-ALL_PERMISSIONS: frozenset[str] = frozenset(
+# All PRD Section 6.2 permissions + event-scoped & admin-level actions
+BUILTIN_PERMISSIONS: dict[str, str] = {
+    "event.create_proposal": "Create event proposals",
+    "event.create_community": "Create community events",
+    "event.publish_direct": "Publish events directly without approval",
+    "event.approve_community": "Approve or reject community events",
+    "event.manage_collaborators": "Manage event collaborators",
+    "event.view_manage": "Read-only access to event management & settings pages",
+    "event.edit": "Edit event details",
+    "event.delete": "Delete events",
+    "registration.approve": "Approve event registrations",
+    "payment.verify": "Verify event payments",
+    "attendance.view_all_past": "View all past event attendance records",
+    "ticket.customize": "Customize event ticket templates",
+    "attendance.scan": "Scan attendee QR codes for attendance",
+    "certificate.manage": "Manage and issue event certificates",
+    "od_letter.generate": "Generate on-duty (OD) letters",
+    "report.create": "Create post-event reports",
+    "communities.manage": "Manage campus departments and clubs",
+    "roles.manage": "Manage RBAC roles and role assignments",
+    "accounts.create": "Create user accounts and bulk import users",
+    "accounts.edit": "Edit other users' profile details",
+    "accounts.delete": "Delete user accounts",
+    "logs.view": "View system audit logs",
+    "users.view_all": "View all users across campus (read-only)",
+    "users.view_department": "View users in own department (read-only)",
+}
+
+ALL_PERMISSIONS: frozenset[str] = frozenset(BUILTIN_PERMISSIONS.keys())
+
+_ADMIN_SYSTEM_PERMISSIONS: frozenset[str] = frozenset(
     {
-        "event.create_proposal",
-        "event.create_community",
-        "event.publish_direct",
-        "event.approve_community",
-        "event.manage_collaborators",
-        "event.view_manage",
-        "event.edit",
-        "event.delete",
-        "registration.approve",
-        "payment.verify",
-        "attendance.view_all_past",
-        "ticket.customize",
-        "attendance.scan",
-        "certificate.manage",
-        "od_letter.generate",
-        "report.create",
-        "communities.manage",
-        "roles.manage",
+        "accounts.create",
+        "accounts.edit",
+        "accounts.delete",
+        "logs.view",
     }
 )
 
-_EVENT_PERMISSIONS: frozenset[str] = ALL_PERMISSIONS - {"communities.manage", "roles.manage"}
+_USER_DIRECTORY_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        "users.view_all",
+        "users.view_department",
+    }
+)
+
+_EVENT_PERMISSIONS: frozenset[str] = (
+    ALL_PERMISSIONS
+    - {"communities.manage", "roles.manage"}
+    - _ADMIN_SYSTEM_PERMISSIONS
+    - _USER_DIRECTORY_PERMISSIONS
+)
 
 ADMIN_ROLE_SLUGS: frozenset[str] = frozenset({"admin", "super_admin"})
 
@@ -124,12 +151,12 @@ BUILTIN_ROLES: dict[str, dict] = {
     "hod": {
         "name": "HOD",
         "rank": 50,
-        "permissions": ALL_PERMISSIONS - {"communities.manage"},
+        "permissions": _EVENT_PERMISSIONS | {"users.view_department"},
     },
     "principal": {
         "name": "Principal",
         "rank": 80,
-        "permissions": ALL_PERMISSIONS,
+        "permissions": _EVENT_PERMISSIONS | {"users.view_all"},
     },
     "admin": {
         "name": "Admin",
@@ -468,24 +495,16 @@ def get_role_management_scope(user) -> dict:
             "community_ids": set(),
         }
 
-    is_global = getattr(user, "base_role", None) == BaseRole.PRINCIPAL
+    # Role management is strictly driven by the explicit `roles.manage` permission.
+    # Principal and HOD no longer hold it by default (read-only user directory only).
+    is_global = False
     community_ids: set[UUID] = set()
-    has_global_hod = getattr(user, "base_role", None) == BaseRole.HOD
 
     assignments = UserRole.objects.filter(user=user).select_related("role")
     for assignment in assignments:
         slug = assignment.role.slug
         if slug in ADMIN_ROLE_SLUGS and assignment.scope_type == ScopeType.GLOBAL:
             is_global = True
-            continue
-        if slug == "principal" and assignment.scope_type == ScopeType.GLOBAL:
-            is_global = True
-            continue
-        if slug == "hod":
-            if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
-                community_ids.add(assignment.scope_id)
-            elif assignment.scope_type == ScopeType.GLOBAL:
-                has_global_hod = True
             continue
         perms = _resolve_role_permissions(assignment.role)
         if "roles.manage" not in perms:
@@ -495,20 +514,41 @@ def get_role_management_scope(user) -> dict:
         elif assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
             community_ids.add(assignment.scope_id)
 
-    for dept_id in Community.objects.filter(
-        coordinator_id=user.id,
-        kind=CommunityKind.DEPARTMENT,
-    ).values_list("id", flat=True):
-        community_ids.add(dept_id)
-
-    if has_global_hod:
-        dept_id = _resolve_user_department_community_id(user)
-        if dept_id is not None:
-            community_ids.add(dept_id)
-
     return {
         "can_manage_roles": is_global or bool(community_ids),
         "is_global": is_global,
+        "community_ids": community_ids,
+    }
+
+
+def get_user_directory_scope(user) -> dict:
+    """Return read-only Users directory visibility for `user`.
+
+    - Admin / superuser / `roles.manage` (global) / `users.view_all` -> campus-wide.
+    - `users.view_department` (HOD etc.) and community-scoped `roles.manage` -> only
+      users belonging to the returned `community_ids`.
+    """
+    empty = {"can_view": False, "is_global": False, "community_ids": set()}
+    if not user or not getattr(user, "is_authenticated", False):
+        return empty
+    role_scope = get_role_management_scope(user)
+    if is_admin(user) or role_scope["is_global"] or has_permission(user, "users.view_all"):
+        return {"can_view": True, "is_global": True, "community_ids": set()}
+
+    community_ids: set[UUID] = set(role_scope["community_ids"])
+    community_ids |= get_hod_department_ids(user)
+    for assignment in UserRole.objects.filter(user=user).select_related("role"):
+        if "users.view_department" not in _resolve_role_permissions(assignment.role):
+            continue
+        if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
+            community_ids.add(assignment.scope_id)
+        elif assignment.scope_type == ScopeType.GLOBAL:
+            own_dept_id = _resolve_user_department_community_id(user)
+            if own_dept_id is not None:
+                community_ids.add(own_dept_id)
+    return {
+        "can_view": bool(community_ids),
+        "is_global": False,
         "community_ids": community_ids,
     }
 
@@ -699,7 +739,7 @@ def get_effective_permissions(user, community_id=None) -> set[str]:
     effective: set[str] = set()
 
     if _is_principal(user):
-        effective.update(ALL_PERMISSIONS)
+        effective.update(BUILTIN_ROLES["principal"]["permissions"])
 
     base = getattr(user, "base_role", None)
     if base == BaseRole.STUDENT:
@@ -749,7 +789,8 @@ def get_effective_permissions(user, community_id=None) -> set[str]:
         if slug in ADMIN_ROLE_SLUGS and is_global:
             return set(ALL_PERMISSIONS)
         elif slug == "principal" and is_global:
-            effective.update(ALL_PERMISSIONS)
+            effective.update(BUILTIN_ROLES["principal"]["permissions"])
+            effective.update(_resolve_role_permissions(role))
         elif slug == "teacher":
             effective.update({"event.view_manage", "attendance.view_all_past"})
             if matches_community or (is_global and cid is not None and cid == user_dept_id):
@@ -770,6 +811,10 @@ def get_effective_permissions(user, community_id=None) -> set[str]:
         else:
             if is_global or matches_community:
                 effective.update(_resolve_role_permissions(role))
+
+    # `users.view_all` implies read access to a single department's users.
+    if "users.view_all" in effective:
+        effective.add("users.view_department")
 
     return effective
 
@@ -1181,6 +1226,14 @@ def get_account_provisioning_scope(user) -> dict:
             "is_department_scoped": False,
             "department_ids": set(),
         }
+    if has_permission(user, "accounts.create"):
+        return {
+            "can_create_accounts": True,
+            "tier": "custom",
+            "allowed_roles": ["student", "teacher", "hod", "principal"],
+            "is_department_scoped": False,
+            "department_ids": set(),
+        }
     if _is_principal(user):
         return {
             "can_create_accounts": True,
@@ -1190,19 +1243,36 @@ def get_account_provisioning_scope(user) -> dict:
             "department_ids": set(),
         }
     hod_dept_ids = get_hod_department_ids(user)
-    if hod_dept_ids:
+    custom_scope_ids: set[UUID] = set()
+    for assignment in UserRole.objects.filter(
+        user=user,
+        scope_type=ScopeType.COMMUNITY,
+        scope_id__isnull=False,
+    ).select_related("role"):
+        if "accounts.create" in _resolve_role_permissions(assignment.role):
+            custom_scope_ids.add(assignment.scope_id)
+    custom_dept_ids: set[UUID] = set()
+    if custom_scope_ids:
+        custom_dept_ids = set(
+            Community.objects.filter(
+                id__in=custom_scope_ids,
+                kind=CommunityKind.DEPARTMENT,
+            ).values_list("id", flat=True)
+        )
+    combined_dept_ids = hod_dept_ids | custom_dept_ids
+    if combined_dept_ids:
         return {
             "can_create_accounts": True,
-            "tier": "hod",
+            "tier": "hod" if hod_dept_ids else "custom",
             "allowed_roles": ["student", "teacher"],
             "is_department_scoped": True,
-            "department_ids": hod_dept_ids,
+            "department_ids": combined_dept_ids,
         }
     return empty
 
 
 def require_account_provisioning(func: Callable) -> Callable:
-    """Django Ninja endpoint decorator requiring HOD, Principal, or Admin provisioning access."""
+    """Django Ninja endpoint decorator requiring HOD, Principal, Admin, or `accounts.create`."""
 
     @wraps(func)
     def wrapper(request, *args, **kwargs):
@@ -1211,7 +1281,26 @@ def require_account_provisioning(func: Callable) -> Callable:
             raise HttpError(401, "Authentication required.")
         if not get_account_provisioning_scope(user)["can_create_accounts"]:
             raise HttpError(
-                403, "Only HOD, Principal, or Admin accounts can create new users."
+                403,
+                "Only HOD, Principal, Admin, or users with accounts.create permission can create new users.",
+            )
+        return func(request, *args, **kwargs)
+
+    return wrapper
+
+
+def require_user_directory_access(func: Callable) -> Callable:
+    """Endpoint decorator allowing `roles.manage`, `users.view_all`, or `users.view_department`."""
+
+    @wraps(func)
+    def wrapper(request, *args, **kwargs):
+        user = _get_request_user(request)
+        if not user:
+            raise HttpError(401, "Authentication required.")
+        if not get_user_directory_scope(user)["can_view"]:
+            raise HttpError(
+                403,
+                "Missing required permission: roles.manage, users.view_all, or users.view_department",
             )
         return func(request, *args, **kwargs)
 

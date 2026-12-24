@@ -14,7 +14,9 @@ export function isAdmin(user: Profile | null | undefined): boolean {
 }
 
 export function canViewAuditLogs(user: Profile | null | undefined): boolean {
-  return isAdmin(user);
+  return Boolean(
+    user && (isAdmin(user) || user.permissions.includes("logs.view"))
+  );
 }
 
 export function canManageCommunities(user: Profile | null | undefined): boolean {
@@ -25,6 +27,19 @@ export function canManageCommunities(user: Profile | null | undefined): boolean 
 
 export function canManageRoles(user: Profile | null | undefined): boolean {
   return Boolean(user && (isAdmin(user) || user.can_manage_roles));
+}
+
+/** Read-only Users directory access (roles.manage, users.view_all, or users.view_department). */
+export function canViewUserDirectory(
+  user: Profile | null | undefined
+): boolean {
+  return Boolean(
+    user &&
+      (isAdmin(user) ||
+        user.can_manage_roles ||
+        user.permissions.includes("users.view_all") ||
+        user.permissions.includes("users.view_department"))
+  );
 }
 
 export function canAccessCommunitiesAndRoles(
@@ -42,7 +57,24 @@ export function canViewManagedEvents(
 }
 
 export function canCreateAccounts(user: Profile | null | undefined): boolean {
-  return Boolean(user && (isAdmin(user) || user.can_create_accounts));
+  return Boolean(
+    user &&
+      (isAdmin(user) ||
+        user.can_create_accounts ||
+        user.permissions.includes("accounts.create"))
+  );
+}
+
+export function canEditAccounts(user: Profile | null | undefined): boolean {
+  return Boolean(
+    user && (isAdmin(user) || user.permissions.includes("accounts.edit"))
+  );
+}
+
+export function canDeleteAccounts(user: Profile | null | undefined): boolean {
+  return Boolean(
+    user && (isAdmin(user) || user.permissions.includes("accounts.delete"))
+  );
 }
 
 export function getCreatableAccountRoles(
@@ -52,7 +84,7 @@ export function getCreatableAccountRoles(
   if (user.creatable_account_roles && user.creatable_account_roles.length > 0) {
     return user.creatable_account_roles;
   }
-  if (isAdmin(user)) {
+  if (isAdmin(user) || user.permissions.includes("accounts.create")) {
     return ["student", "teacher", "hod", "principal"];
   }
   return [];

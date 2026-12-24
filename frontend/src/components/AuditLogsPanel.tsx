@@ -187,7 +187,7 @@ export function AuditLogsPanel() {
             Audit Logs
           </h1>
           <p className="font-body text-body-md text-on-surface-secondary">
-            Admin-only chronological trail of role assignments, event approvals,
+            Chronological trail of role assignments, event approvals,
             guest check-ins, and system changes.
           </p>
         </header>
@@ -197,12 +197,12 @@ export function AuditLogsPanel() {
             <ShieldAlert className="w-6 h-6" aria-hidden="true" />
           </span>
           <h2 className="font-headline text-headline-md text-on-surface">
-            Admin Access Required
+            Access Restricted
           </h2>
           <p className="font-body text-body-md text-on-surface-secondary max-w-md">
             {!user
-              ? "Sign in with an Admin account to view system activity audit logs."
-              : "Audit Logs are restricted strictly to Admin accounts."}
+              ? "Sign in with an authorized account that has logs.view permission to view system activity audit logs."
+              : "Audit Logs require Admin access or the logs.view permission."}
           </p>
           <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
             {!user ? (
@@ -251,7 +251,7 @@ export function AuditLogsPanel() {
             Audit Logs
           </h1>
           <p className="font-body text-body-md text-on-surface-secondary">
-            Admin-only chronological trail of role changes, event lifecycle actions,
+            Chronological trail of role changes, event lifecycle actions,
             handovers, payments, check-ins, and template updates.
           </p>
         </div>

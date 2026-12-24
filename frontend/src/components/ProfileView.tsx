@@ -41,7 +41,7 @@ import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   canCreateAccounts,
   canManageCommunities,
-  canManageRoles,
+  canViewUserDirectory,
   isAdmin,
 } from "@/lib/permissions";
 import { deferDuringTabGlide } from "@/lib/navTransition";
@@ -182,7 +182,7 @@ export function ProfileView() {
 
   const yearOptions = useMemo(() => YEAR_OPTIONS_BY_LEVEL[programLevel], [programLevel]);
   const showCommunitiesAdmin = canManageCommunities(user);
-  const showRolesAdmin = canManageRoles(user);
+  const showRolesAdmin = canViewUserDirectory(user);
   const showCreateAccountAdmin = canCreateAccounts(user);
 
   const hydrateFromProfile = useCallback((profile: Profile) => {

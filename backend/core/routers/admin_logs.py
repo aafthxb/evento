@@ -6,7 +6,7 @@ from django.db.models import Q
 from ninja import Router
 from ninja_jwt.authentication import JWTAuth
 
-from config.permissions import require_admin
+from config.permissions import require_permission
 from core.models import AuditLog
 from core.schemas import AuditLogListOut, AuditLogOut
 
@@ -15,6 +15,8 @@ router = Router(tags=["Admin"])
 STANDARD_AUDIT_ACTIONS: tuple[str, ...] = (
     "account.create",
     "account.bulk_import",
+    "account.delete",
+    "profile.admin_update",
     "role.assign",
     "role.remove",
     "role.create",
@@ -45,7 +47,7 @@ STANDARD_AUDIT_ACTIONS: tuple[str, ...] = (
 
 
 @router.get("/logs", response=AuditLogListOut, auth=JWTAuth())
-@require_admin
+@require_permission("logs.view")
 def list_audit_logs(
     request,
     page: int = 1,
@@ -54,7 +56,7 @@ def list_audit_logs(
     actor: str | None = None,
     search: str | None = None,
 ):
-    """Return paginated, filterable activity audit logs strictly for Admin users."""
+    """Return paginated, filterable activity audit logs for users with `logs.view`."""
     safe_page = max(1, page)
     safe_page_size = min(100, max(1, page_size))
 

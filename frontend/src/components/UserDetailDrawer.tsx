@@ -116,6 +116,10 @@ export interface UserDetailDrawerProps {
   user: GroupedUser | null;
   isSelf: boolean;
   isAdminUser: boolean;
+  canManageRoles?: boolean;
+  canEditProfile?: boolean;
+  canDeleteAccount?: boolean;
+  viewerIsSuperuser?: boolean;
   canModifyAssignment: (a: RoleAssignment) => boolean;
   canAddUserRole: boolean;
   modifiableAssignments: RoleAssignment[];
@@ -134,6 +138,10 @@ export function UserDetailDrawer({
   user,
   isSelf,
   isAdminUser,
+  canManageRoles: canManageRolesProp,
+  canEditProfile,
+  canDeleteAccount,
+  viewerIsSuperuser = false,
   canModifyAssignment,
   canAddUserRole,
   revokingAssignmentId,
@@ -165,9 +173,12 @@ export function UserDetailDrawer({
   const [editStaffId, setEditStaffId] = useState("");
 
   const open = Boolean(user);
+  const canEdit = canEditProfile ?? isAdminUser;
+  const canDelete = canDeleteAccount ?? isAdminUser;
+  const canManageRolesFlag = canManageRolesProp ?? isAdminUser;
 
   const { communities } = useCommunitiesDirectory({
-    enabled: open && isAdminUser,
+    enabled: open && canEdit,
   });
 
   useEffect(() => {
@@ -307,7 +318,23 @@ export function UserDetailDrawer({
   const accountTypeLabel = formatAccountTypeLabel(displayUser.accountType);
   const designationLabel = formatDesignationLabel(displayUser.designation);
   const initials = getUserInitials(displayUser.fullName, displayUser.email);
-  const showFooterActions = canAddUserRole || isAdminUser;
+  const showFooterActions = (canAddUserRole && canManageRolesFlag) || canDelete;
+  const targetIsAdmin =
+    displayUser.isSuperuser ||
+    displayUser.baseRole === "admin" ||
+    displayUser.baseRole === "super_admin" ||
+    displayUser.roleAssignments.some(
+      (r) =>
+        r.scope_type === "global" &&
+        (r.role_slug === "admin" || r.role_slug === "super_admin")
+    );
+  const deleteBlockedReason = isSelf
+    ? "You cannot delete your own account"
+    : displayUser.isSuperuser && !viewerIsSuperuser
+      ? "Only a superuser can delete another superuser account"
+      : targetIsAdmin && !isAdminUser
+        ? "Only an Admin can delete another Admin account"
+        : undefined;
 
   const startEditingProfile = () => {
     const deptById =
@@ -599,7 +626,7 @@ export function UserDetailDrawer({
               <h3 className="font-label text-label-sm text-on-surface-secondary uppercase tracking-wide">
                 Profile Details
               </h3>
-              {isAdminUser && !isEditingProfile && (
+              {canEdit && !isEditingProfile && (
                 <button
                   type="button"
                   onClick={startEditingProfile}
@@ -961,6 +988,7 @@ export function UserDetailDrawer({
                         </span>
                       </div>
 
+                      {canManageRolesFlag && (
                       <div className="flex items-center justify-end gap-2 pt-1 border-t border-border-footer">
                         {modifiable ? (
                           <button
@@ -978,6 +1006,7 @@ export function UserDetailDrawer({
                           </span>
                         )}
                       </div>
+                      )}
                     </div>
                   );
                 })}
@@ -990,7 +1019,7 @@ export function UserDetailDrawer({
         {showFooterActions && (
           <div className="px-5 py-4 border-t border-border-subtle/80 bg-surface/65 shrink-0">
             <div className="flex flex-wrap items-center gap-2">
-              {canAddUserRole && (
+              {canAddUserRole && canManageRolesFlag && (
                 <button
                   type="button"
                   onClick={() => onAddRole(displayUser)}
@@ -1000,14 +1029,13 @@ export function UserDetailDrawer({
                   <span>Add Role</span>
                 </button>
               )}
-              {isAdminUser && (
+              {canDelete && (
                 <button
                   type="button"
-                  disabled={isSelf}
+                  disabled={Boolean(deleteBlockedReason)}
                   title={
-                    isSelf
-                      ? "You cannot delete your own account"
-                      : `Delete account ${displayUser.email}`
+                    deleteBlockedReason ??
+                    `Delete account ${displayUser.email}`
                   }
                   onClick={() => onDeleteAccount(displayUser)}
                   className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded glass-input font-label text-label-sm text-status-danger hover:border-status-danger/40 disabled:opacity-45 disabled:cursor-not-allowed"

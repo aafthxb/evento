@@ -279,8 +279,8 @@ export function AccountProvisioningPanel() {
           </h2>
           <p className="font-body text-body-md text-on-surface-secondary max-w-md">
             {!user
-              ? "Sign in with an HOD, Principal, or Admin account to create user accounts."
-              : "Account provisioning is restricted to Department HOD, Principal, and Admin accounts."}
+              ? "Sign in with an HOD, Principal, Admin, or authorized account to create user accounts."
+              : "Account provisioning requires HOD, Principal, Admin, or accounts.create permission."}
           </p>
           <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
             {!user ? (

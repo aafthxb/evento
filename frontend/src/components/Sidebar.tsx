@@ -23,8 +23,8 @@ import type { Profile } from "@/lib/api";
 import {
   canCreateAccounts,
   canManageCommunities,
-  canManageRoles,
   canViewAuditLogs,
+  canViewUserDirectory,
   canViewManagedEvents,
 } from "@/lib/permissions";
 
@@ -111,7 +111,7 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
     ...(user || !authLoading || canViewManagedEvents(user) ? ORGANIZER_NAV : []),
     ...(canCreateAccounts(user) ? [CREATE_ACCOUNT_ADMIN_NAV_ITEM] : []),
     ...(canManageCommunities(user) ? [COMMUNITIES_ADMIN_NAV_ITEM] : []),
-    ...(canManageRoles(user) ? [ROLES_ADMIN_NAV_ITEM] : []),
+    ...(canViewUserDirectory(user) ? [ROLES_ADMIN_NAV_ITEM] : []),
     ...(canViewAuditLogs(user) ? [AUDIT_LOGS_ADMIN_NAV_ITEM] : []),
   ];
 
