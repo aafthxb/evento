@@ -17,14 +17,17 @@ from core.routers.auth import serialize_profile
 from core.schemas import (
     AccountCreateIn,
     AccountCreateOut,
+    AdminProfileUpdateIn,
     BulkImportOut,
     BulkImportRowResultOut,
     MessageOut,
+    ProfileOut,
 )
 from core.services.accounts import (
     AccountProvisionError,
     delete_user_account,
     provision_single_account,
+    update_user_profile,
 )
 from core.services.audit import log_activity
 
@@ -213,6 +216,31 @@ def bulk_import_accounts(request, file: UploadedFile = File(...)):
         failed_count=failed_count,
         results=results,
     )
+
+
+@router.patch(
+    "/{user_id}/profile",
+    response={
+        200: ProfileOut,
+        400: MessageOut,
+        403: MessageOut,
+        404: MessageOut,
+        409: MessageOut,
+    },
+    auth=JWTAuth(),
+)
+@require_admin
+def update_account_profile(request, user_id: UUID, payload: AdminProfileUpdateIn):
+    """Update any user's profile fields (admin-only) with audit logging."""
+    actor: Profile = request.auth
+    target = get_object_or_404(Profile.objects.select_related("department"), id=user_id)
+    try:
+        updated = update_user_profile(
+            actor, target, payload.model_dump(exclude_unset=True)
+        )
+    except AccountProvisionError as exc:
+        return exc.status_code, {"detail": exc.detail}
+    return 200, serialize_profile(updated)
 
 
 @router.delete(

@@ -162,6 +162,76 @@ class ProfileUpdateIn(Schema):
         return self
 
 
+class AdminProfileUpdateIn(Schema):
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    account_type: str | None = None
+    department_id: UUID | None = None
+    department: str | None = None
+    program_level: Literal["UG", "PG"] | None = None
+    year_of_study: int | None = Field(default=None, ge=1, le=4)
+    roll_number: str | None = Field(default=None, max_length=40)
+    phone: str | None = Field(default=None, max_length=20)
+    designation: str | None = None
+    staff_id: str | None = Field(default=None, max_length=40)
+
+    @field_validator("full_name")
+    @classmethod
+    def normalize_full_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Full name must be at least 2 characters.")
+        return cleaned
+
+    @field_validator("phone")
+    @classmethod
+    def normalize_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("account_type", "designation")
+    @classmethod
+    def normalize_optional_slug(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
+
+    @field_validator("program_level", mode="before")
+    @classmethod
+    def normalize_program_level(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip().upper()
+            return cleaned or None
+        return value
+
+    @field_validator("roll_number", "staff_id")
+    @classmethod
+    def normalize_identifier(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().upper()
+        return cleaned or None
+
+    @field_validator("department")
+    @classmethod
+    def normalize_department(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def validate_program_year(self) -> "AdminProfileUpdateIn":
+        if self.program_level == "PG" and self.year_of_study is not None and self.year_of_study > 2:
+            raise ValueError("PG students must select 1st Year (1) or 2nd Year (2).")
+        return self
+
+
 class UserRoleOut(Schema):
     id: UUID
     role_id: UUID

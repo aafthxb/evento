@@ -149,6 +149,19 @@ export interface ProfileUpdatePayload {
   roll_number?: string | null;
 }
 
+export interface AdminProfileUpdatePayload {
+  full_name?: string;
+  phone?: string;
+  account_type?: AccountType;
+  designation?: StaffDesignation | null;
+  staff_id?: string | null;
+  program_level?: ProgramLevel | null;
+  department_id?: string | null;
+  department?: string | null;
+  year_of_study?: number | null;
+  roll_number?: string | null;
+}
+
 export type CommunityKind = "department" | "club";
 
 export interface Community {
@@ -2008,6 +2021,24 @@ export const accountsApi = {
     invalidateMemoryCache("/communities");
     invalidateMemoryCache("/events");
     return res;
+  },
+
+  async updateProfile(
+    userId: string,
+    payload: AdminProfileUpdatePayload
+  ): Promise<Profile> {
+    const updated = await apiRequest<Profile>(
+      `/accounts/${encodeURIComponent(userId)}/profile`,
+      {
+        method: "PATCH",
+        body: payload,
+        auth: true,
+        cache: "no-store",
+      }
+    );
+    invalidateMemoryCache("/registrations/me");
+    invalidateMemoryCache("/certificates/me");
+    return updated;
   },
 
   async delete(userId: string): Promise<{ detail: string }> {

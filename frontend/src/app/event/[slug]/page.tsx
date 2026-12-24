@@ -16,7 +16,6 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { EventRegistrationPanel } from "@/components/EventRegistrationPanel";
 import { MobileHeader } from "@/components/MobileHeader";
-import { PastParticipantsLookup } from "@/components/PastParticipantsLookup";
 import { BRAND } from "@/config/brand";
 import { serverApiFetch, type EventDetail } from "@/lib/api";
 
@@ -309,12 +308,6 @@ export default async function EventDetailPage({
             </aside>
           </div>
         </article>
-
-        {/* Teacher / Faculty Read-Only Past Attendance Lookup */}
-        <PastParticipantsLookup
-          eventId={event.id}
-          isPast={event.timeline_bucket === "past"}
-        />
       </div>
     </AppShell>
   );

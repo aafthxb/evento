@@ -6003,3 +6003,149 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 scope_id=self.club.id,
             ).exists()
         )
+
+    def test_admin_update_account_profile_and_permissions(self):
+        student = Profile.objects.create_user(
+            email="profile.edit.student@example.com",
+            password="StrongPassword123!",
+            full_name="Initial Student",
+            phone="9876543210",
+            account_type="student",
+            base_role=BaseRole.STUDENT,
+            department=self.bca,
+            program_level="UG",
+            year_of_study=1,
+            roll_number="BCA001",
+        )
+        other_staff = Profile.objects.create_user(
+            email="profile.edit.otherstaff@example.com",
+            password="StrongPassword123!",
+            full_name="Existing Staff",
+            account_type="staff",
+            designation="teacher",
+            staff_id="STF-TAKEN",
+            base_role=BaseRole.TEACHER,
+            department=self.bca,
+        )
+        student_hdr = self._auth_header("profile.edit.student@example.com")
+
+        # Non-admin users (Principal & Student) are denied
+        for hdr in (self.principal_hdr, student_hdr):
+            denied = self.client.patch(
+                f"/api/accounts/{student.id}/profile",
+                data=json.dumps({"full_name": "Blocked Change"}),
+                content_type="application/json",
+                **hdr,
+            )
+            self.assertEqual(denied.status_code, 403, denied.content)
+
+        # Admin updates student profile fields and department_id
+        update_resp = self.client.patch(
+            f"/api/accounts/{student.id}/profile",
+            data=json.dumps(
+                {
+                    "full_name": "Updated Student",
+                    "account_type": "student",
+                    "department_id": str(self.commerce.id),
+                    "program_level": "PG",
+                    "year_of_study": 2,
+                    "roll_number": "com202",
+                    "phone": "9998887776",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(update_resp.status_code, 200, update_resp.content)
+        body = update_resp.json()
+        self.assertEqual(body["full_name"], "Updated Student")
+        self.assertEqual(body["department_id"], str(self.commerce.id))
+        self.assertEqual(body["department_name"], self.commerce.name)
+        self.assertEqual(body["program_level"], "PG")
+        self.assertEqual(body["year_of_study"], 2)
+        self.assertEqual(body["roll_number"], "COM202")
+        self.assertEqual(body["phone"], "9998887776")
+
+        student.refresh_from_db()
+        self.assertEqual(student.department_id, self.commerce.id)
+        self.assertEqual(student.department_name, self.commerce.name)
+        self.assertEqual(student.roll_number, "COM202")
+        self.assertEqual(student.base_role, BaseRole.STUDENT)
+
+        audit = AuditLog.objects.filter(
+            action="profile.admin_update",
+            target_id=str(student.id),
+        ).order_by("-created_at").first()
+        self.assertIsNotNone(audit)
+        self.assertIn("full_name", audit.metadata["updated_fields"])
+        self.assertIn("department_id", audit.metadata["updated_fields"])
+
+        # Invalid department (club UUID) -> 400
+        bad_dept = self.client.patch(
+            f"/api/accounts/{student.id}/profile",
+            data=json.dumps({"department_id": str(self.club.id)}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(bad_dept.status_code, 400, bad_dept.content)
+
+        # Invalid PG year -> 400/422
+        bad_year = self.client.patch(
+            f"/api/accounts/{student.id}/profile",
+            data=json.dumps({"program_level": "PG", "year_of_study": 3}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertIn(bad_year.status_code, (400, 422), bad_year.content)
+
+        # Clearing department_id sets department and department_name to empty
+        clear_dept = self.client.patch(
+            f"/api/accounts/{student.id}/profile",
+            data=json.dumps({"department_id": None}),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(clear_dept.status_code, 200, clear_dept.content)
+        self.assertIsNone(clear_dept.json()["department_id"])
+        self.assertEqual(clear_dept.json()["department_name"], "")
+        student.refresh_from_db()
+        self.assertIsNone(student.department_id)
+        self.assertEqual(student.department_name, "")
+
+        # Duplicate staff_id -> 409
+        dup_staff = self.client.patch(
+            f"/api/accounts/{student.id}/profile",
+            data=json.dumps(
+                {
+                    "account_type": "staff",
+                    "designation": "teacher",
+                    "staff_id": "stf-taken",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(dup_staff.status_code, 409, dup_staff.content)
+        self.assertIsNotNone(other_staff.id)
+
+        # Switching to staff with unique staff_id clears stale student fields
+        to_staff = self.client.patch(
+            f"/api/accounts/{student.id}/profile",
+            data=json.dumps(
+                {
+                    "account_type": "staff",
+                    "designation": "hod",
+                    "staff_id": "stf-new1",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(to_staff.status_code, 200, to_staff.content)
+        staff_body = to_staff.json()
+        self.assertEqual(staff_body["account_type"], "staff")
+        self.assertEqual(staff_body["designation"], "hod")
+        self.assertEqual(staff_body["staff_id"], "STF-NEW1")
+        self.assertIsNone(staff_body["program_level"])
+        self.assertIsNone(staff_body["year_of_study"])
+        self.assertIsNone(staff_body["roll_number"])

@@ -522,3 +522,162 @@ def delete_user_account(
         "full_name": deleted_name,
         "reassigned_events_count": reassigned_events,
     }
+
+
+def update_user_profile(
+    actor: Profile,
+    target: Profile,
+    data: dict[str, Any],
+) -> Profile:
+    """Update a user's profile fields (admin-only) without mutating RBAC roles."""
+    if not is_admin(actor):
+        raise AccountProvisionError(
+            403, "Admin privileges are required to update user profiles."
+        )
+
+    tracked_fields = (
+        "full_name",
+        "account_type",
+        "department_id",
+        "department_name",
+        "program_level",
+        "year_of_study",
+        "roll_number",
+        "phone",
+        "designation",
+        "staff_id",
+    )
+    before = {
+        field: (
+            str(getattr(target, field))
+            if field == "department_id" and getattr(target, field) is not None
+            else getattr(target, field)
+        )
+        for field in tracked_fields
+    }
+    old_account_type = target.account_type
+
+    if "full_name" in data and data["full_name"] is not None:
+        cleaned_name = _clean_str(data["full_name"])
+        if len(cleaned_name) < 2 or len(cleaned_name) > 150:
+            raise AccountProvisionError(
+                400, "Full name must be between 2 and 150 characters."
+            )
+        target.full_name = cleaned_name
+
+    if "phone" in data:
+        cleaned_phone = _clean_str(data["phone"])
+        if cleaned_phone and (len(cleaned_phone) < 7 or len(cleaned_phone) > 20):
+            raise AccountProvisionError(
+                400, "Phone number must be between 7 and 20 characters."
+            )
+        target.phone = cleaned_phone
+
+    if "account_type" in data and data["account_type"] is not None:
+        new_account_type = _clean_str(data["account_type"]).lower()
+        if new_account_type not in (AccountType.STUDENT, AccountType.STAFF):
+            raise AccountProvisionError(
+                400, "Account type must be either 'student' or 'staff'."
+            )
+        target.account_type = new_account_type
+
+    if "department_id" in data or "department" in data:
+        raw_dept_id = data.get("department_id")
+        raw_dept_name = _clean_str(data.get("department")) or None
+        if raw_dept_id is not None:
+            dept_obj, dept_name = resolve_department(department_id=raw_dept_id)
+            target.department = dept_obj
+            target.department_name = dept_name
+        elif raw_dept_name:
+            dept_obj, dept_name = resolve_department(department_name=raw_dept_name)
+            target.department = dept_obj
+            target.department_name = dept_name
+        else:
+            target.department = None
+            target.department_name = ""
+
+    effective_account_type = target.account_type
+    if effective_account_type == AccountType.STAFF:
+        if "designation" in data:
+            desig = data["designation"]
+            if desig is not None and desig not in ALLOWED_STAFF_DESIGNATION_TO_ROLE:
+                raise AccountProvisionError(
+                    400,
+                    "Designation must be Teacher / Faculty (teacher), HOD (hod), or Principal (principal).",
+                )
+            target.designation = desig
+        if "staff_id" in data:
+            sid = _clean_str(data["staff_id"]).upper() or None
+            if sid and len(sid) > 40:
+                raise AccountProvisionError(
+                    400, "Staff ID must be 40 characters or fewer."
+                )
+            if (
+                sid
+                and Profile.objects.filter(staff_id__iexact=sid)
+                .exclude(id=target.id)
+                .exists()
+            ):
+                raise AccountProvisionError(
+                    409, "This Staff ID is already linked to another account."
+                )
+            target.staff_id = sid
+        if "program_level" in data:
+            target.program_level = data["program_level"]
+        if "year_of_study" in data:
+            target.year_of_study = data["year_of_study"]
+        if "roll_number" in data:
+            target.roll_number = _clean_str(data["roll_number"]).upper() or None
+        if old_account_type != AccountType.STAFF:
+            if "program_level" not in data:
+                target.program_level = None
+            if "year_of_study" not in data:
+                target.year_of_study = None
+            if "roll_number" not in data:
+                target.roll_number = None
+    else:
+        target.designation = None
+        target.staff_id = None
+        if "program_level" in data:
+            target.program_level = data["program_level"]
+        if "year_of_study" in data:
+            target.year_of_study = data["year_of_study"]
+        if "roll_number" in data:
+            target.roll_number = _clean_str(data["roll_number"]).upper() or None
+
+    try:
+        with transaction.atomic():
+            target.full_clean(exclude=["password"])
+            target.save()
+    except DjangoValidationError as exc:
+        raise AccountProvisionError(400, "; ".join(exc.messages))
+    except IntegrityError:
+        raise AccountProvisionError(
+            409, "Profile update conflicted with an existing record."
+        )
+
+    after = {
+        field: (
+            str(getattr(target, field))
+            if field == "department_id" and getattr(target, field) is not None
+            else getattr(target, field)
+        )
+        for field in tracked_fields
+    }
+    changed_fields = {
+        field: {"from": before[field], "to": after[field]}
+        for field in tracked_fields
+        if before[field] != after[field]
+    }
+    log_activity(
+        actor=actor,
+        action="profile.admin_update",
+        target_type="profile",
+        target_id=target.id,
+        target_label=target.email,
+        metadata={
+            "updated_fields": sorted(changed_fields.keys()),
+            "changes": changed_fields,
+        },
+    )
+    return target

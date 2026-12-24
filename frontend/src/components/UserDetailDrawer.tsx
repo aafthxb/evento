@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
+  Pencil,
   Shield,
   UserMinus,
   UserPlus,
@@ -10,8 +11,27 @@ import {
   X,
 } from "lucide-react";
 
-import type { RoleAssignment } from "@/lib/api";
-import { useDataSync, type DataSyncPayload } from "@/lib/dataSync";
+import {
+  PROGRAM_LEVELS,
+  STAFF_DESIGNATIONS,
+  YEAR_OPTIONS_BY_LEVEL,
+  type AccountType,
+  type ProgramLevel,
+  type StaffDesignation,
+} from "@/config/brand";
+import {
+  ApiError,
+  accountsApi,
+  type AdminProfileUpdatePayload,
+  type RoleAssignment,
+} from "@/lib/api";
+import {
+  emitDataSync,
+  useDataSync,
+  type DataSyncPayload,
+  type DataSyncTopic,
+} from "@/lib/dataSync";
+import { useCommunitiesDirectory } from "@/lib/useCommunitiesDirectory";
 
 export interface GroupedUser {
   userId: string;
@@ -130,7 +150,25 @@ export function UserDetailDrawer({
   const [imgFailed, setImgFailed] = useState(false);
   const [localPatch, setLocalPatch] = useState<Partial<GroupedUser> | null>(null);
 
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
+  const [editFullName, setEditFullName] = useState("");
+  const [editAccountType, setEditAccountType] = useState<AccountType>("student");
+  const [editDepartmentId, setEditDepartmentId] = useState("");
+  const [editProgramLevel, setEditProgramLevel] = useState<ProgramLevel | "">("");
+  const [editYearOfStudy, setEditYearOfStudy] = useState<string>("");
+  const [editRollNumber, setEditRollNumber] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editDesignation, setEditDesignation] = useState<StaffDesignation | "">("");
+  const [editStaffId, setEditStaffId] = useState("");
+
   const open = Boolean(user);
+
+  const { communities } = useCommunitiesDirectory({
+    enabled: open && isAdminUser,
+  });
 
   useEffect(() => {
     setMounted(true);
@@ -138,7 +176,11 @@ export function UserDetailDrawer({
 
   useEffect(() => {
     setLocalPatch(null);
-  }, [user]);
+    setIsEditingProfile(false);
+    setSavingProfile(false);
+    setEditError(null);
+    setEditNotice(null);
+  }, [user?.userId]);
 
   useDataSync(
     ["users", "roles", "communities", "auth"],
@@ -219,6 +261,18 @@ export function UserDetailDrawer({
 
   const displayUser = user && localPatch ? { ...user, ...localPatch } : user;
 
+  const departments = useMemo(
+    () =>
+      communities
+        .filter(
+          (c) =>
+            c.kind === "department" &&
+            (c.is_active || (displayUser?.departmentId && c.id === displayUser.departmentId))
+        )
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
+    [communities, displayUser?.departmentId]
+  );
+
   useEffect(() => {
     setImgFailed(false);
   }, [displayUser?.userId, displayUser?.avatarUrl]);
@@ -226,13 +280,18 @@ export function UserDetailDrawer({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !suspendClose) {
-        onClose();
+      if (e.key === "Escape" && !suspendClose && !savingProfile) {
+        if (isEditingProfile) {
+          setIsEditingProfile(false);
+          setEditError(null);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, suspendClose, onClose]);
+  }, [open, suspendClose, savingProfile, isEditingProfile, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -250,10 +309,151 @@ export function UserDetailDrawer({
   const initials = getUserInitials(displayUser.fullName, displayUser.email);
   const showFooterActions = canAddUserRole || isAdminUser;
 
+  const startEditingProfile = () => {
+    const deptById =
+      displayUser.departmentId &&
+      departments.some((d) => d.id === displayUser.departmentId)
+        ? displayUser.departmentId
+        : "";
+    const deptByName =
+      !deptById && displayUser.departmentName.trim()
+        ? departments.find(
+            (d) =>
+              d.name.trim().toLowerCase() ===
+                displayUser.departmentName.trim().toLowerCase() ||
+              d.slug.trim().toLowerCase() ===
+                displayUser.departmentName.trim().toLowerCase()
+          )?.id ?? ""
+        : "";
+    const nextType: AccountType =
+      displayUser.accountType.trim().toLowerCase() === "staff" ? "staff" : "student";
+    const nextProgram: ProgramLevel | "" =
+      displayUser.programLevel === "UG" || displayUser.programLevel === "PG"
+        ? displayUser.programLevel
+        : "";
+    const nextDesig: StaffDesignation | "" =
+      displayUser.designation === "teacher" ||
+      displayUser.designation === "hod" ||
+      displayUser.designation === "principal"
+        ? displayUser.designation
+        : "";
+
+    setEditFullName(displayUser.fullName);
+    setEditAccountType(nextType);
+    setEditDepartmentId(deptById || deptByName);
+    setEditProgramLevel(nextProgram);
+    setEditYearOfStudy(displayUser.yearOfStudy ? String(displayUser.yearOfStudy) : "");
+    setEditRollNumber(displayUser.rollNumber || "");
+    setEditPhone(displayUser.phone || "");
+    setEditDesignation(nextDesig);
+    setEditStaffId(displayUser.staffId || "");
+    setEditError(null);
+    setEditNotice(null);
+    setIsEditingProfile(true);
+  };
+
+  const cancelEditingProfile = () => {
+    setIsEditingProfile(false);
+    setEditError(null);
+  };
+
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanedName = editFullName.trim();
+    const cleanedPhone = editPhone.trim();
+    if (cleanedName.length < 2) {
+      setEditError("Full name must be at least 2 characters.");
+      return;
+    }
+    if (cleanedPhone && (cleanedPhone.length < 7 || cleanedPhone.length > 20)) {
+      setEditError("Phone number must be between 7 and 20 characters.");
+      return;
+    }
+
+    const parsedYear = editYearOfStudy ? Number(editYearOfStudy) : null;
+    const payload: AdminProfileUpdatePayload = {
+      full_name: cleanedName,
+      account_type: editAccountType,
+      department_id: editDepartmentId || null,
+      phone: cleanedPhone,
+      program_level: editAccountType === "student" ? editProgramLevel || null : null,
+      year_of_study:
+        editAccountType === "student" && parsedYear && Number.isFinite(parsedYear)
+          ? parsedYear
+          : null,
+      roll_number:
+        editAccountType === "student" ? editRollNumber.trim().toUpperCase() || null : null,
+      designation: editAccountType === "staff" ? editDesignation || null : null,
+      staff_id:
+        editAccountType === "staff" ? editStaffId.trim().toUpperCase() || null : null,
+    };
+
+    setSavingProfile(true);
+    setEditError(null);
+    setEditNotice(null);
+    try {
+      const updated = await accountsApi.updateProfile(displayUser.userId, payload);
+      setLocalPatch((prev) => ({
+        ...(prev ?? {}),
+        fullName: updated.full_name,
+        email: updated.email,
+        phone: updated.phone,
+        avatarUrl: updated.avatar_url,
+        accountType: updated.account_type,
+        designation: updated.designation,
+        staffId: updated.staff_id,
+        programLevel: updated.program_level,
+        departmentId: updated.department_id,
+        departmentName: updated.department_name,
+        yearOfStudy: updated.year_of_study,
+        rollNumber: updated.roll_number,
+        baseRole: updated.base_role,
+      }));
+      const topics: DataSyncTopic | readonly DataSyncTopic[] = isSelf
+        ? ["users", "auth"]
+        : "users";
+      emitDataSync(topics, {
+        source: "UserDetailDrawer",
+        action: "update",
+        userId: updated.id,
+        departmentId: updated.department_id,
+        departmentName: updated.department_name,
+        userPatch: {
+          fullName: updated.full_name,
+          email: updated.email,
+          phone: updated.phone,
+          avatarUrl: updated.avatar_url,
+          accountType: updated.account_type,
+          designation: updated.designation,
+          staffId: updated.staff_id,
+          programLevel: updated.program_level,
+          departmentId: updated.department_id,
+          departmentName: updated.department_name,
+          yearOfStudy: updated.year_of_study,
+          rollNumber: updated.roll_number,
+          academicLabel: updated.academic_label,
+          baseRole: updated.base_role,
+        },
+      });
+      setIsEditingProfile(false);
+      setEditNotice("Profile details updated.");
+    } catch (err) {
+      setEditError(
+        err instanceof ApiError ? err.message : "Failed to update user profile."
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const activeError = editError || feedbackError;
+  const activeNotice = editNotice || feedbackNotice;
+  const yearOptions = YEAR_OPTIONS_BY_LEVEL[editProgramLevel || "UG"];
+
   return createPortal(
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget && !suspendClose) {
+        if (e.target === e.currentTarget && !suspendClose && !savingProfile) {
           onClose();
         }
       }}
@@ -313,19 +513,22 @@ export function UserDetailDrawer({
         </div>
 
         {/* Scoped Feedback Banners */}
-        {(feedbackError || feedbackNotice) && (
+        {(activeError || activeNotice) && (
           <div className="px-5 pt-3 flex flex-col gap-2 shrink-0">
-            {feedbackError && (
+            {activeError && (
               <div
                 role="alert"
                 className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
               >
-                <span className="min-w-0">{feedbackError}</span>
-                {onDismissFeedback && (
+                <span className="min-w-0">{activeError}</span>
+                {(editError || onDismissFeedback) && (
                   <button
                     type="button"
                     aria-label="Dismiss message"
-                    onClick={onDismissFeedback}
+                    onClick={() => {
+                      setEditError(null);
+                      onDismissFeedback?.();
+                    }}
                     className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -333,17 +536,20 @@ export function UserDetailDrawer({
                 )}
               </div>
             )}
-            {feedbackNotice && (
+            {activeNotice && (
               <div
                 role="status"
                 className="px-3.5 py-2.5 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm flex items-start justify-between gap-2"
               >
-                <span className="min-w-0">{feedbackNotice}</span>
-                {onDismissFeedback && (
+                <span className="min-w-0">{activeNotice}</span>
+                {(editNotice || onDismissFeedback) && (
                   <button
                     type="button"
                     aria-label="Dismiss message"
-                    onClick={onDismissFeedback}
+                    onClick={() => {
+                      setEditNotice(null);
+                      onDismissFeedback?.();
+                    }}
                     className="p-0.5 rounded hover:bg-status-live/10 shrink-0"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -389,65 +595,318 @@ export function UserDetailDrawer({
 
           {/* Profile Details */}
           <section className="flex flex-col gap-2">
-            <h3 className="font-label text-label-sm text-on-surface-secondary uppercase tracking-wide">
-              Profile Details
-            </h3>
-            <dl className="divide-y divide-border-footer rounded-md glass-subtle border border-border-subtle px-4 py-0.5 font-body text-body-sm">
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <dt className="text-on-surface-secondary shrink-0">Account Type</dt>
-                <dd className="font-medium text-on-surface text-right">
-                  {designationLabel
-                    ? `${accountTypeLabel} · ${designationLabel}`
-                    : accountTypeLabel}
-                </dd>
-              </div>
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <dt className="text-on-surface-secondary shrink-0">Department</dt>
-                <dd className="font-medium text-on-surface text-right">
-                  {displayUser.departmentName || "—"}
-                </dd>
-              </div>
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <dt className="text-on-surface-secondary shrink-0">Program / Year</dt>
-                <dd className="font-medium text-on-surface text-right">
-                  {formatProgramAndYear(displayUser.programLevel, displayUser.yearOfStudy)}
-                </dd>
-              </div>
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <dt className="text-on-surface-secondary shrink-0">Roll Number</dt>
-                <dd className="font-mono text-mono-sm text-on-surface text-right">
-                  {displayUser.rollNumber || "—"}
-                </dd>
-              </div>
-              {displayUser.staffId && (
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-label text-label-sm text-on-surface-secondary uppercase tracking-wide">
+                Profile Details
+              </h3>
+              {isAdminUser && !isEditingProfile && (
+                <button
+                  type="button"
+                  onClick={startEditingProfile}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded glass-input font-label text-[11px] text-on-surface-secondary hover:border-primary hover:text-primary transition-colors"
+                >
+                  <Pencil className="w-3 h-3" aria-hidden="true" />
+                  <span>Edit</span>
+                </button>
+              )}
+            </div>
+
+            {isEditingProfile ? (
+              <form
+                onSubmit={handleSaveProfile}
+                className="rounded-md glass-subtle border border-border-subtle p-4 flex flex-col gap-3"
+              >
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="drawer-edit-full-name"
+                    className="font-label text-[11px] text-on-surface-secondary"
+                  >
+                    Full Name
+                  </label>
+                  <input
+                    id="drawer-edit-full-name"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={150}
+                    value={editFullName}
+                    onChange={(e) => setEditFullName(e.target.value)}
+                    disabled={savingProfile}
+                    className="h-9 px-3 rounded glass-input font-body text-body-sm text-on-surface disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="drawer-edit-account-type"
+                      className="font-label text-[11px] text-on-surface-secondary"
+                    >
+                      Account Type
+                    </label>
+                    <select
+                      id="drawer-edit-account-type"
+                      value={editAccountType}
+                      disabled={savingProfile}
+                      onChange={(e) => {
+                        const next = e.target.value as AccountType;
+                        setEditAccountType(next);
+                        if (next === "student") {
+                          setEditDesignation("");
+                          setEditStaffId("");
+                        } else {
+                          setEditProgramLevel("");
+                          setEditYearOfStudy("");
+                          setEditRollNumber("");
+                        }
+                      }}
+                      className="h-9 px-2.5 rounded glass-input font-body text-body-sm text-on-surface disabled:opacity-60"
+                    >
+                      <option value="student">Student</option>
+                      <option value="staff">Staff</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor="drawer-edit-department"
+                      className="font-label text-[11px] text-on-surface-secondary"
+                    >
+                      Department
+                    </label>
+                    <select
+                      id="drawer-edit-department"
+                      value={editDepartmentId}
+                      disabled={savingProfile}
+                      onChange={(e) => setEditDepartmentId(e.target.value)}
+                      className="h-9 px-2.5 rounded glass-input font-body text-body-sm text-on-surface disabled:opacity-60"
+                    >
+                      <option value="">None / Unassigned</option>
+                      {departments.map((dept) => (
+                        <option key={dept.id} value={dept.id}>
+                          {dept.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {editAccountType === "student" ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor="drawer-edit-program"
+                          className="font-label text-[11px] text-on-surface-secondary"
+                        >
+                          Program Level
+                        </label>
+                        <select
+                          id="drawer-edit-program"
+                          value={editProgramLevel}
+                          disabled={savingProfile}
+                          onChange={(e) => {
+                            const next = e.target.value as ProgramLevel | "";
+                            setEditProgramLevel(next);
+                            if (next === "PG" && Number(editYearOfStudy) > 2) {
+                              setEditYearOfStudy("2");
+                            }
+                          }}
+                          className="h-9 px-2.5 rounded glass-input font-body text-body-sm text-on-surface disabled:opacity-60"
+                        >
+                          <option value="">—</option>
+                          {PROGRAM_LEVELS.map((level) => (
+                            <option key={level} value={level}>
+                              {level}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor="drawer-edit-year"
+                          className="font-label text-[11px] text-on-surface-secondary"
+                        >
+                          Year of Study
+                        </label>
+                        <select
+                          id="drawer-edit-year"
+                          value={editYearOfStudy}
+                          disabled={savingProfile}
+                          onChange={(e) => setEditYearOfStudy(e.target.value)}
+                          className="h-9 px-2.5 rounded glass-input font-body text-body-sm text-on-surface disabled:opacity-60"
+                        >
+                          <option value="">—</option>
+                          {yearOptions.map((opt) => (
+                            <option key={opt.value} value={String(opt.value)}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="drawer-edit-roll-number"
+                        className="font-label text-[11px] text-on-surface-secondary"
+                      >
+                        Roll Number
+                      </label>
+                      <input
+                        id="drawer-edit-roll-number"
+                        type="text"
+                        maxLength={40}
+                        value={editRollNumber}
+                        onChange={(e) => setEditRollNumber(e.target.value)}
+                        disabled={savingProfile}
+                        className="h-9 px-3 rounded glass-input font-mono text-mono-sm text-on-surface uppercase disabled:opacity-60"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="drawer-edit-designation"
+                        className="font-label text-[11px] text-on-surface-secondary"
+                      >
+                        Designation
+                      </label>
+                      <select
+                        id="drawer-edit-designation"
+                        value={editDesignation}
+                        disabled={savingProfile}
+                        onChange={(e) =>
+                          setEditDesignation(e.target.value as StaffDesignation | "")
+                        }
+                        className="h-9 px-2.5 rounded glass-input font-body text-body-sm text-on-surface disabled:opacity-60"
+                      >
+                        <option value="">—</option>
+                        {STAFF_DESIGNATIONS.map((item) => (
+                          <option key={item.value} value={item.value}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="drawer-edit-staff-id"
+                        className="font-label text-[11px] text-on-surface-secondary"
+                      >
+                        Staff ID
+                      </label>
+                      <input
+                        id="drawer-edit-staff-id"
+                        type="text"
+                        maxLength={40}
+                        value={editStaffId}
+                        onChange={(e) => setEditStaffId(e.target.value)}
+                        disabled={savingProfile}
+                        className="h-9 px-3 rounded glass-input font-mono text-mono-sm text-on-surface uppercase disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="drawer-edit-phone"
+                    className="font-label text-[11px] text-on-surface-secondary"
+                  >
+                    Phone
+                  </label>
+                  <input
+                    id="drawer-edit-phone"
+                    type="tel"
+                    maxLength={20}
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    disabled={savingProfile}
+                    placeholder="Optional"
+                    className="h-9 px-3 rounded glass-input font-mono text-mono-sm text-on-surface disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1 border-t border-border-footer">
+                  <button
+                    type="button"
+                    disabled={savingProfile}
+                    onClick={cancelEditingProfile}
+                    className="px-3 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-on-surface disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm transition-colors disabled:opacity-60"
+                  >
+                    {savingProfile ? "Saving…" : "Save"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <dl className="divide-y divide-border-footer rounded-md glass-subtle border border-border-subtle px-4 py-0.5 font-body text-body-sm">
                 <div className="py-2.5 flex items-center justify-between gap-3">
-                  <dt className="text-on-surface-secondary shrink-0">Staff ID</dt>
-                  <dd className="font-mono text-mono-sm text-on-surface text-right">
-                    {displayUser.staffId}
+                  <dt className="text-on-surface-secondary shrink-0">Account Type</dt>
+                  <dd className="font-medium text-on-surface text-right">
+                    {designationLabel
+                      ? `${accountTypeLabel} · ${designationLabel}`
+                      : accountTypeLabel}
                   </dd>
                 </div>
-              )}
-              {displayUser.phone && (
                 <div className="py-2.5 flex items-center justify-between gap-3">
-                  <dt className="text-on-surface-secondary shrink-0">Phone</dt>
-                  <dd className="font-mono text-mono-sm text-on-surface text-right">
-                    {displayUser.phone}
+                  <dt className="text-on-surface-secondary shrink-0">Department</dt>
+                  <dd className="font-medium text-on-surface text-right">
+                    {displayUser.departmentName || "—"}
                   </dd>
                 </div>
-              )}
-              <div className="py-2.5 flex items-center justify-between gap-3">
-                <dt className="text-on-surface-secondary shrink-0">Role Status</dt>
-                <dd className="text-right">
-                  {displayUser.hasRole ? (
-                    <span className="font-medium text-status-live">Active</span>
-                  ) : (
-                    <span className="font-medium text-status-warning">
-                      Unassigned (No Role)
-                    </span>
-                  )}
-                </dd>
-              </div>
-            </dl>
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-on-surface-secondary shrink-0">Program / Year</dt>
+                  <dd className="font-medium text-on-surface text-right">
+                    {formatProgramAndYear(displayUser.programLevel, displayUser.yearOfStudy)}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-on-surface-secondary shrink-0">Roll Number</dt>
+                  <dd className="font-mono text-mono-sm text-on-surface text-right">
+                    {displayUser.rollNumber || "—"}
+                  </dd>
+                </div>
+                {displayUser.staffId && (
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-on-surface-secondary shrink-0">Staff ID</dt>
+                    <dd className="font-mono text-mono-sm text-on-surface text-right">
+                      {displayUser.staffId}
+                    </dd>
+                  </div>
+                )}
+                {displayUser.phone && (
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-on-surface-secondary shrink-0">Phone</dt>
+                    <dd className="font-mono text-mono-sm text-on-surface text-right">
+                      {displayUser.phone}
+                    </dd>
+                  </div>
+                )}
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-on-surface-secondary shrink-0">Role Status</dt>
+                  <dd className="text-right">
+                    {displayUser.hasRole ? (
+                      <span className="font-medium text-status-live">Active</span>
+                    ) : (
+                      <span className="font-medium text-status-warning">
+                        Unassigned (No Role)
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            )}
           </section>
 
           {/* Current Role(s) & Scope */}
