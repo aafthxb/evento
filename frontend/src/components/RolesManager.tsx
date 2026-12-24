@@ -56,6 +56,24 @@ const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "event.view_manage": "Read-only access to event management & settings pages",
 };
 
+function getRowKey(row: RoleAssignment): string {
+  return row.id ? `assignment:${row.id}` : `user:${row.user_id}`;
+}
+
+function isRowAssigned(row: RoleAssignment): boolean {
+  return Boolean(row.has_role && row.id && row.role_id);
+}
+
+function isTargetAdmin(row: RoleAssignment): boolean {
+  return Boolean(
+    row.user_is_superuser ||
+      row.user_base_role === "admin" ||
+      row.user_base_role === "super_admin" ||
+      row.role_slug === "admin" ||
+      row.role_slug === "super_admin"
+  );
+}
+
 function RolesManagerSkeleton() {
   return (
     <div
@@ -134,6 +152,9 @@ export function RolesManager() {
   );
   const [assignments, setAssignments] = useState<RoleAssignment[]>([]);
   const [loadingRoles, setLoadingRoles] = useState(false);
+  const [refreshingRoles, setRefreshingRoles] = useState(false);
+  const [refreshingAssignments, setRefreshingAssignments] = useState(false);
+  const hasLoadedRolesRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -173,7 +194,7 @@ export function RolesManager() {
   const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
-  // Multi-select state for Assigned User Roles
+  // Multi-select state for Users
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const selectAllRef = useRef<HTMLInputElement | null>(null);
 
@@ -251,15 +272,29 @@ export function RolesManager() {
   ]);
 
   const canModifyAssignment = useCallback(
-    (a: RoleAssignment) =>
-      isAdminUser
-        ? true
-        : isHodOnly
-          ? a.role_slug === "teacher" &&
+    (a: RoleAssignment) => {
+      if (isAdminUser) return true;
+      if (!isRowAssigned(a)) {
+        return !isTargetAdmin(a) && assignableRoles.length > 0;
+      }
+      return isHodOnly
+        ? a.role_slug === "teacher" &&
             a.scope_type === "community" &&
             Boolean(a.scope_id && manageableCommunityIds.has(a.scope_id))
-          : a.role_rank < actorMaxRank,
-    [isAdminUser, isHodOnly, manageableCommunityIds, actorMaxRank]
+        : (a.role_rank ?? 0) < actorMaxRank;
+    },
+    [
+      isAdminUser,
+      isHodOnly,
+      manageableCommunityIds,
+      actorMaxRank,
+      assignableRoles.length,
+    ]
+  );
+
+  const canUnassignRow = useCallback(
+    (a: RoleAssignment) => isRowAssigned(a) && canModifyAssignment(a),
+    [canModifyAssignment]
   );
 
   const isRowSelectable = useCallback(
@@ -268,20 +303,46 @@ export function RolesManager() {
     [canModifyAssignment, isAdminUser, user?.id]
   );
 
+  const totalUsersCount = useMemo(
+    () => new Set(assignments.map((a) => a.user_id)).size,
+    [assignments]
+  );
+
   const selectableAssignments = useMemo(
     () => assignments.filter(isRowSelectable),
     [assignments, isRowSelectable]
   );
 
   const selectedAssignments = useMemo(
-    () => assignments.filter((a) => selectedIds.has(a.id)),
+    () => assignments.filter((a) => selectedIds.has(getRowKey(a))),
     [assignments, selectedIds]
   );
   const selectedCount = selectedAssignments.length;
-  const selectedModifiableIds = useMemo(
-    () => selectedAssignments.filter(canModifyAssignment).map((a) => a.id),
+  const selectedModifiableRows = useMemo(
+    () => selectedAssignments.filter(canModifyAssignment),
     [selectedAssignments, canModifyAssignment]
   );
+  const selectedModifiableAssignmentIds = useMemo(
+    () =>
+      selectedModifiableRows
+        .filter(isRowAssigned)
+        .map((a) => a.id as string),
+    [selectedModifiableRows]
+  );
+  const selectedModifiableUnassignedUserIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          selectedModifiableRows
+            .filter((a) => !isRowAssigned(a))
+            .map((a) => a.user_id)
+        )
+      ),
+    [selectedModifiableRows]
+  );
+  const selectedChangeableCount =
+    selectedModifiableAssignmentIds.length +
+    selectedModifiableUnassignedUserIds.length;
   const selectedUniqueUsers = useMemo(() => {
     const map = new Map<string, RoleAssignment>();
     for (const a of selectedAssignments) {
@@ -299,47 +360,96 @@ export function RolesManager() {
   );
   const allVisibleSelected =
     selectableAssignments.length > 0 &&
-    selectableAssignments.every((a) => selectedIds.has(a.id));
+    selectableAssignments.every((a) => selectedIds.has(getRowKey(a)));
   const someVisibleSelected =
-    selectableAssignments.some((a) => selectedIds.has(a.id)) && !allVisibleSelected;
+    selectableAssignments.some((a) => selectedIds.has(getRowKey(a))) &&
+    !allVisibleSelected;
 
-  const loadRolesData = useCallback(async () => {
-    if (!getAccessToken()) return;
-    setLoadingRoles(true);
-    setError(null);
-    try {
-      const [roleList, permList, assignmentList] = await Promise.all([
-        rolesApi.list(),
-        rolesApi.listPermissions().catch(() => FALLBACK_PERMISSIONS),
-        rolesApi.listAssignments().catch(() => [] as RoleAssignment[]),
-      ]);
-      setRoles(roleList);
-      if (permList.length > 0) setAvailablePermissions(permList);
-      setAssignments(assignmentList);
-      setSelectedIds((prev) => {
-        if (prev.size === 0) return prev;
-        const validIds = new Set(assignmentList.map((a) => a.id));
-        const next = new Set<string>();
-        prev.forEach((id) => {
-          if (validIds.has(id)) next.add(id);
-        });
-        return next;
+  const pruneSelectedKeys = useCallback((assignmentList: RoleAssignment[]) => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validKeys = new Set(assignmentList.map(getRowKey));
+      const next = new Set<string>();
+      prev.forEach((key) => {
+        if (validKeys.has(key)) next.add(key);
       });
+      return next;
+    });
+  }, []);
+
+  const loadAssignmentsData = useCallback(async () => {
+    if (!getAccessToken()) return;
+    setRefreshingAssignments(true);
+    try {
+      const assignmentList = await rolesApi.listAssignments();
+      setAssignments(assignmentList);
+      pruneSelectedKeys(assignmentList);
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Could not load roles and assignments. Verify the Django API is running."
+          : "Could not refresh users. Verify the Django API is running."
       );
     } finally {
-      setLoadingRoles(false);
+      setRefreshingAssignments(false);
     }
-  }, []);
+  }, [pruneSelectedKeys]);
 
-  const syncAfterMutation = useCallback(async () => {
-    await loadRolesData();
+  const loadRolesData = useCallback(
+    async (options?: { includeAssignments?: boolean }) => {
+      if (!getAccessToken()) return;
+      const includeAssignments = options?.includeAssignments ?? true;
+      const isInitialLoad = !hasLoadedRolesRef.current;
+
+      if (isInitialLoad) {
+        setLoadingRoles(true);
+      } else {
+        setRefreshingRoles(true);
+        if (includeAssignments) setRefreshingAssignments(true);
+      }
+      setError(null);
+      try {
+        const [roleList, permList, assignmentList] = await Promise.all([
+          rolesApi.list(),
+          rolesApi.listPermissions().catch(() => FALLBACK_PERMISSIONS),
+          includeAssignments
+            ? rolesApi.listAssignments().catch(() => [] as RoleAssignment[])
+            : Promise.resolve(null),
+        ]);
+        hasLoadedRolesRef.current = true;
+        setRoles(roleList);
+        if (permList.length > 0) setAvailablePermissions(permList);
+        if (assignmentList !== null) {
+          setAssignments(assignmentList);
+          pruneSelectedKeys(assignmentList);
+        }
+      } catch (err) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not load roles and users. Verify the Django API is running."
+        );
+      } finally {
+        if (isInitialLoad) {
+          setLoadingRoles(false);
+        } else {
+          setRefreshingRoles(false);
+          if (includeAssignments) setRefreshingAssignments(false);
+        }
+      }
+    },
+    [pruneSelectedKeys]
+  );
+
+  const syncAfterRoleMutation = useCallback(async () => {
+    await loadRolesData({ includeAssignments: true });
     router.refresh();
   }, [loadRolesData, router]);
+
+  const syncAfterAssignmentMutation = useCallback(async () => {
+    await loadAssignmentsData();
+    router.refresh();
+  }, [loadAssignmentsData, router]);
 
   useEffect(() => {
     if (authLoading || !user || !hasRoleAccess) return;
@@ -521,7 +631,7 @@ export function RolesManager() {
         setNotice(`Created role ${roleName.trim()}.`);
       }
       setRoleModalOpen(false);
-      await syncAfterMutation();
+      await syncAfterRoleMutation();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save role.");
     } finally {
@@ -535,7 +645,7 @@ export function RolesManager() {
     try {
       await rolesApi.delete(role.id);
       setNotice(`Deleted role ${role.name}.`);
-      await syncAfterMutation();
+      await syncAfterRoleMutation();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to delete role.");
     }
@@ -548,15 +658,24 @@ export function RolesManager() {
     setError(null);
     setNotice(null);
     try {
-      await rolesApi.assign({
+      const created = await rolesApi.assign({
         role_id: assignRoleId,
         user_email: assignUserEmail.trim(),
         scope_type: assignScopeType,
         scope_id: assignScopeType === "community" ? assignCommunityId || null : null,
       });
+      setAssignments((prev) => {
+        const withoutPlaceholder = prev.filter(
+          (item) => !(item.user_id === created.user_id && !isRowAssigned(item))
+        );
+        const exists = withoutPlaceholder.some(
+          (item) => item.id && item.id === created.id
+        );
+        return exists ? withoutPlaceholder : [created, ...withoutPlaceholder];
+      });
       setNotice(`Assigned role to ${assignUserEmail.trim()}.`);
       setAssignModalOpen(false);
-      await syncAfterMutation();
+      await syncAfterAssignmentMutation();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to assign role.");
     } finally {
@@ -565,19 +684,44 @@ export function RolesManager() {
   };
 
   const handleRevokeAssignment = async (assignment: RoleAssignment) => {
+    if (!assignment.id) return;
+    const rowKey = getRowKey(assignment);
     setError(null);
     setNotice(null);
     try {
       await rolesApi.revoke(assignment.id);
-      setAssignments((prev) => prev.filter((item) => item.id !== assignment.id));
+      setAssignments((prev) => {
+        const userRows = prev.filter((item) => item.user_id === assignment.user_id);
+        if (userRows.length <= 1) {
+          return prev.map((item) =>
+            item.id === assignment.id
+              ? {
+                  ...item,
+                  id: null,
+                  has_role: false,
+                  role_id: null,
+                  role_slug: null,
+                  role_name: null,
+                  role_rank: null,
+                  scope_type: null,
+                  scope_id: null,
+                  community_name: null,
+                }
+              : item
+          );
+        }
+        return prev.filter((item) => item.id !== assignment.id);
+      });
       setSelectedIds((prev) => {
-        if (!prev.has(assignment.id)) return prev;
+        if (!prev.has(rowKey)) return prev;
         const next = new Set(prev);
-        next.delete(assignment.id);
+        next.delete(rowKey);
         return next;
       });
-      setNotice(`Removed ${assignment.role_name} from ${assignment.user_full_name}.`);
-      await syncAfterMutation();
+      setNotice(
+        `Removed ${assignment.role_name || "role"} from ${assignment.user_full_name}.`
+      );
+      await syncAfterAssignmentMutation();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Failed to remove role assignment."
@@ -588,32 +732,45 @@ export function RolesManager() {
   const openChangeRoleSingleModal = (assignment: RoleAssignment) => {
     setChangeRoleBulkMode(false);
     setChangeRoleTarget(assignment);
-    const preferredRoleId = assignableRoles.some((r) => r.id === assignment.role_id)
-      ? assignment.role_id
-      : assignableRoles[0]?.id || "";
+    const assigned = isRowAssigned(assignment);
+    const preferredRoleId =
+      assigned && assignableRoles.some((r) => r.id === assignment.role_id)
+        ? (assignment.role_id as string)
+        : assignableRoles.find((r) => r.slug === "student")?.id ||
+          assignableRoles[0]?.id ||
+          "";
     const preferredRole = roles.find((r) => r.id === preferredRoleId);
     const forceCommunity =
       !canManageRolesGlobally || preferredRole?.slug === "community_lead";
-    const nextScope: "global" | "community" =
-      forceCommunity || assignment.scope_type === "community"
-        ? "community"
-        : "global";
     const commChoices =
       preferredRole?.slug === "community_lead"
         ? communities.filter((c) => c.kind === "club")
         : communities;
-    setChangeRoleId(preferredRoleId);
-    setChangeScopeType(nextScope);
-    setChangeCommunityId(
-      assignment.scope_id && commChoices.some((c) => c.id === assignment.scope_id)
+    const deptMatchId =
+      assignment.user_department_id &&
+      commChoices.some((c) => c.id === assignment.user_department_id)
+        ? assignment.user_department_id
+        : null;
+    const nextScope: "global" | "community" = assigned
+      ? forceCommunity || assignment.scope_type === "community"
+        ? "community"
+        : "global"
+      : forceCommunity || deptMatchId
+        ? "community"
+        : "global";
+    const nextCommunityId = assigned
+      ? assignment.scope_id && commChoices.some((c) => c.id === assignment.scope_id)
         ? assignment.scope_id
         : commChoices[0]?.id || ""
-    );
+      : deptMatchId || commChoices[0]?.id || "";
+    setChangeRoleId(preferredRoleId);
+    setChangeScopeType(nextScope);
+    setChangeCommunityId(nextCommunityId);
     setChangeRoleModalOpen(true);
   };
 
   const openChangeRoleBulkModal = () => {
-    if (selectedModifiableIds.length === 0 || assignableRoles.length === 0) return;
+    if (selectedChangeableCount === 0 || assignableRoles.length === 0) return;
     setChangeRoleBulkMode(true);
     setChangeRoleTarget(null);
     const defaultRole = assignableRoles[0];
@@ -644,7 +801,8 @@ export function RolesManager() {
       if (changeRoleBulkMode) {
         const res = await rolesApi.bulkAction({
           action: "change_role",
-          assignment_ids: selectedModifiableIds,
+          assignment_ids: selectedModifiableAssignmentIds,
+          user_ids: selectedModifiableUnassignedUserIds,
           ...scopePayload,
         });
         setNotice(res.detail);
@@ -654,16 +812,36 @@ export function RolesManager() {
         }
         setSelectedIds(new Set());
       } else if (changeRoleTarget) {
-        const updated = await rolesApi.updateAssignment(
-          changeRoleTarget.id,
-          scopePayload
-        );
+        const updated = isRowAssigned(changeRoleTarget)
+          ? await rolesApi.updateAssignment(
+              changeRoleTarget.id as string,
+              scopePayload
+            )
+          : await rolesApi.assign({
+              user_id: changeRoleTarget.user_id,
+              ...scopePayload,
+            });
+        setAssignments((prev) => {
+          const targetKey = getRowKey(changeRoleTarget);
+          const replaced = prev.map((item) =>
+            getRowKey(item) === targetKey ? updated : item
+          );
+          const seen = new Set<string>();
+          return replaced.filter((item) => {
+            const k = getRowKey(item);
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          });
+        });
         setNotice(
-          `Updated role for ${updated.user_full_name} to ${updated.role_name}.`
+          `Updated role for ${updated.user_full_name} to ${
+            updated.role_name || "assigned role"
+          }.`
         );
       }
       setChangeRoleModalOpen(false);
-      await syncAfterMutation();
+      await syncAfterAssignmentMutation();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Failed to change role assignment."
@@ -683,14 +861,15 @@ export function RolesManager() {
       const res = await accountsApi.delete(target.user_id);
       setNotice(res.detail || `Deleted account ${target.user_full_name}.`);
       setDeleteUserTarget(null);
+      setAssignments((prev) => prev.filter((a) => a.user_id !== target.user_id));
       setSelectedIds((prev) => {
         const next = new Set(prev);
         for (const a of assignments) {
-          if (a.user_id === target.user_id) next.delete(a.id);
+          if (a.user_id === target.user_id) next.delete(getRowKey(a));
         }
         return next;
       });
-      await syncAfterMutation();
+      await syncAfterAssignmentMutation();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Failed to delete user account."
@@ -701,14 +880,14 @@ export function RolesManager() {
   };
 
   const handleBulkUnassign = async () => {
-    if (selectedModifiableIds.length === 0) return;
+    if (selectedModifiableAssignmentIds.length === 0) return;
     setBulkBusy(true);
     setError(null);
     setNotice(null);
     try {
       const res = await rolesApi.bulkAction({
         action: "unassign",
-        assignment_ids: selectedModifiableIds,
+        assignment_ids: selectedModifiableAssignmentIds,
       });
       setNotice(res.detail);
       if (res.failed_count > 0) {
@@ -716,7 +895,7 @@ export function RolesManager() {
         if (firstFail?.reason) setError(`${res.failed_count} failed: ${firstFail.reason}`);
       }
       setSelectedIds(new Set());
-      await syncAfterMutation();
+      await syncAfterAssignmentMutation();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Failed to unassign selected roles."
@@ -732,9 +911,10 @@ export function RolesManager() {
     setError(null);
     setNotice(null);
     try {
+      const deletedUserIds = new Set(selectedDeletableUsers.map((u) => u.user_id));
       const res = await rolesApi.bulkAction({
         action: "delete_accounts",
-        user_ids: selectedDeletableUsers.map((u) => u.user_id),
+        user_ids: Array.from(deletedUserIds),
       });
       setNotice(res.detail);
       if (res.failed_count > 0) {
@@ -742,8 +922,11 @@ export function RolesManager() {
         if (firstFail?.reason) setError(`${res.failed_count} failed: ${firstFail.reason}`);
       }
       setBulkDeleteModalOpen(false);
+      if (res.failed_count === 0) {
+        setAssignments((prev) => prev.filter((a) => !deletedUserIds.has(a.user_id)));
+      }
       setSelectedIds(new Set());
-      await syncAfterMutation();
+      await syncAfterAssignmentMutation();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Failed to delete selected accounts."
@@ -753,11 +936,11 @@ export function RolesManager() {
     }
   };
 
-  const toggleSelectRow = (id: string) => {
+  const toggleSelectRow = (rowKey: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(rowKey)) next.delete(rowKey);
+      else next.add(rowKey);
       return next;
     });
   };
@@ -766,7 +949,7 @@ export function RolesManager() {
     if (allVisibleSelected) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(selectableAssignments.map((a) => a.id)));
+      setSelectedIds(new Set(selectableAssignments.map(getRowKey)));
     }
   };
 
@@ -826,6 +1009,14 @@ export function RolesManager() {
               RBAC Roles (Built-in &amp; Custom)
             </h2>
             <div className="flex items-center gap-2">
+              {refreshingRoles && (
+                <span
+                  aria-live="polite"
+                  className="font-body text-body-sm text-on-surface-muted"
+                >
+                  Updating…
+                </span>
+              )}
               <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
                 {roles.length} {roles.length === 1 ? "role" : "roles"}
               </span>
@@ -842,7 +1033,7 @@ export function RolesManager() {
             </div>
           </div>
 
-          {loadingRoles ? (
+          {loadingRoles && roles.length === 0 ? (
             <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
               Loading roles...
             </div>
@@ -943,12 +1134,21 @@ export function RolesManager() {
         <section className="glass-panel rounded-md overflow-hidden">
           <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
             <h2 className="font-headline text-headline-sm text-on-surface">
-              Assigned User Roles
+              Users
             </h2>
-            <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
-              {assignments.length}{" "}
-              {assignments.length === 1 ? "assignment" : "assignments"}
-            </span>
+            <div className="flex items-center gap-2">
+              {refreshingAssignments && (
+                <span
+                  aria-live="polite"
+                  className="font-body text-body-sm text-on-surface-muted"
+                >
+                  Updating…
+                </span>
+              )}
+              <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
+                {totalUsersCount} {totalUsersCount === 1 ? "user" : "users"}
+              </span>
+            </div>
           </div>
 
           {selectedCount > 0 && (
@@ -980,7 +1180,7 @@ export function RolesManager() {
                   type="button"
                   disabled={
                     bulkBusy ||
-                    selectedModifiableIds.length === 0 ||
+                    selectedChangeableCount === 0 ||
                     assignableRoles.length === 0
                   }
                   onClick={openChangeRoleBulkModal}
@@ -991,7 +1191,7 @@ export function RolesManager() {
                 </button>
                 <button
                   type="button"
-                  disabled={bulkBusy || selectedModifiableIds.length === 0}
+                  disabled={bulkBusy || selectedModifiableAssignmentIds.length === 0}
                   onClick={handleBulkUnassign}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:border-primary hover:text-primary disabled:opacity-50"
                 >
@@ -1020,8 +1220,7 @@ export function RolesManager() {
 
           {assignments.length === 0 ? (
             <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
-              No role assignments yet. Use <strong>Assign Role</strong> above to grant
-              global or community-scoped roles to users.
+              No users found.
             </div>
           ) : (
             <div className="overflow-x-auto [scrollbar-gutter:stable]">
@@ -1032,7 +1231,7 @@ export function RolesManager() {
                       <input
                         ref={selectAllRef}
                         type="checkbox"
-                        aria-label="Select all visible role assignments"
+                        aria-label="Select all visible users"
                         checked={allVisibleSelected}
                         disabled={selectableAssignments.length === 0}
                         onChange={toggleSelectAllVisible}
@@ -1047,22 +1246,27 @@ export function RolesManager() {
                 </thead>
                 <tbody className="divide-y divide-border-footer font-body text-body-sm">
                   {assignments.map((a) => {
+                    const rowKey = getRowKey(a);
+                    const assigned = isRowAssigned(a);
                     const canModify = canModifyAssignment(a);
+                    const canUnassign = canUnassignRow(a);
                     const selectable = isRowSelectable(a);
                     const isSelf = a.user_id === user?.id;
-                    const isChecked = selectedIds.has(a.id);
+                    const isChecked = selectedIds.has(rowKey);
                     return (
                       <tr
-                        key={a.id}
+                        key={rowKey}
                         className={isChecked ? "bg-primary-container/25" : undefined}
                       >
                         <td className="py-3 pl-5 pr-2">
                           <input
                             type="checkbox"
-                            aria-label={`Select ${a.user_full_name} (${a.role_name})`}
+                            aria-label={`Select ${a.user_full_name} (${
+                              a.role_name || "No Role"
+                            })`}
                             checked={isChecked}
                             disabled={!selectable}
-                            onChange={() => toggleSelectRow(a.id)}
+                            onChange={() => toggleSelectRow(rowKey)}
                             className="rounded border-border-strong text-primary focus:ring-primary disabled:opacity-40"
                           />
                         </td>
@@ -1082,15 +1286,29 @@ export function RolesManager() {
                           </div>
                         </td>
                         <td className="py-3 px-4 font-medium text-on-surface-secondary whitespace-nowrap">
-                          <span>{a.role_name}</span>
-                          <span className="ml-1.5 font-mono text-[11px] text-on-surface-muted tabular-nums">
-                            (Rank {a.role_rank})
-                          </span>
+                          {assigned ? (
+                            <>
+                              <span>{a.role_name}</span>
+                              <span className="ml-1.5 font-mono text-[11px] text-on-surface-muted tabular-nums">
+                                (Rank {a.role_rank})
+                              </span>
+                            </>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-status-warning-bg border border-status-warning/25 text-status-warning font-label text-label-sm">
+                              No Role
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-on-surface-secondary truncate">
-                          {a.scope_type === "community"
-                            ? a.community_name || "Community"
-                            : "Global"}
+                          {assigned ? (
+                            a.scope_type === "community" ? (
+                              a.community_name || "Community"
+                            ) : (
+                              "Global"
+                            )
+                          ) : (
+                            <span className="text-on-surface-muted">—</span>
+                          )}
                         </td>
                         <td className="py-3 px-5 text-right whitespace-nowrap">
                           {canModify || isAdminUser ? (
@@ -1105,7 +1323,7 @@ export function RolesManager() {
                                   <span>Change Role</span>
                                 </button>
                               )}
-                              {canModify && (
+                              {canUnassign && (
                                 <button
                                   type="button"
                                   onClick={() => handleRevokeAssignment(a)}
@@ -1334,8 +1552,8 @@ export function RolesManager() {
         title={changeRoleBulkMode ? "Change Role for Selected" : "Change User Role"}
         subtitle={
           changeRoleBulkMode
-            ? `Updating ${selectedModifiableIds.length} selected role ${
-                selectedModifiableIds.length === 1 ? "assignment" : "assignments"
+            ? `Updating ${selectedChangeableCount} selected ${
+                selectedChangeableCount === 1 ? "user" : "users"
               }.`
             : changeRoleTarget
               ? `${changeRoleTarget.user_full_name} · ${changeRoleTarget.user_email}`
@@ -1348,11 +1566,20 @@ export function RolesManager() {
           {!changeRoleBulkMode && changeRoleTarget && (
             <div className="px-3 py-2 rounded glass-subtle border border-border-subtle font-body text-body-sm text-on-surface-secondary">
               Current role:{" "}
-              <strong className="text-on-surface">{changeRoleTarget.role_name}</strong> (
-              {changeRoleTarget.scope_type === "community"
-                ? changeRoleTarget.community_name || "Community"
-                : "Global"}
-              )
+              {isRowAssigned(changeRoleTarget) ? (
+                <>
+                  <strong className="text-on-surface">
+                    {changeRoleTarget.role_name}
+                  </strong>{" "}
+                  (
+                  {changeRoleTarget.scope_type === "community"
+                    ? changeRoleTarget.community_name || "Community"
+                    : "Global"}
+                  )
+                </>
+              ) : (
+                <strong className="text-status-warning">No Role</strong>
+              )}
             </div>
           )}
           <div className="flex flex-col gap-1">
@@ -1465,11 +1692,17 @@ export function RolesManager() {
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-on-surface-secondary">Current Role</dt>
                 <dd className="font-medium text-on-surface text-right">
-                  {deleteUserTarget.role_name} (
-                  {deleteUserTarget.scope_type === "community"
-                    ? deleteUserTarget.community_name || "Community"
-                    : "Global"}
-                  )
+                  {isRowAssigned(deleteUserTarget) ? (
+                    <>
+                      {deleteUserTarget.role_name} (
+                      {deleteUserTarget.scope_type === "community"
+                        ? deleteUserTarget.community_name || "Community"
+                        : "Global"}
+                      )
+                    </>
+                  ) : (
+                    <span className="text-status-warning">No Role</span>
+                  )}
                 </dd>
               </div>
             </dl>
@@ -1536,7 +1769,7 @@ export function RolesManager() {
                   </div>
                 </div>
                 <span className="text-on-surface-secondary text-[12px] shrink-0">
-                  {u.role_name}
+                  {isRowAssigned(u) ? u.role_name : "No Role"}
                 </span>
               </li>
             ))}

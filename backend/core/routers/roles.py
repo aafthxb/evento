@@ -125,51 +125,71 @@ def create_role(request, payload: RoleCreateIn):
 @require_role_management
 def list_role_assignments(request, role_id: UUID | None = None):
     actor: Profile = request.auth
-    qs = UserRole.objects.select_related("user", "role").order_by(
-        "-role__rank", "role__name", "user__full_name"
+    actor_scope = get_role_management_scope(actor)
+    is_global_viewer = is_admin(actor) or actor_scope["is_global"]
+    allowed_comm_ids = set(actor_scope["community_ids"])
+
+    qs = UserRole.objects.select_related("user", "user__department", "role").order_by(
+        "-role__rank", "role__name", "user__full_name", "user__email"
     )
     if role_id:
         qs = qs.filter(role_id=role_id)
-    if not is_admin(actor):
-        scope = get_role_management_scope(actor)
-        if not scope["is_global"]:
-            qs = qs.filter(
-                scope_type=ScopeType.COMMUNITY,
-                scope_id__in=scope["community_ids"],
-            )
+    if not is_global_viewer:
+        qs = qs.filter(
+            scope_type=ScopeType.COMMUNITY,
+            scope_id__in=allowed_comm_ids,
+        )
     assignments = list(qs)
     comm_ids = {a.scope_id for a in assignments if a.scope_type == ScopeType.COMMUNITY and a.scope_id}
     comm_map = {
         c.id: c.name for c in Community.objects.filter(id__in=comm_ids)
     } if comm_ids else {}
 
-    return [
-        RoleAssignmentOut(
-            id=a.id,
-            user_id=a.user_id,
-            user_full_name=a.user.full_name,
-            user_email=a.user.email,
-            role_id=a.role_id,
-            role_slug=a.role.slug,
-            role_name=a.role.name,
-            role_rank=a.role.rank,
-            scope_type=a.scope_type,
-            scope_id=a.scope_id,
+    assigned_rows = [
+        _serialize_assignment(
+            a,
             community_name=comm_map.get(a.scope_id) if a.scope_id else None,
         )
         for a in assignments
     ]
+
+    if role_id is not None:
+        return assigned_rows
+
+    unassigned_profiles = list(
+        Profile.objects.filter(role_assignments__isnull=True)
+        .select_related("department")
+        .order_by("full_name", "email")
+    )
+    unassigned_rows: list[RoleAssignmentOut] = []
+    for profile in unassigned_profiles:
+        if not is_global_viewer:
+            dept_id = profile.department_id
+            if dept_id is None and profile.department_name:
+                dept_id = _resolve_user_department_community_id(profile)
+            if dept_id is None or dept_id not in allowed_comm_ids:
+                continue
+        unassigned_rows.append(_serialize_unassigned_user(profile))
+
+    return assigned_rows + unassigned_rows
 
 
 def _serialize_assignment(
     assignment: UserRole,
     community_name: str | None = None,
 ) -> RoleAssignmentOut:
+    user = assignment.user
     return RoleAssignmentOut(
         id=assignment.id,
-        user_id=assignment.user_id,
-        user_full_name=assignment.user.full_name,
-        user_email=assignment.user.email,
+        user_id=user.id,
+        user_full_name=user.full_name,
+        user_email=user.email,
+        user_base_role=user.base_role,
+        user_account_type=user.account_type,
+        user_is_superuser=bool(user.is_superuser),
+        user_department_id=user.department_id,
+        user_department_name=user.department_name or (user.department.name if user.department_id else ""),
+        has_role=True,
         role_id=assignment.role_id,
         role_slug=assignment.role.slug,
         role_name=assignment.role.name,
@@ -177,6 +197,28 @@ def _serialize_assignment(
         scope_type=assignment.scope_type,
         scope_id=assignment.scope_id,
         community_name=community_name,
+    )
+
+
+def _serialize_unassigned_user(user: Profile) -> RoleAssignmentOut:
+    return RoleAssignmentOut(
+        id=None,
+        user_id=user.id,
+        user_full_name=user.full_name,
+        user_email=user.email,
+        user_base_role=user.base_role,
+        user_account_type=user.account_type,
+        user_is_superuser=bool(user.is_superuser),
+        user_department_id=user.department_id,
+        user_department_name=user.department_name or (user.department.name if user.department_id else ""),
+        has_role=False,
+        role_id=None,
+        role_slug=None,
+        role_name=None,
+        role_rank=None,
+        scope_type=None,
+        scope_id=None,
+        community_name=None,
     )
 
 
@@ -374,19 +416,7 @@ def assign_user_role(request, payload: RoleAssignIn):
             "community_name": community_name,
         },
     )
-    return 201, RoleAssignmentOut(
-        id=assignment.id,
-        user_id=user.id,
-        user_full_name=user.full_name,
-        user_email=user.email,
-        role_id=role.id,
-        role_slug=role.slug,
-        role_name=role.name,
-        role_rank=role.rank,
-        scope_type=assignment.scope_type,
-        scope_id=assignment.scope_id,
-        community_name=community_name,
-    )
+    return 201, _serialize_assignment(assignment, community_name=community_name)
 
 
 @router.post(
@@ -475,8 +505,9 @@ def bulk_assignment_action(request, payload: RoleAssignmentBulkIn):
         )
 
     if action == "change_role":
-        if not assignment_ids:
-            return 400, {"detail": "Select at least one role assignment."}
+        user_ids = list(dict.fromkeys(payload.user_ids))
+        if not assignment_ids and not user_ids:
+            return 400, {"detail": "Select at least one user or role assignment."}
         if not payload.role_id:
             return 400, {"detail": "Target role is required."}
         new_role = Role.objects.filter(id=payload.role_id).first()
@@ -552,12 +583,74 @@ def bulk_assignment_action(request, payload: RoleAssignmentBulkIn):
                     reason=f"Changed to {new_role.name}.",
                 )
             )
-        detail = f"Updated {succeeded} role assignment(s) to {new_role.name}."
+
+        for uid in user_ids:
+            target_user = Profile.objects.filter(id=uid).first()
+            if target_user is None:
+                failed += 1
+                results.append(
+                    RoleAssignmentBulkItemOut(
+                        id=str(uid),
+                        status="failed",
+                        reason="User not found.",
+                    )
+                )
+                continue
+            label = f"{target_user.full_name} ({target_user.email})"
+            user_err = _validate_target_user_for_role(
+                actor, target_user, payload.scope_type, scope_id
+            )
+            if user_err:
+                failed += 1
+                results.append(
+                    RoleAssignmentBulkItemOut(
+                        id=str(uid),
+                        label=label,
+                        status="failed",
+                        reason=user_err[1],
+                    )
+                )
+                continue
+            assignment, _ = UserRole.objects.get_or_create(
+                user=target_user,
+                role=new_role,
+                scope_type=payload.scope_type,
+                scope_id=scope_id,
+            )
+            log_activity(
+                actor=actor,
+                action="role.assign",
+                target_type="user_role",
+                target_id=assignment.id,
+                target_label=f"{target_user.email} -> {new_role.name}",
+                metadata={
+                    "user_id": str(target_user.id),
+                    "user_email": target_user.email,
+                    "role_slug": new_role.slug,
+                    "role_name": new_role.name,
+                    "scope_type": assignment.scope_type,
+                    "scope_id": str(scope_id) if scope_id else None,
+                    "community_name": community_name,
+                    "bulk": True,
+                },
+            )
+            succeeded += 1
+            results.append(
+                RoleAssignmentBulkItemOut(
+                    id=str(uid),
+                    label=label,
+                    status="succeeded",
+                    reason=f"Assigned {new_role.name}.",
+                )
+            )
+
+        processed = len(assignment_ids) + len(user_ids)
+        detail = f"Updated {succeeded} user role(s) to {new_role.name}."
         if failed:
             detail += f" {failed} failed."
         return 200, RoleAssignmentBulkOut(
             action=action,
-            processed_count=len(assignment_ids),
+            processed_count=processed,
             succeeded_count=succeeded,
             failed_count=failed,
             detail=detail,

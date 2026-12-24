@@ -4,8 +4,8 @@ import os
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from core.models import Profile, Role, ScopeType, UserRole
-from core.services.bootstrap import seed_builtin_roles
+from core.models import Profile
+from core.services.bootstrap import ensure_default_user_role, seed_builtin_roles
 
 
 class Command(BaseCommand):
@@ -38,18 +38,8 @@ class Command(BaseCommand):
                 password=password,
                 full_name=full_name,
             )
-            admin_role = Role.objects.filter(slug="admin").first()
-            if admin_role is None:
-                seed_builtin_roles()
-                admin_role = Role.objects.filter(slug="admin").first()
-
-            if admin_role is not None:
-                UserRole.objects.get_or_create(
-                    user=user,
-                    role=admin_role,
-                    scope_type=ScopeType.GLOBAL,
-                    scope_id=None,
-                )
+            seed_builtin_roles()
+            ensure_default_user_role(user, role_slug="admin")
 
         self.stdout.write(
             self.style.SUCCESS(f"Created initial Admin '{email}'.")

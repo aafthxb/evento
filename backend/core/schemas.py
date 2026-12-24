@@ -347,15 +347,21 @@ class RoleAssignIn(Schema):
 
 
 class RoleAssignmentOut(Schema):
-    id: UUID
+    id: UUID | None = None
     user_id: UUID
     user_full_name: str
     user_email: str
-    role_id: UUID
-    role_slug: str
-    role_name: str
-    role_rank: int = 10
-    scope_type: str
+    user_base_role: str = ""
+    user_account_type: str = ""
+    user_is_superuser: bool = False
+    user_department_id: UUID | None = None
+    user_department_name: str = ""
+    has_role: bool = True
+    role_id: UUID | None = None
+    role_slug: str | None = None
+    role_name: str | None = None
+    role_rank: int | None = None
+    scope_type: str | None = None
     scope_id: UUID | None = None
     community_name: str | None = None
 

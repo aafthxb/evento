@@ -54,6 +54,7 @@ from core.schemas import (
     VerifyRegistrationIn,
 )
 from core.services.audit import log_activity
+from core.services.bootstrap import ensure_user_has_role
 from core.services.cache import invalidate_public_events_cache
 from core.services.events import compute_timeline_bucket, serialize_event_tickets
 from core.services.media_validation import read_uploaded_file_bytes, validate_image_url
@@ -665,6 +666,7 @@ def add_manual_guest_registration(request, event_id: UUID, payload: ManualGuestI
                     year_of_study=payload.year_of_study,
                     base_role=BaseRole.STUDENT,
                 )
+                ensure_user_has_role(student, role_slug="student", department=dept_obj)
             except DjangoValidationError as exc:
                 raise HttpError(400, "; ".join(exc.messages))
             except IntegrityError:

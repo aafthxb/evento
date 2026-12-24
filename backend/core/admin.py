@@ -16,6 +16,7 @@ from core.models import (
     Role,
     UserRole,
 )
+from core.services.bootstrap import ensure_user_has_role
 
 
 @admin.register(Profile)
@@ -41,6 +42,11 @@ class ProfileAdmin(UserAdmin):
             },
         ),
     )
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if not change:
+            ensure_user_has_role(obj)
 
 
 @admin.register(Role)

@@ -9,7 +9,16 @@ from config.permissions import (
     BUILTIN_ROLES,
     _resolve_user_department_community_id,
 )
-from core.models import Community, CommunityKind, Profile, Role, ScopeType, UserRole
+from core.models import (
+    BaseRole,
+    Community,
+    CommunityKind,
+    Profile,
+    Role,
+    ScopeType,
+    StaffDesignation,
+    UserRole,
+)
 
 STARTER_DEPARTMENTS: list[dict[str, str]] = [
     {"name": "BCA", "slug": "bca", "description": "Department of Computer Applications"},
@@ -130,15 +139,16 @@ SIGNUP_ALLOWED_ROLE_SLUGS: frozenset[str] = frozenset(
 
 def assign_signup_role(
     user: Profile,
-    role_slug: str,
+    role_slug: str | None = None,
     *,
     department: Community | None = None,
 ) -> tuple[UserRole, bool]:
     """Assign an explicit built-in UserRole on signup from the strict allowlist."""
-    if role_slug not in SIGNUP_ALLOWED_ROLE_SLUGS:
-        raise ValueError(f"Role '{role_slug}' is not permitted for self-registration.")
-    role = ensure_builtin_role(role_slug)
-    if role_slug == "principal":
+    normalized_slug = (role_slug or "").strip().lower() or "student"
+    if normalized_slug not in SIGNUP_ALLOWED_ROLE_SLUGS:
+        raise ValueError(f"Role '{normalized_slug}' is not permitted for self-registration.")
+    role = ensure_builtin_role(normalized_slug)
+    if normalized_slug == "principal":
         scope_type = ScopeType.GLOBAL
         scope_id = None
     else:
@@ -159,6 +169,88 @@ def assign_signup_role(
         scope_type=scope_type,
         scope_id=scope_id,
     )
+
+
+def resolve_default_role_slug(user: Profile) -> str:
+    """Resolve the default built-in role slug for a Profile based on its metadata."""
+    if user.is_superuser or user.base_role in ADMIN_ROLE_SLUGS:
+        return "admin"
+    if user.base_role == BaseRole.PRINCIPAL or user.designation == StaffDesignation.PRINCIPAL:
+        return "principal"
+    if user.base_role == BaseRole.HOD or user.designation == StaffDesignation.HOD:
+        return "hod"
+    if user.base_role == BaseRole.TEACHER or user.designation == StaffDesignation.TEACHER:
+        return "teacher"
+    return "student"
+
+
+def ensure_default_user_role(
+    user: Profile,
+    *,
+    role_slug: str | None = None,
+    department: Community | None = None,
+) -> tuple[UserRole, bool]:
+    """Idempotently ensure `user` has a default built-in UserRole row."""
+    resolved_slug = (role_slug or "").strip().lower() or resolve_default_role_slug(user)
+    if resolved_slug in ADMIN_ROLE_SLUGS:
+        admin_role = ensure_builtin_role("admin")
+        return UserRole.objects.get_or_create(
+            user=user,
+            role=admin_role,
+            scope_type=ScopeType.GLOBAL,
+            scope_id=None,
+        )
+    if resolved_slug not in SIGNUP_ALLOWED_ROLE_SLUGS:
+        resolved_slug = "student"
+    return assign_signup_role(user, resolved_slug, department=department)
+
+
+def ensure_user_has_role(
+    user: Profile,
+    *,
+    role_slug: str | None = None,
+    department: Community | None = None,
+) -> tuple[UserRole, bool]:
+    """Failsafe guaranteeing `user` has at least one UserRole assignment."""
+    existing = UserRole.objects.filter(user=user).first()
+    if existing is not None:
+        return existing, False
+    return ensure_default_user_role(user, role_slug=role_slug, department=department)
+
+
+def backfill_missing_user_roles(*, dry_run: bool = False) -> dict:
+    """Idempotently assign default built-in roles to profiles with zero UserRole rows."""
+    missing_profiles = list(
+        Profile.objects.filter(role_assignments__isnull=True)
+        .select_related("department")
+        .order_by("email")
+    )
+    assigned_count = 0
+    by_role: dict[str, int] = {}
+    emails: list[str] = []
+
+    if dry_run:
+        for user in missing_profiles:
+            slug = resolve_default_role_slug(user)
+            by_role[slug] = by_role.get(slug, 0) + 1
+            emails.append(user.email)
+    else:
+        with transaction.atomic():
+            for user in missing_profiles:
+                slug = resolve_default_role_slug(user)
+                _, created = ensure_default_user_role(user, role_slug=slug)
+                if created:
+                    assigned_count += 1
+                    by_role[slug] = by_role.get(slug, 0) + 1
+                    emails.append(user.email)
+
+    return {
+        "missing_count": len(missing_profiles),
+        "assigned_count": assigned_count,
+        "by_role": by_role,
+        "emails": emails,
+        "dry_run": dry_run,
+    }
 
 
 def assign_default_student_role(

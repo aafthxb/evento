@@ -24,7 +24,7 @@ from core.models import (
     StaffDesignation,
 )
 from core.services.audit import log_activity
-from core.services.bootstrap import assign_signup_role
+from core.services.bootstrap import assign_signup_role, ensure_user_has_role
 from core.services.media_validation import validate_image_url
 from core.services.storage import (
     SupabaseStorageError,
@@ -441,6 +441,11 @@ def provision_single_account(
             user.save()
 
             assign_signup_role(user, assigned_role_slug, department=dept_obj)
+            ensure_user_has_role(
+                user,
+                role_slug=assigned_role_slug or "student",
+                department=dept_obj,
+            )
 
             linked_count = EventCollaborator.objects.filter(
                 email__iexact=user.email,

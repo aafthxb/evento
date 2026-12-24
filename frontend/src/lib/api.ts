@@ -522,15 +522,21 @@ export interface RoleAssignPayload {
 }
 
 export interface RoleAssignment {
-  id: string;
+  id: string | null;
   user_id: string;
   user_full_name: string;
   user_email: string;
-  role_id: string;
-  role_slug: string;
-  role_name: string;
-  role_rank: number;
-  scope_type: string;
+  user_base_role?: string;
+  user_account_type?: string;
+  user_is_superuser?: boolean;
+  user_department_id?: string | null;
+  user_department_name?: string;
+  has_role: boolean;
+  role_id: string | null;
+  role_slug: string | null;
+  role_name: string | null;
+  role_rank: number | null;
+  scope_type: string | null;
   scope_id: string | null;
   community_name: string | null;
 }

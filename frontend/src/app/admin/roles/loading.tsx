@@ -44,7 +44,7 @@ export default function AdminRolesLoading() {
           </div>
         </section>
 
-        {/* Assigned User Roles Table Card */}
+        {/* Users Table Card */}
         <section className="glass-panel rounded-md overflow-hidden">
           <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
             <Skeleton className="h-5 w-44" />

@@ -5427,3 +5427,289 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         self.assertFalse(Profile.objects.filter(id=self.user_a.id).exists())
         self.assertFalse(Profile.objects.filter(id=self.user_b.id).exists())
         self.assertTrue(Profile.objects.filter(id=self.admin.id).exists())
+
+    def test_list_role_assignments_includes_unassigned_profiles_and_scopes_hod(self):
+        unassigned_bca = Profile.objects.create_user(
+            email="abdulnihal517@gmail.com",
+            password="StrongPassword123!",
+            full_name="Abdul Nihal",
+            account_type="student",
+            base_role=BaseRole.STUDENT,
+            department=self.bca,
+        )
+        unassigned_commerce = Profile.objects.create_user(
+            email="unassigned.commerce@example.com",
+            password="StrongPassword123!",
+            full_name="Commerce Unassigned",
+            account_type="student",
+            base_role=BaseRole.STUDENT,
+            department=self.commerce,
+        )
+        hod_bca = Profile.objects.create_user(
+            email="hod.bca.list@example.com",
+            password="StrongPassword123!",
+            full_name="BCA HOD",
+            account_type="staff",
+            designation="hod",
+            base_role=BaseRole.HOD,
+            department=self.bca,
+        )
+        UserRole.objects.create(
+            user=hod_bca,
+            role=self.hod_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.bca.id,
+        )
+        # Ensure admin has a global assignment so they are not returned as "No Role"
+        UserRole.objects.create(
+            user=self.admin,
+            role=Role.objects.get(slug="admin"),
+            scope_type=ScopeType.GLOBAL,
+        )
+
+        # Admin sees all profiles, including unassigned ones with null role fields
+        admin_res = self.client.get("/api/roles/assignments", **self.admin_hdr)
+        self.assertEqual(admin_res.status_code, 200, admin_res.content)
+        rows = admin_res.json()
+        nihal_row = next(
+            (r for r in rows if r["user_email"] == unassigned_bca.email), None
+        )
+        self.assertIsNotNone(nihal_row)
+        self.assertIsNone(nihal_row["id"])
+        self.assertFalse(nihal_row["has_role"])
+        self.assertIsNone(nihal_row["role_id"])
+        self.assertIsNone(nihal_row["role_slug"])
+        self.assertIsNone(nihal_row["role_name"])
+        self.assertIsNone(nihal_row["role_rank"])
+        self.assertIsNone(nihal_row["scope_type"])
+        self.assertEqual(nihal_row["user_department_id"], str(self.bca.id))
+
+        # Filtering by role_id excludes unassigned users
+        filtered = self.client.get(
+            f"/api/roles/assignments?role_id={self.teacher_role.id}",
+            **self.admin_hdr,
+        )
+        self.assertEqual(filtered.status_code, 200, filtered.content)
+        filtered_emails = {r["user_email"] for r in filtered.json()}
+        self.assertIn(self.user_a.email, filtered_emails)
+        self.assertNotIn(unassigned_bca.email, filtered_emails)
+
+        # HOD sees assigned and unassigned users in BCA only (not Commerce, not Admin)
+        hod_hdr = self._auth_header(hod_bca.email)
+        hod_res = self.client.get("/api/roles/assignments", **hod_hdr)
+        self.assertEqual(hod_res.status_code, 200, hod_res.content)
+        hod_emails = {r["user_email"] for r in hod_res.json()}
+        self.assertIn(self.user_a.email, hod_emails)
+        self.assertIn(unassigned_bca.email, hod_emails)
+        self.assertNotIn(unassigned_commerce.email, hod_emails)
+        self.assertNotIn(self.user_b.email, hod_emails)
+        self.assertNotIn(self.admin.email, hod_emails)
+
+        # Unassigning user_a's only role keeps them visible as No Role
+        revoke_res = self.client.delete(
+            f"/api/roles/assignments/{self.assign_a.id}",
+            **self.admin_hdr,
+        )
+        self.assertEqual(revoke_res.status_code, 200, revoke_res.content)
+        after_revoke = self.client.get("/api/roles/assignments", **self.admin_hdr).json()
+        user_a_row = next(
+            (r for r in after_revoke if r["user_email"] == self.user_a.email), None
+        )
+        self.assertIsNotNone(user_a_row)
+        self.assertFalse(user_a_row["has_role"])
+        self.assertIsNone(user_a_row["role_name"])
+
+        # Bulk change_role works across both assignment_ids and unassigned user_ids
+        bulk_assign = self.client.post(
+            "/api/roles/assignments/bulk",
+            data=json.dumps(
+                {
+                    "action": "change_role",
+                    "assignment_ids": [str(self.assign_b.id)],
+                    "user_ids": [str(unassigned_bca.id), str(self.user_a.id)],
+                    "role_id": str(self.student_role.id),
+                    "scope_type": "community",
+                    "scope_id": str(self.bca.id),
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(bulk_assign.status_code, 200, bulk_assign.content)
+        bulk_body = bulk_assign.json()
+        self.assertEqual(bulk_body["processed_count"], 3)
+        self.assertEqual(bulk_body["succeeded_count"], 3)
+        self.assertEqual(bulk_body["failed_count"], 0)
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=unassigned_bca, role=self.student_role, scope_id=self.bca.id
+            ).exists()
+        )
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=self.user_a, role=self.student_role, scope_id=self.bca.id
+            ).exists()
+        )
+
+    def test_account_creation_failsafe_single_csv_and_walkin_guest(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # 1. Single account create guarantees default student role
+        single_res = self.client.post(
+            "/api/accounts/",
+            data=json.dumps(
+                {
+                    "full_name": "Failsafe Single",
+                    "email": "failsafe.single@example.com",
+                    "phone": "+919847001111",
+                    "program_level": "UG",
+                    "department_id": str(self.bca.id),
+                    "year_of_study": 1,
+                    "roll_number": "WMO26FS01",
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(single_res.status_code, 201, single_res.content)
+        single_user = Profile.objects.get(email="failsafe.single@example.com")
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=single_user,
+                role=self.student_role,
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.bca.id,
+            ).exists()
+        )
+
+        # 2. Bulk CSV import guarantees default student role when role column is blank
+        csv_content = (
+            "full_name,email,phone,department,program,year,roll_number\n"
+            "Failsafe CSV,failsafe.csv@example.com,+919847001112,BCA,UG,2,WMO26FS02\n"
+        ).encode("utf-8")
+        csv_res = self.client.post(
+            "/api/accounts/bulk-import",
+            data={
+                "file": SimpleUploadedFile(
+                    "failsafe.csv", csv_content, content_type="text/csv"
+                )
+            },
+            **self.admin_hdr,
+        )
+        self.assertEqual(csv_res.status_code, 200, csv_res.content)
+        self.assertEqual(csv_res.json()["created_count"], 1)
+        csv_user = Profile.objects.get(email="failsafe.csv@example.com")
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=csv_user,
+                role=self.student_role,
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.bca.id,
+            ).exists()
+        )
+
+        # 3. Walk-in manual guest creation guarantees default student role
+        now = timezone.now()
+        event = Event.objects.create(
+            slug="failsafe-guest-event",
+            title="Failsafe Guest Event",
+            start_at=now + timedelta(days=1),
+            end_at=now + timedelta(days=1, hours=2),
+            community=self.bca,
+            status=EventStatus.PUBLISHED,
+            created_by=self.admin,
+        )
+        guest_res = self.client.post(
+            f"/api/events/{event.id}/registrations/manual",
+            data=json.dumps(
+                {
+                    "email": "failsafe.guest@example.com",
+                    "full_name": "Failsafe Guest",
+                    "phone": "+919847001113",
+                    "department": "BCA",
+                    "program_level": "UG",
+                    "year_of_study": 1,
+                }
+            ),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+        self.assertEqual(guest_res.status_code, 201, guest_res.content)
+        guest_user = Profile.objects.get(email="failsafe.guest@example.com")
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=guest_user,
+                role=self.student_role,
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.bca.id,
+            ).exists()
+        )
+
+    def test_backfill_missing_user_roles_command_dry_run_and_idempotent(self):
+        from io import StringIO
+        from django.core.management import call_command
+
+        missing_student = Profile.objects.create_user(
+            email="abdulnihal517@gmail.com",
+            password="StrongPassword123!",
+            full_name="Abdul Nihal",
+            base_role=BaseRole.STUDENT,
+            department=self.bca,
+        )
+        missing_teacher = Profile.objects.create_user(
+            email="missing.teacher@example.com",
+            password="StrongPassword123!",
+            full_name="Missing Teacher",
+            account_type="staff",
+            designation="teacher",
+            base_role=BaseRole.TEACHER,
+            department=self.commerce,
+        )
+        self.assertEqual(UserRole.objects.filter(user=self.admin).count(), 0)
+        self.assertEqual(UserRole.objects.filter(user=missing_student).count(), 0)
+        self.assertEqual(UserRole.objects.filter(user=missing_teacher).count(), 0)
+
+        # Dry run writes nothing
+        dry_out = StringIO()
+        call_command("backfill_missing_user_roles", "--dry-run", stdout=dry_out)
+        self.assertIn("DRY RUN", dry_out.getvalue())
+        self.assertEqual(UserRole.objects.filter(user=missing_student).count(), 0)
+        self.assertEqual(UserRole.objects.filter(user=missing_teacher).count(), 0)
+        self.assertEqual(UserRole.objects.filter(user=self.admin).count(), 0)
+
+        # Real run assigns default roles based on profile metadata
+        run_out = StringIO()
+        call_command("backfill_missing_user_roles", stdout=run_out)
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=self.admin,
+                role__slug="admin",
+                scope_type=ScopeType.GLOBAL,
+                scope_id=None,
+            ).exists()
+        )
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=missing_student,
+                role__slug="student",
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.bca.id,
+            ).exists()
+        )
+        self.assertTrue(
+            UserRole.objects.filter(
+                user=missing_teacher,
+                role__slug="teacher",
+                scope_type=ScopeType.COMMUNITY,
+                scope_id=self.commerce.id,
+            ).exists()
+        )
+        # Existing assigned rows remain untouched
+        self.assertEqual(UserRole.objects.filter(user=self.user_a).count(), 1)
+
+        # Second run is idempotent
+        count_after_first = UserRole.objects.count()
+        second_out = StringIO()
+        call_command("backfill_missing_user_roles", stdout=second_out)
+        self.assertEqual(UserRole.objects.count(), count_after_first)
+        self.assertIn("already have at least one role", second_out.getvalue())
