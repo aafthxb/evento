@@ -31,7 +31,7 @@ import { deferDuringTabGlide } from "@/lib/navTransition";
 const TIMELINE_TABS: { id: TimelineBucket; label: string }[] = [
   { id: "ongoing", label: "Ongoing" },
   { id: "upcoming", label: "Upcoming" },
-  { id: "past", label: "Past" },
+  { id: "past", label: "Completed" },
 ];
 
 function pickDefaultTimelineTab(list: EventSummary[]): TimelineBucket {
@@ -474,7 +474,11 @@ export function EventDiscoveryFeed({
           </span>
           <div className="flex flex-col gap-1.5 max-w-md">
             <h2 className="font-headline text-headline-md text-on-surface">
-              No {activeTab} events right now
+              No{" "}
+              {(
+                TIMELINE_TABS.find((tab) => tab.id === activeTab)?.label ?? activeTab
+              ).toLowerCase()}{" "}
+              events right now
             </h2>
             <p className="font-body text-body-md text-on-surface-secondary">
               Try another timeline tab or filter, or check back after campus organizers publish new
