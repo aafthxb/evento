@@ -44,7 +44,10 @@ const FALLBACK_AUDIT_ACTIONS: readonly string[] = [
   "event.edit",
   "event.publish",
   "event.reject",
+  "event.reopen",
   "event.submit",
+  "event.unpublish",
+  "event.withdraw",
   "guest.add",
   "guest.approve",
   "guest.checkin",
@@ -85,11 +88,23 @@ function getActionBadgeClass(action: string): string {
   if (lower.includes("delete") || lower.includes("remove") || lower.includes("reject")) {
     return "bg-status-danger-bg text-status-danger border-status-danger/20";
   }
-  if (lower.includes("approve") || lower.includes("verify") || lower.includes("publish") || lower.includes("checkin")) {
-    return "bg-status-live-bg text-status-live border-status-live/20";
-  }
-  if (lower.includes("submit") || lower.includes("handover") || lower.includes("assign")) {
+  if (
+    lower.includes("unpublish") ||
+    lower.includes("withdraw") ||
+    lower.includes("submit") ||
+    lower.includes("handover") ||
+    lower.includes("assign")
+  ) {
     return "bg-status-warning-bg text-status-warning border-status-warning/20";
+  }
+  if (
+    lower.includes("approve") ||
+    lower.includes("verify") ||
+    lower.includes("publish") ||
+    lower.includes("reopen") ||
+    lower.includes("checkin")
+  ) {
+    return "bg-status-live-bg text-status-live border-status-live/20";
   }
   return "bg-primary-container/80 text-primary border-primary/20";
 }

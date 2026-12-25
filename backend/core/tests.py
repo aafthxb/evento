@@ -491,6 +491,242 @@ class EventoBackendTests(TestCase):
             403,
         )
 
+    def test_event_status_transitions_rbac_and_audit_logs(self):
+        stu_a_token = self._login("student.a@example.com")
+        stu_b_token = self._login("student.b@example.com")
+        hod_token = self._login("hod.bca@example.com")
+        now = timezone.now()
+
+        # Student creates a draft event
+        create_res = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "Status Transition Workshop",
+                    "community_id": str(self.bca.id),
+                    "start_at": (now + timedelta(days=6)).isoformat(),
+                    "end_at": (now + timedelta(days=6, hours=2)).isoformat(),
+                    "publish": False,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_a_token}",
+        )
+        self.assertEqual(create_res.status_code, 201, create_res.content)
+        ev_id = create_res.json()["id"]
+        ev_slug = create_res.json()["slug"]
+        self.assertEqual(create_res.json()["status"], "draft")
+        self.assertFalse(create_res.json()["can_publish_direct"])
+
+        # Add Student B as an Editor collaborator on a separate draft to check editor direct publish block
+        editor_draft = Event.objects.create(
+            slug="editor-status-draft",
+            title="Editor Status Draft",
+            start_at=now + timedelta(days=7),
+            end_at=now + timedelta(days=7, hours=2),
+            community=self.bca,
+            status=EventStatus.DRAFT,
+            created_by=self.teacher,
+        )
+        EventCollaborator.objects.create(
+            event=editor_draft,
+            email=self.student_b.email,
+            user=self.student_b,
+            event_role=CollaboratorRole.EDITOR,
+            added_by=self.teacher,
+        )
+
+        # 1. Blocked draft -> published without event.publish_direct (owner & editor)
+        owner_pub = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "publish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_a_token}",
+        )
+        self.assertEqual(owner_pub.status_code, 403, owner_pub.content)
+        self.assertEqual(Event.objects.get(id=ev_id).status, EventStatus.DRAFT)
+
+        editor_pub = self.client.post(
+            f"/api/events/{editor_draft.id}/status",
+            data=json.dumps({"action": "publish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
+        )
+        self.assertEqual(editor_pub.status_code, 403, editor_pub.content)
+        editor_draft.refresh_from_db()
+        self.assertEqual(editor_draft.status, EventStatus.DRAFT)
+
+        # 2. Submit + Withdraw (draft -> pending_approval -> draft)
+        sub_res = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "submit"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_a_token}",
+        )
+        self.assertEqual(sub_res.status_code, 200, sub_res.content)
+        self.assertEqual(sub_res.json()["status"], "pending_approval")
+        self.assertFalse(sub_res.json()["can_edit"])
+
+        # Unrelated student cannot withdraw
+        deny_withdraw = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "withdraw"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
+        )
+        self.assertEqual(deny_withdraw.status_code, 403, deny_withdraw.content)
+
+        # Owner can withdraw back to draft and regains can_edit
+        wd_res = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "withdraw"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_a_token}",
+        )
+        self.assertEqual(wd_res.status_code, 200, wd_res.content)
+        self.assertEqual(wd_res.json()["status"], "draft")
+        self.assertTrue(wd_res.json()["can_edit"])
+
+        # 3. Direct publish with event.publish_direct (HOD in scope)
+        hod_pub = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "publish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(hod_pub.status_code, 200, hod_pub.content)
+        self.assertEqual(hod_pub.json()["status"], "published")
+        self.assertTrue(hod_pub.json()["can_publish_direct"])
+        self.assertEqual(self.client.get(f"/api/events/by-slug/{ev_slug}").status_code, 200)
+
+        # 4. Unpublish (published -> draft)
+        # Unrelated student cannot unpublish
+        deny_unpub = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "unpublish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
+        )
+        self.assertEqual(deny_unpub.status_code, 403, deny_unpub.content)
+
+        # Approver (HOD) can unpublish; public slug becomes 404
+        unpub_res = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "unpublish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(unpub_res.status_code, 200, unpub_res.content)
+        self.assertEqual(unpub_res.json()["status"], "draft")
+        self.assertEqual(self.client.get(f"/api/events/by-slug/{ev_slug}").status_code, 404)
+
+        # Re-publish and grant Student B editor role to test published -> completed -> draft / reopen
+        self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "publish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        EventCollaborator.objects.create(
+            event_id=ev_id,
+            email=self.student_b.email,
+            user=self.student_b,
+            event_role=CollaboratorRole.EDITOR,
+            added_by=self.hod_bca,
+        )
+
+        # Editor can unpublish published -> draft
+        ed_unpub = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "unpublish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
+        )
+        self.assertEqual(ed_unpub.status_code, 200, ed_unpub.content)
+        self.assertEqual(ed_unpub.json()["status"], "draft")
+
+        # HOD republishes, Editor marks completed
+        self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "publish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        comp_res = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "complete"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
+        )
+        self.assertEqual(comp_res.status_code, 200, comp_res.content)
+        self.assertEqual(comp_res.json()["status"], "completed")
+
+        # 5. Reopen (completed -> published): blocked for editor, allowed for HOD
+        deny_reopen = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "reopen"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
+        )
+        self.assertEqual(deny_reopen.status_code, 403, deny_reopen.content)
+
+        # Editor can move completed -> draft, but still cannot direct publish from draft
+        ed_comp_draft = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "unpublish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
+        )
+        self.assertEqual(ed_comp_draft.status_code, 200, ed_comp_draft.content)
+        self.assertEqual(ed_comp_draft.json()["status"], "draft")
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/status",
+                data=json.dumps({"action": "publish"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
+            ).status_code,
+            403,
+        )
+
+        # HOD republishes, completes, and reopens
+        self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "publish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "complete"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        reopen_res = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "reopen"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(reopen_res.status_code, 200, reopen_res.content)
+        self.assertEqual(reopen_res.json()["status"], "published")
+
+        # 6. Audit logs record previous_status and status
+        for expected_action in (
+            "event.withdraw",
+            "event.unpublish",
+            "event.complete",
+            "event.reopen",
+        ):
+            log_entry = (
+                AuditLog.objects.filter(target_id=str(ev_id), action=expected_action)
+                .order_by("-created_at")
+                .first()
+            )
+            self.assertIsNotNone(log_entry, f"Missing audit log for {expected_action}")
+            self.assertIn("previous_status", log_entry.metadata)
+            self.assertIn("status", log_entry.metadata)
+
     def test_teacher_past_event_participant_lookup_and_email_handover(self):
         now = timezone.now()
         past_ev = Event.objects.create(
@@ -5677,6 +5913,63 @@ class NotificationTests(TestCase):
         self.assertTrue(n1.is_read)
         self.assertTrue(n2.is_read)
         self.assertFalse(other_notif.is_read)
+
+    def test_notifications_24h_filter_and_prune_command(self):
+        from io import StringIO
+        from django.core.management import call_command
+
+        now = timezone.now()
+        old_unread = Notification.objects.create(
+            recipient=self.teacher,
+            title="Old Unread",
+            message="Still unread after 40 days",
+            kind=NotificationKind.GENERAL,
+            is_read=False,
+        )
+        recent_read = Notification.objects.create(
+            recipient=self.teacher,
+            title="Recent Read",
+            message="Read within last 24h",
+            kind=NotificationKind.GENERAL,
+            is_read=True,
+        )
+        old_read_2d = Notification.objects.create(
+            recipient=self.teacher,
+            title="Read 2 Days Ago",
+            message="Hidden from GET, kept by 30-day prune",
+            kind=NotificationKind.GENERAL,
+            is_read=True,
+        )
+        old_read_31d = Notification.objects.create(
+            recipient=self.teacher,
+            title="Read 31 Days Ago",
+            message="Hidden from GET, deleted by 30-day prune",
+            kind=NotificationKind.GENERAL,
+            is_read=True,
+        )
+
+        Notification.objects.filter(pk=old_unread.pk).update(created_at=now - timedelta(days=40))
+        Notification.objects.filter(pk=recent_read.pk).update(created_at=now - timedelta(hours=12))
+        Notification.objects.filter(pk=old_read_2d.pk).update(created_at=now - timedelta(days=2))
+        Notification.objects.filter(pk=old_read_31d.pk).update(created_at=now - timedelta(days=31))
+
+        teacher_hdr = self._auth_header(self.teacher.email)
+        res = self.client.get("/api/notifications", **teacher_hdr)
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        returned_ids = {item["id"] for item in body["items"]}
+        self.assertEqual(returned_ids, {str(old_unread.id), str(recent_read.id)})
+        self.assertEqual(body["unread_count"], 1)
+
+        # Default 30-day retention deletes only read items older than 30 days
+        call_command("prune_notifications", stdout=StringIO())
+        remaining_ids = set(Notification.objects.values_list("id", flat=True))
+        self.assertEqual(remaining_ids, {old_unread.id, recent_read.id, old_read_2d.id})
+
+        # Custom --days=1 deletes the 2-day-old read item while preserving unread & recent read
+        call_command("prune_notifications", days=1, stdout=StringIO())
+        remaining_ids = set(Notification.objects.values_list("id", flat=True))
+        self.assertEqual(remaining_ids, {old_unread.id, recent_read.id})
 
 
 class CommunityUniquenessTests(TestCase):

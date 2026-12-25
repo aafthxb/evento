@@ -4,9 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -18,6 +20,8 @@ import {
   XCircle,
 } from "lucide-react";
 
+import { AdminModal } from "@/components/AdminModal";
+import { useAuth } from "@/components/AuthProvider";
 import { CollaboratorsPanel } from "@/components/CollaboratorsPanel";
 import { EventEditor } from "@/components/EventEditor";
 import { GuestsPanel } from "@/components/GuestsPanel";
@@ -41,24 +45,167 @@ import {
   eventsApi,
   getAccessToken,
   type EventDetail,
+  type EventStatusAction,
 } from "@/lib/api";
 import { emitDataSync } from "@/lib/dataSync";
 
 const STATUS_BADGE: Record<string, string> = {
-  published: "bg-status-live-bg text-status-live",
-  completed: "bg-primary-container text-primary",
-  pending_approval: "bg-status-warning-bg text-status-warning",
-  rejected: "bg-status-danger-bg text-status-danger",
-  draft: "bg-surface-subtle text-on-surface-secondary",
+  published: "bg-status-live-bg text-status-live border border-status-live/25",
+  completed: "bg-primary-container text-primary border border-primary/25",
+  pending_approval: "bg-status-warning-bg text-status-warning border border-status-warning/25",
+  rejected: "bg-status-danger-bg text-status-danger border border-status-danger/25",
+  draft: "bg-surface-subtle text-on-surface-secondary border border-border-subtle",
 };
 
 const MOBILE_STATUS_BADGE: Record<string, string> = {
-  published: "bg-emerald-500/15 text-emerald-700",
-  completed: "bg-[#1D4ED8]/10 text-primary",
-  pending_approval: "bg-amber-500/15 text-amber-800",
-  rejected: "bg-rose-500/15 text-rose-700",
-  draft: "bg-slate-200/80 text-on-surface-secondary",
+  published: "bg-emerald-500/15 text-emerald-700 border border-emerald-500/25",
+  completed: "bg-[#1D4ED8]/10 text-primary border border-primary/25",
+  pending_approval: "bg-amber-500/15 text-amber-800 border border-amber-500/25",
+  rejected: "bg-rose-500/15 text-rose-700 border border-rose-500/25",
+  draft: "bg-slate-200/80 text-on-surface-secondary border border-slate-300/70",
 };
+
+const STATUS_DOT: Record<string, string> = {
+  published: "bg-status-live",
+  completed: "bg-primary",
+  pending_approval: "bg-status-warning",
+  rejected: "bg-status-danger",
+  draft: "bg-on-surface-muted",
+};
+
+interface StatusMenuOption {
+  action: EventStatusAction;
+  label: string;
+  description: string;
+  dotClass: string;
+  confirmIfRegistered?: boolean;
+}
+
+interface StatusDropdownPillProps {
+  status: string;
+  statusLabel: string;
+  options: StatusMenuOption[];
+  busy: boolean;
+  onSelect: (option: StatusMenuOption) => void;
+  variant?: "desktop" | "mobile";
+  align?: "left" | "right";
+}
+
+function StatusDropdownPill({
+  status,
+  statusLabel,
+  options,
+  busy,
+  onSelect,
+  variant = "desktop",
+  align = "right",
+}: StatusDropdownPillProps) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  const badgeClass =
+    variant === "mobile"
+      ? MOBILE_STATUS_BADGE[status] || MOBILE_STATUS_BADGE.draft
+      : STATUS_BADGE[status] || STATUS_BADGE.draft;
+  const dotClass = STATUS_DOT[status] || STATUS_DOT.draft;
+  const sizeClass =
+    variant === "mobile"
+      ? "px-2.5 py-1 text-[11.5px] min-h-[30px]"
+      : "px-3 py-1.5 text-label-sm min-h-[34px]";
+
+  if (options.length === 0) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full font-label font-semibold whitespace-nowrap shrink-0 ${sizeClass} ${badgeClass}`}
+      >
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
+        <span>{statusLabel}</span>
+      </span>
+    );
+  }
+
+  return (
+    <div ref={menuRef} className="relative shrink-0">
+      <button
+        type="button"
+        disabled={busy}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Change event status (currently ${statusLabel})`}
+        onClick={() => setOpen((prev) => !prev)}
+        className={`inline-flex items-center gap-1.5 rounded-full font-label font-semibold whitespace-nowrap transition-opacity hover:opacity-90 disabled:opacity-60 disabled:cursor-not-allowed ${sizeClass} ${badgeClass}`}
+      >
+        {busy ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+        ) : (
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
+        )}
+        <span>{statusLabel}</span>
+        <ChevronDown
+          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && !busy && (
+        <div
+          role="menu"
+          aria-label="Event status transitions"
+          className={`absolute top-full mt-1.5 z-40 w-56 rounded-lg bg-white border border-border-subtle shadow-lg p-1 flex flex-col gap-0.5 ${
+            align === "left" ? "left-0" : "right-0"
+          }`}
+        >
+          <div className="px-2.5 py-1.5 text-[11px] font-label font-medium text-on-surface-muted border-b border-border-subtle/60">
+            Change status to
+          </div>
+          {options.map((option) => (
+            <button
+              key={`${option.action}-${option.label}`}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onSelect(option);
+              }}
+              className="w-full text-left px-2.5 py-2 rounded-md hover:bg-surface-subtle transition-colors flex items-start gap-2"
+            >
+              <span
+                className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${option.dotClass}`}
+                aria-hidden="true"
+              />
+              <span className="flex flex-col min-w-0">
+                <span className="font-label text-label-sm font-semibold text-on-surface leading-tight">
+                  {option.label}
+                </span>
+                <span className="font-body text-[11.5px] text-on-surface-muted leading-snug mt-0.5">
+                  {option.description}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function formatCreatorRole(role: string): string {
   const normalized = role.trim().toLowerCase();
@@ -82,13 +229,13 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       ? (initialTab as ManagementHubTabId)
       : "overview"
   );
+  const { user } = useAuth();
   const toast = useToast();
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<
-    "submit" | "approve" | "reject" | "complete" | "publish" | null
-  >(null);
+  const [pendingAction, setPendingAction] = useState<EventStatusAction | null>(null);
+  const [confirmUnpublishOpen, setConfirmUnpublishOpen] = useState(false);
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [rejectNotes, setRejectNotes] = useState("");
   const actionBusy = pendingAction !== null;
@@ -194,10 +341,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
-  const handleStatusAction = async (
-    action: "submit" | "approve" | "reject" | "complete" | "publish",
-    notes = ""
-  ) => {
+  const handleStatusAction = async (action: EventStatusAction, notes = "") => {
     if (!event || pendingAction !== null) return;
     setPendingAction(action);
     setError(null);
@@ -225,6 +369,12 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         toast.success(`"${event.title}" marked as completed`);
       } else if (action === "publish") {
         toast.success(`"${event.title}" is now live`);
+      } else if (action === "unpublish") {
+        toast.success(`"${event.title}" moved to Draft`);
+      } else if (action === "withdraw") {
+        toast.success(`Submission withdrawn — "${event.title}" is back in Draft`);
+      } else if (action === "reopen") {
+        toast.success(`"${event.title}" reopened and is now live`);
       }
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "Action failed.";
@@ -254,6 +404,92 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   }
 
   const statusLabel = formatEventStatusLabel(event.status);
+  const isOwner = Boolean(user?.id && event.created_by_id === user.id);
+  const canPublishDirect = Boolean(event.can_publish_direct);
+
+  const statusOptions: StatusMenuOption[] = [];
+  if (event.status === "published") {
+    if (event.can_edit || event.can_approve) {
+      statusOptions.push(
+        {
+          action: "unpublish",
+          label: "Draft (Unpublish)",
+          description: "Hide from the public events page",
+          dotClass: STATUS_DOT.draft,
+          confirmIfRegistered: true,
+        },
+        {
+          action: "complete",
+          label: "Completed",
+          description: "Mark this event as finished",
+          dotClass: STATUS_DOT.completed,
+        }
+      );
+    }
+  } else if (event.status === "completed") {
+    if (canPublishDirect || event.can_approve) {
+      statusOptions.push({
+        action: "reopen",
+        label: "Published (Reopen)",
+        description: "Make the public page live again",
+        dotClass: STATUS_DOT.published,
+      });
+    }
+    if (event.can_edit || event.can_approve || canPublishDirect) {
+      statusOptions.push({
+        action: "unpublish",
+        label: "Draft",
+        description: "Move back to draft status",
+        dotClass: STATUS_DOT.draft,
+      });
+    }
+  } else if (event.status === "draft" || event.status === "rejected") {
+    if (canPublishDirect) {
+      statusOptions.push({
+        action: "publish",
+        label: "Published",
+        description: "Publish directly to the public feed",
+        dotClass: STATUS_DOT.published,
+      });
+    } else if (event.can_edit) {
+      statusOptions.push({
+        action: "submit",
+        label: "Submit for Approval",
+        description: "Send to an approver for review",
+        dotClass: STATUS_DOT.pending_approval,
+      });
+    }
+  } else if (event.status === "pending_approval") {
+    if (event.can_approve) {
+      statusOptions.push({
+        action: "approve",
+        label: "Approve & Publish",
+        description: "Approve and make the event live",
+        dotClass: STATUS_DOT.published,
+      });
+    }
+    if (event.can_edit || event.can_approve || isOwner) {
+      statusOptions.push({
+        action: "withdraw",
+        label: "Move back to Draft",
+        description: "Withdraw this approval submission",
+        dotClass: STATUS_DOT.draft,
+      });
+    }
+  }
+
+  const handleSelectStatusOption = (option: StatusMenuOption) => {
+    if (
+      option.confirmIfRegistered &&
+      event.status === "published" &&
+      event.registered_count > 0
+    ) {
+      setConfirmUnpublishOpen(true);
+      return;
+    }
+    void handleStatusAction(option.action);
+  };
+
   const hasAnyWritePermission = Boolean(
     event.can_edit ||
       event.can_delete ||
@@ -330,25 +566,36 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       />
 
       {/* Mobile Metadata Strip directly below SlidingTabs */}
-      <div className="md:hidden flex items-center justify-between gap-2 px-0.5">
+      <div className="md:hidden flex flex-wrap items-center justify-between gap-2 px-0.5">
         <Link
-          href={`/event/${event.slug}`}
-          className="font-mono text-[11.5px] text-on-surface-secondary hover:text-primary truncate"
+          href={`/manage`}
+          className="font-mono text-[11.5px] text-on-surface-secondary hover:text-primary truncate max-w-full"
         >
           /manage/{event.slug}
         </Link>
-        <span
-          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-            MOBILE_STATUS_BADGE[event.status] || MOBILE_STATUS_BADGE.draft
-          }`}
-        >
-          {statusLabel}
-        </span>
+        <div className="flex flex-row flex-wrap items-center gap-2.5">
+          <StatusDropdownPill
+            status={event.status}
+            statusLabel={statusLabel}
+            options={statusOptions}
+            busy={actionBusy}
+            onSelect={handleSelectStatusOption}
+            variant="mobile"
+            align="left"
+          />
+          <Link
+            href={`/event/${event.slug}`}
+            className="btn-glass-secondary inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-label text-[11.5px] font-medium whitespace-nowrap shrink-0 min-h-[30px]"
+          >
+            <span>View public page</span>
+            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+          </Link>
+        </div>
       </div>
 
       {/* Desktop Header */}
       <header className="hidden md:flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center">
           <Link
             href="/manage"
             className="inline-flex items-center gap-1.5 font-mono text-mono-sm text-primary hover:underline"
@@ -356,23 +603,29 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             <span>/manage/{event.slug}</span>
           </Link>
-          <Link
-            href={`/event/${event.slug}`}
-            className="btn-glass-secondary inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-label text-label-sm"
-          >
-            <span>View public page</span>
-            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-          </Link>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="font-headline text-headline-lg text-on-surface">{event.title}</h1>
-          <span
-            className={`px-2.5 py-1 rounded-sm font-label text-label-sm ${
-              STATUS_BADGE[event.status] || STATUS_BADGE.draft
-            }`}
-          >
-            {statusLabel}
-          </span>
+          <h1 className="font-headline text-headline-lg text-on-surface min-w-0">
+            {event.title}
+          </h1>
+          <div className="flex flex-row flex-wrap items-center gap-2.5 shrink-0">
+            <StatusDropdownPill
+              status={event.status}
+              statusLabel={statusLabel}
+              options={statusOptions}
+              busy={actionBusy}
+              onSelect={handleSelectStatusOption}
+              variant="desktop"
+              align="right"
+            />
+            <Link
+              href={`/event/${event.slug}`}
+              className="btn-glass-secondary inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-label text-label-sm whitespace-nowrap shrink-0 min-h-[34px]"
+            >
+              <span>View public page</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -730,6 +983,51 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         )
       )}
       </div>
+
+      <AdminModal
+        open={confirmUnpublishOpen}
+        title="Unpublish event?"
+        subtitle={event.title}
+        closeLabel="Cancel unpublish"
+        onClose={() => {
+          if (!actionBusy) setConfirmUnpublishOpen(false);
+        }}
+      >
+        <div className="flex items-start gap-3 p-3.5 rounded-md bg-status-warning-bg border border-status-warning/25 text-status-warning">
+          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="font-body text-body-sm text-on-surface">
+            This event currently has{" "}
+            <span className="font-semibold tabular-nums">{event.registered_count}</span>{" "}
+            registered {event.registered_count === 1 ? "attendee" : "attendees"}. Moving it back
+            to <span className="font-semibold">Draft</span> will hide the public event page from
+            attendees until it is published again.
+          </p>
+        </div>
+        <div className="flex items-center justify-end gap-2.5 pt-1">
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => setConfirmUnpublishOpen(false)}
+            className="btn-glass-secondary min-h-[38px] px-4 py-1.5 rounded font-label text-label-sm font-medium disabled:opacity-60"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => {
+              setConfirmUnpublishOpen(false);
+              void handleStatusAction("unpublish");
+            }}
+            className="btn-glass-danger-solid inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded font-label text-label-sm font-semibold disabled:opacity-60"
+          >
+            {pendingAction === "unpublish" && (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            )}
+            <span>Unpublish Event</span>
+          </button>
+        </div>
+      </AdminModal>
     </div>
   );
 }

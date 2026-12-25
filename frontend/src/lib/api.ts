@@ -798,6 +798,16 @@ export interface EventSummary {
   submitted_at?: string | null;
 }
 
+export type EventStatusAction =
+  | "submit"
+  | "approve"
+  | "reject"
+  | "complete"
+  | "publish"
+  | "unpublish"
+  | "withdraw"
+  | "reopen";
+
 export interface EventDetail extends EventSummary {
   description_rich_html: string;
   meeting_url: string | null;
@@ -819,6 +829,7 @@ export interface EventDetail extends EventSummary {
   can_edit: boolean;
   can_delete: boolean;
   can_approve: boolean;
+  can_publish_direct?: boolean;
   can_manage_collaborators: boolean;
   can_view_manage?: boolean;
   can_customize_templates?: boolean;
@@ -1004,7 +1015,7 @@ export const eventsApi = {
 
   async transitionStatus(
     eventId: string,
-    action: "submit" | "approve" | "reject" | "complete" | "publish",
+    action: EventStatusAction,
     approvalNotes = ""
   ): Promise<EventDetail> {
     const updated = await apiRequest<EventDetail>(

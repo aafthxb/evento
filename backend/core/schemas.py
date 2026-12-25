@@ -704,6 +704,7 @@ class EventDetailOut(EventOut):
     can_edit: bool = False
     can_delete: bool = False
     can_approve: bool = False
+    can_publish_direct: bool = False
     can_manage_collaborators: bool = False
     can_view_manage: bool = False
     can_customize_templates: bool = False
@@ -778,7 +779,16 @@ class EventUpdateIn(Schema):
 
 
 class EventApprovalIn(Schema):
-    action: Literal["submit", "approve", "reject", "complete", "publish"]
+    action: Literal[
+        "submit",
+        "approve",
+        "reject",
+        "complete",
+        "publish",
+        "unpublish",
+        "withdraw",
+        "reopen",
+    ]
     approval_notes: str = ""
 
 

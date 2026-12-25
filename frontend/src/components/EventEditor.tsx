@@ -24,6 +24,7 @@ import {
   type EventUpiAccount,
   type MediaLinkItem,
 } from "@/lib/api";
+import { emitDataSync } from "@/lib/dataSync";
 import { prepareImageForUpload } from "@/lib/imageCompression";
 import {
   ALLOWED_IMAGE_FORMAT_LABEL,
@@ -311,21 +312,32 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
     };
   };
 
+  const isDraftOrRejected = event.status === "draft" || event.status === "rejected";
+  const canPublishDirect = Boolean(event.can_publish_direct);
+
   const handleSave = async (action: "draft" | "publish") => {
     setSaving(action);
     setError(null);
     try {
       let updated = await eventsApi.update(event.id, buildPayload());
-      if (action === "publish") {
-        updated = await eventsApi.transitionStatus(updated.id, "publish");
+      if (action === "publish" && isDraftOrRejected) {
+        const nextAction = canPublishDirect ? "publish" : "submit";
+        updated = await eventsApi.transitionStatus(updated.id, nextAction);
       }
       onUpdated(updated);
       setSlug(updated.slug);
+      emitDataSync("events", {
+        source: "EventEditor",
+        action: "update",
+        eventId: event.id,
+      });
       setSaveStatus(
         action === "publish"
-          ? updated.status === "published"
-            ? "Published live"
-            : "Submitted for approval"
+          ? isDraftOrRejected
+            ? updated.status === "published"
+              ? "Published live"
+              : "Submitted for approval"
+            : "Changes saved"
           : "Draft saved"
       );
       if (updated.slug !== event.slug) {
@@ -1063,7 +1075,17 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
             onClick={() => handleSave("publish")}
             className="min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md disabled:opacity-60"
           >
-            {saving === "publish" ? "Publishing..." : "Publish Changes"}
+            {saving === "publish"
+              ? isDraftOrRejected && !canPublishDirect
+                ? "Submitting..."
+                : isDraftOrRejected
+                  ? "Publishing..."
+                  : "Saving..."
+              : isDraftOrRejected
+                ? canPublishDirect
+                  ? "Publish Event"
+                  : "Submit for Approval"
+                : "Save Changes"}
           </button>
         </div>
       </div>

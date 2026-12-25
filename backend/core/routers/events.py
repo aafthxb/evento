@@ -526,7 +526,7 @@ def upload_event_media(
 
 @router.post("/{event_id}/status", response={200: EventDetailOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
 def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
-    """Transition event status: draft -> pending_approval -> published | rejected | completed."""
+    """Transition event status with strict RBAC checks."""
     user: Profile = request.auth
     event = get_object_or_404(
         Event.objects.select_related("community", "created_by", "approver"),
@@ -537,8 +537,13 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
     notes = (payload.approval_notes or "").strip()
     audit_action = f"event.{action}"
 
+    can_edit = has_event_permission(user, event, "event.edit")
+    can_approve = can_approve_event(user, event)
+    can_direct_publish = has_event_permission(user, event, "event.publish_direct")
+    is_owner = event.created_by_id == user.id
+
     if action == "submit":
-        if not has_event_permission(user, event, "event.edit"):
+        if not can_edit:
             return 403, {"detail": "You do not have permission to submit this event."}
         if event.status not in (EventStatus.DRAFT, EventStatus.REJECTED):
             return 400, {"detail": f"Cannot submit an event currently in '{event.status}' status."}
@@ -548,25 +553,24 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         event.approval_notes = notes
 
     elif action == "publish":
-        can_direct = has_permission(user, "event.publish_direct", community_id=event.community_id)
-        can_approve = has_event_permission(user, event, "event.approve_community")
-        if can_direct or can_approve:
-            event.status = EventStatus.PUBLISHED
-            event.approved_by = user
-            event.approver = user
-            event.approval_notes = notes or event.approval_notes
-            audit_action = "event.publish"
-        elif has_event_permission(user, event, "event.edit"):
-            event.status = EventStatus.PENDING_APPROVAL
-            if not event.approver_id:
-                event.approver = resolve_default_approver(event.community)
-            event.approval_notes = notes
-            audit_action = "event.submit"
-        else:
-            return 403, {"detail": "You do not have permission to publish this event."}
+        if not can_direct_publish:
+            return 403, {
+                "detail": "You do not have permission to publish directly. Submit this event for approval instead."
+            }
+        if event.status not in (
+            EventStatus.DRAFT,
+            EventStatus.REJECTED,
+            EventStatus.PENDING_APPROVAL,
+        ):
+            return 400, {"detail": f"Cannot publish an event currently in '{event.status}' status."}
+        event.status = EventStatus.PUBLISHED
+        event.approved_by = user
+        event.approver = user
+        event.approval_notes = notes or event.approval_notes
+        audit_action = "event.publish"
 
     elif action == "approve":
-        if not can_approve_event(user, event):
+        if not can_approve:
             return 403, {"detail": "Missing permission to approve this event."}
         if event.status not in (EventStatus.PENDING_APPROVAL, EventStatus.DRAFT, EventStatus.REJECTED):
             return 400, {"detail": f"Cannot approve an event currently in '{event.status}' status."}
@@ -576,7 +580,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         event.approval_notes = notes
 
     elif action == "reject":
-        if not can_approve_event(user, event):
+        if not can_approve:
             return 403, {"detail": "Missing permission to reject this event."}
         event.status = EventStatus.REJECTED
         event.approver = user
@@ -584,14 +588,50 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         event.approval_notes = notes
 
     elif action == "complete":
-        if not (
-            has_event_permission(user, event, "event.approve_community")
-            or has_event_permission(user, event, "event.edit")
-        ):
+        if not (can_edit or can_approve):
             return 403, {"detail": "You do not have permission to mark this event completed."}
+        if event.status != EventStatus.PUBLISHED:
+            return 400, {"detail": f"Cannot mark an event completed from '{event.status}' status."}
         event.status = EventStatus.COMPLETED
         if notes:
             event.approval_notes = notes
+
+    elif action == "unpublish":
+        if event.status == EventStatus.PUBLISHED:
+            if not (can_edit or can_approve):
+                return 403, {"detail": "You do not have permission to unpublish this event."}
+        elif event.status == EventStatus.COMPLETED:
+            if not (can_direct_publish or can_approve or can_edit):
+                return 403, {"detail": "You do not have permission to move this event back to draft."}
+        else:
+            return 400, {"detail": f"Cannot unpublish an event currently in '{event.status}' status."}
+        event.status = EventStatus.DRAFT
+        if notes:
+            event.approval_notes = notes
+        audit_action = "event.unpublish"
+
+    elif action == "withdraw":
+        if not (is_owner or can_edit or can_approve):
+            return 403, {"detail": "You do not have permission to withdraw this event submission."}
+        if event.status != EventStatus.PENDING_APPROVAL:
+            return 400, {"detail": f"Cannot withdraw an event currently in '{event.status}' status."}
+        event.status = EventStatus.DRAFT
+        if notes:
+            event.approval_notes = notes
+        audit_action = "event.withdraw"
+
+    elif action == "reopen":
+        if not (can_direct_publish or can_approve):
+            return 403, {"detail": "You do not have permission to reopen this event."}
+        if event.status != EventStatus.COMPLETED:
+            return 400, {"detail": f"Cannot reopen an event currently in '{event.status}' status."}
+        event.status = EventStatus.PUBLISHED
+        event.approved_by = user
+        if not event.approver_id:
+            event.approver = user
+        if notes:
+            event.approval_notes = notes
+        audit_action = "event.reopen"
 
     event.save()
     invalidate_public_events_cache()
@@ -601,7 +641,12 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         target_type="event",
         target_id=event.id,
         target_label=event.title,
-        metadata={"status": event.status, "notes": notes, "slug": event.slug},
+        metadata={
+            "previous_status": previous_status,
+            "status": event.status,
+            "notes": notes,
+            "slug": event.slug,
+        },
     )
     if action == "approve" or (
         action == "publish"

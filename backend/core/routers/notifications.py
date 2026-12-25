@@ -1,6 +1,9 @@
 """Authenticated user notifications API router."""
+from datetime import timedelta
 from uuid import UUID
 
+from django.db.models import Q
+from django.utils import timezone
 from ninja import Router
 from ninja_jwt.authentication import JWTAuth
 
@@ -29,9 +32,14 @@ def _serialize_notification(notification: Notification) -> NotificationOut:
 
 @router.get("/notifications", response=NotificationListOut, auth=JWTAuth())
 def list_notifications(request, limit: int = 20):
-    """Return the signed-in user's latest notifications and unread count."""
+    """Return the signed-in user's unread and recent (last 24h) read notifications."""
     safe_limit = min(50, max(1, limit))
-    qs = Notification.objects.filter(recipient=request.auth).order_by("-created_at")
+    cutoff = timezone.now() - timedelta(days=1)
+    qs = (
+        Notification.objects.filter(recipient=request.auth)
+        .filter(Q(is_read=False) | Q(created_at__gte=cutoff))
+        .order_by("-created_at")
+    )
     unread_count = qs.filter(is_read=False).count()
     items = [_serialize_notification(item) for item in qs[:safe_limit]]
     return NotificationListOut(items=items, unread_count=unread_count)

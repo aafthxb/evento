@@ -196,6 +196,9 @@ def serialize_event_detail(
     can_edit = has_event_permission(user, event, "event.edit") if is_authed else False
     can_delete = has_event_permission(user, event, "event.delete") if is_authed else False
     can_approve = can_approve_event(user, event) if is_authed else False
+    can_publish_direct = (
+        has_event_permission(user, event, "event.publish_direct") if is_authed else False
+    )
     can_manage_collaborators = (
         has_event_permission(user, event, "event.manage_collaborators") if is_authed else False
     )
@@ -269,6 +272,7 @@ def serialize_event_detail(
         can_edit=can_edit,
         can_delete=can_delete,
         can_approve=can_approve,
+        can_publish_direct=can_publish_direct,
         can_manage_collaborators=can_manage_collaborators,
         can_view_manage=can_view_manage,
         can_customize_templates=(
