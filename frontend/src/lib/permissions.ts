@@ -13,6 +13,22 @@ export function isAdmin(user: Profile | null | undefined): boolean {
   );
 }
 
+export function isPrincipal(user: Profile | null | undefined): boolean {
+  if (!user) return false;
+  if (user.base_role === "principal") return true;
+  return Boolean(
+    user.roles?.some(
+      (role) => role.scope_type === "global" && role.role_slug === "principal"
+    )
+  );
+}
+
+export function canEditRoleDefinitions(
+  user: Profile | null | undefined
+): boolean {
+  return isAdmin(user);
+}
+
 export function canViewAuditLogs(user: Profile | null | undefined): boolean {
   return Boolean(
     user && (isAdmin(user) || user.permissions.includes("logs.view"))

@@ -11,7 +11,13 @@ from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError, Q
 from ninja.errors import HttpError
 
-from config.permissions import get_account_provisioning_scope, has_permission, is_admin
+from config.permissions import (
+    ADMIN_ROLE_SLUGS,
+    get_account_provisioning_scope,
+    has_permission,
+    is_admin,
+    validate_role_assignment_for_actor,
+)
 from config.upload_policy import AVATAR_IMAGE_MAX_BYTES
 from core.models import (
     AccountType,
@@ -21,7 +27,10 @@ from core.models import (
     Event,
     EventCollaborator,
     Profile,
+    Role,
+    ScopeType,
     StaffDesignation,
+    UserRole,
 )
 from core.services.audit import log_activity
 from core.services.bootstrap import assign_signup_role, ensure_user_has_role
@@ -379,6 +388,71 @@ def provision_single_account(
         resolved_designation = None
         resolved_staff_id = None
 
+    # 9b. Optional additional existing RBAC role assignment validation (BEFORE creating user)
+    extra_role: Role | None = None
+    extra_scope_type: str = ScopeType.GLOBAL
+    extra_scope_id: UUID | None = None
+    raw_role_id = raw.get("role_id")
+    if raw_role_id is not None and _clean_str(raw_role_id) != "":
+        role_uuid = _parse_uuid(raw_role_id)
+        if role_uuid is None:
+            raise AccountProvisionError(400, "Invalid role ID.")
+        extra_role = Role.objects.filter(id=role_uuid).first()
+        if extra_role is None:
+            raise AccountProvisionError(400, "Selected role does not exist.")
+        if extra_role.slug in ADMIN_ROLE_SLUGS:
+            raise AccountProvisionError(
+                403, "Only Admin can assign Admin roles."
+            )
+
+        extra_comm: Community | None = None
+        raw_role_scope_id = raw.get("role_scope_id")
+        if extra_role.slug == "principal":
+            extra_scope_type = ScopeType.GLOBAL
+            extra_scope_id = None
+        elif extra_role.slug == "community_lead":
+            scope_uuid = _parse_uuid(raw_role_scope_id)
+            if scope_uuid is None:
+                raise AccountProvisionError(
+                    400, "Club Lead role requires a club community."
+                )
+            extra_comm = Community.objects.filter(
+                id=scope_uuid, kind=CommunityKind.CLUB
+            ).first()
+            if extra_comm is None:
+                raise AccountProvisionError(
+                    400, "Club Lead role can only be assigned to club communities."
+                )
+            extra_scope_type = ScopeType.COMMUNITY
+            extra_scope_id = extra_comm.id
+        elif raw_role_scope_id is not None and _clean_str(raw_role_scope_id) != "":
+            scope_uuid = _parse_uuid(raw_role_scope_id)
+            if scope_uuid is None:
+                raise AccountProvisionError(400, "Invalid role scope community ID.")
+            extra_comm = Community.objects.filter(id=scope_uuid).first()
+            if extra_comm is None:
+                raise AccountProvisionError(400, "Selected role scope community does not exist.")
+            extra_scope_type = ScopeType.COMMUNITY
+            extra_scope_id = extra_comm.id
+        elif dept_obj is not None:
+            extra_comm = dept_obj
+            extra_scope_type = ScopeType.COMMUNITY
+            extra_scope_id = dept_obj.id
+        else:
+            extra_scope_type = ScopeType.GLOBAL
+            extra_scope_id = None
+
+        role_err = validate_role_assignment_for_actor(
+            actor=actor,
+            role=extra_role,
+            scope_type=extra_scope_type,
+            comm=extra_comm,
+            scope_id=extra_scope_id,
+            target_department_id=dept_obj.id if dept_obj is not None else None,
+        )
+        if role_err:
+            raise AccountProvisionError(role_err[0], role_err[1])
+
     # 10. Validate optional avatar URL/data URI
     try:
         avatar_url, validated_avatar = validate_image_url(
@@ -446,6 +520,13 @@ def provision_single_account(
                 role_slug=assigned_role_slug or "student",
                 department=dept_obj,
             )
+            if extra_role is not None:
+                UserRole.objects.get_or_create(
+                    user=user,
+                    role=extra_role,
+                    scope_type=extra_scope_type,
+                    scope_id=extra_scope_id,
+                )
 
             linked_count = EventCollaborator.objects.filter(
                 email__iexact=user.email,

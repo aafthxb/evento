@@ -9,7 +9,9 @@ from ninja import Router
 from ninja_jwt.authentication import JWTAuth
 
 from config.permissions import (
+    ADMIN_ROLE_SLUGS,
     ALL_PERMISSIONS,
+    _is_principal,
     _resolve_role_permissions,
     _resolve_user_department_community_id,
     can_manage_roles_in_scope,
@@ -21,6 +23,7 @@ from config.permissions import (
     is_admin,
     require_role_management,
     require_user_directory_access,
+    validate_role_assignment_for_actor,
 )
 from core.models import Community, CommunityKind, Profile, Role, ScopeType, UserRole
 from core.schemas import (
@@ -65,26 +68,23 @@ def _serialize_role(role: Role) -> RoleOut:
 
 
 @router.get("/", response=list[RoleOut], auth=JWTAuth())
-@require_role_management
+@require_user_directory_access
 def list_roles(request):
     return [_serialize_role(r) for r in Role.objects.all().order_by("-rank", "is_custom", "name")]
 
 
 @router.get("/permissions", response=list[str], auth=JWTAuth())
-@require_role_management
+@require_user_directory_access
 def list_permissions(request):
-    actor: Profile = request.auth
-    if is_admin(actor):
-        return sorted(ALL_PERMISSIONS)
-    return sorted(get_actor_grantable_permissions(actor))
+    return sorted(ALL_PERMISSIONS)
 
 
 @router.post("/", response={201: RoleOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=JWTAuth())
 @require_role_management
 def create_role(request, payload: RoleCreateIn):
     actor: Profile = request.auth
-    if not is_admin(actor) and not get_role_management_scope(actor)["is_global"]:
-        return 403, {"detail": "Only Principal or Admin can create or edit role definitions."}
+    if not is_admin(actor):
+        return 403, {"detail": "Only Admin can create, edit, or delete roles."}
 
     name = payload.name.strip()
     slug = slugify(payload.slug or name).replace("-", "_").strip("_")
@@ -94,18 +94,6 @@ def create_role(request, payload: RoleCreateIn):
         return 409, {"detail": "A role with this name or slug already exists."}
 
     perms = _normalize_permissions(payload.permissions_json)
-    if not is_admin(actor):
-        actor_rank = get_user_max_role_rank(actor)
-        if payload.rank >= actor_rank:
-            return 403, {
-                "detail": f"You can only create roles with a rank strictly below your rank ({actor_rank})."
-            }
-        disallowed = _enabled_permissions(perms) - get_actor_grantable_permissions(actor)
-        if disallowed:
-            return 403, {
-                "detail": f"Cannot grant permissions you do not possess: {', '.join(sorted(disallowed))}."
-            }
-
     role = Role.objects.create(
         name=name,
         slug=slug,
@@ -268,31 +256,16 @@ def _validate_target_role_and_scope(
     scope_type: str,
     comm: Community | None,
     scope_id: UUID | None,
+    target_user: Profile | None = None,
 ) -> tuple[int, str] | None:
-    if not is_admin(actor):
-        scope = get_role_management_scope(actor)
-        if not can_manage_roles_in_scope(actor, scope_type, scope_id):
-            return 403, "You do not have permission to assign roles in this scope."
-        if not scope["is_global"] and role.slug != "teacher":
-            return 403, "HODs can only assign the Teacher role for their own department."
-        comm_scope = scope_id if scope_type == ScopeType.COMMUNITY else None
-        actor_rank = get_user_max_role_rank(actor, community_id=comm_scope)
-        if role.rank >= actor_rank:
-            return 403, f"You can only assign roles with a rank strictly below your rank ({actor_rank})."
-        target_perms = _resolve_role_permissions(role)
-        actor_perms = get_actor_grantable_permissions(actor, community_id=comm_scope)
-        disallowed = target_perms - actor_perms
-        if disallowed:
-            return 403, f"Cannot assign a role containing permissions you do not possess: {', '.join(sorted(disallowed))}."
-
-    # Club Lead is strictly valid for club communities only (all actors).
-    if role.slug == "community_lead" and (
-        scope_type != ScopeType.COMMUNITY
-        or comm is None
-        or comm.kind != CommunityKind.CLUB
-    ):
-        return 400, "Club Lead role can only be assigned to club communities."
-    return None
+    return validate_role_assignment_for_actor(
+        actor=actor,
+        role=role,
+        scope_type=scope_type,
+        comm=comm,
+        scope_id=scope_id,
+        target_user=target_user,
+    )
 
 
 def _validate_target_user_for_role(
@@ -305,28 +278,30 @@ def _validate_target_user_for_role(
         if is_admin(user):
             return 403, "You cannot modify roles for an Admin."
         scope = get_role_management_scope(actor)
-        if not scope["is_global"] and scope_type == ScopeType.COMMUNITY:
+        if not scope["is_global"]:
+            allowed_dept_ids = set(scope["community_ids"])
             target_dept_id = _resolve_user_department_community_id(user)
-            if target_dept_id is not None and target_dept_id != scope_id:
-                return 403, "HODs can only assign the Teacher role to users in their own department."
+            if target_dept_id is None or target_dept_id not in allowed_dept_ids:
+                return 403, "HODs can only manage roles for users in their own department."
     return None
 
 
 def _validate_revoke_permission(actor: Profile, assignment: UserRole) -> tuple[int, str] | None:
     if is_admin(actor):
         return None
-    if is_admin(assignment.user):
-        return 403, "You cannot remove roles from an Admin."
-    scope = get_role_management_scope(actor)
-    if not can_manage_roles_in_scope(actor, assignment.scope_type, assignment.scope_id):
-        return 403, "You do not have permission to remove role assignments in this scope."
-    if not scope["is_global"] and assignment.role.slug != "teacher":
-        return 403, "HODs can only remove the Teacher role within their own department."
-    comm_scope = assignment.scope_id if assignment.scope_type == ScopeType.COMMUNITY else None
-    actor_rank = get_user_max_role_rank(actor, community_id=comm_scope)
-    if assignment.role.rank >= actor_rank:
-        return 403, f"You can only remove roles with a rank strictly below your rank ({actor_rank})."
-    return None
+    comm = (
+        Community.objects.filter(id=assignment.scope_id).first()
+        if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id
+        else None
+    )
+    return validate_role_assignment_for_actor(
+        actor=actor,
+        role=assignment.role,
+        scope_type=assignment.scope_type,
+        comm=comm,
+        scope_id=assignment.scope_id,
+        target_user=assignment.user,
+    )
 
 
 def _apply_role_change(
@@ -941,29 +916,11 @@ def revoke_user_role(request, assignment_id: UUID):
 @require_role_management
 def update_role(request, role_id: UUID, payload: RoleUpdateIn):
     actor: Profile = request.auth
-    if not is_admin(actor) and not get_role_management_scope(actor)["is_global"]:
-        return 403, {"detail": "Only Principal or Admin can create or edit role definitions."}
+    if not is_admin(actor):
+        return 403, {"detail": "Only Admin can create, edit, or delete roles."}
 
     role = get_object_or_404(Role, id=role_id)
     data = payload.model_dump(exclude_unset=True)
-
-    if not is_admin(actor):
-        actor_rank = get_user_max_role_rank(actor)
-        if role.rank >= actor_rank:
-            return 403, {
-                "detail": f"You can only edit roles with a rank strictly below your rank ({actor_rank})."
-            }
-        if "rank" in data and data["rank"] is not None and data["rank"] >= actor_rank:
-            return 403, {
-                "detail": f"Role rank must be strictly below your rank ({actor_rank})."
-            }
-        if "permissions_json" in data and data["permissions_json"] is not None:
-            normalized_check = _normalize_permissions(data["permissions_json"])
-            disallowed = _enabled_permissions(normalized_check) - get_actor_grantable_permissions(actor)
-            if disallowed:
-                return 403, {
-                    "detail": f"Cannot grant permissions you do not possess: {', '.join(sorted(disallowed))}."
-                }
 
     if "name" in data and data["name"] is not None:
         new_name = data["name"].strip()
@@ -1001,12 +958,10 @@ def update_role(request, role_id: UUID, payload: RoleUpdateIn):
 @require_role_management
 def delete_role(request, role_id: UUID):
     actor: Profile = request.auth
-    if not is_admin(actor) and not get_role_management_scope(actor)["is_global"]:
-        return 403, {"detail": "Only Principal or Admin can create or edit role definitions."}
+    if not is_admin(actor):
+        return 403, {"detail": "Only Admin can create, edit, or delete roles."}
 
     role = get_object_or_404(Role, id=role_id)
-    if not is_admin(actor) and role.rank >= get_user_max_role_rank(actor):
-        return 403, {"detail": "You can only delete roles strictly below your own rank."}
     if not role.is_custom:
         return 400, {"detail": "Built-in roles cannot be deleted."}
     role_name = role.name

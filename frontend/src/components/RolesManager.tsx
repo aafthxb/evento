@@ -46,6 +46,7 @@ import {
   canManageRoles,
   canViewUserDirectory,
   isAdmin,
+  isPrincipal,
 } from "@/lib/permissions";
 import { useCommunitiesDirectory } from "@/lib/useCommunitiesDirectory";
 
@@ -72,23 +73,41 @@ const FALLBACK_PERMISSIONS = [
   "report.create",
   "roles.manage",
   "ticket.customize",
+  "users.view_all",
+  "users.view_department",
 ];
 
 const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "accounts.create": "Create user accounts and bulk import users",
-  "accounts.edit": "Edit other users' profile details",
   "accounts.delete": "Delete user accounts",
+  "accounts.edit": "Edit other users' profile details",
+  "attendance.scan": "Scan attendee QR codes for attendance",
+  "attendance.view_all_past": "View all past event attendance records",
+  "certificate.manage": "Manage and issue event certificates",
+  "communities.manage": "Manage campus departments and clubs",
+  "event.approve_community": "Approve or reject community events",
+  "event.create_community": "Create community events",
+  "event.create_proposal": "Create event proposals",
+  "event.delete": "Delete events",
+  "event.edit": "Edit event details",
+  "event.manage_collaborators": "Manage event collaborators",
+  "event.publish_direct": "Publish events directly without approval",
   "event.view_manage": "Read-only access to event management & settings pages",
   "logs.view": "View system audit logs",
+  "od_letter.generate": "Generate on-duty (OD) letters",
+  "payment.verify": "Verify event payments",
+  "registration.approve": "Approve event registrations",
+  "report.create": "Create post-event reports",
+  "roles.manage": "Manage RBAC roles and role assignments",
+  "ticket.customize": "Customize event ticket templates",
+  "users.view_all": "View all users across campus (read-only)",
+  "users.view_department": "View users in own department (read-only)",
 };
 
+const ADMIN_ROLE_SLUGS = new Set(["admin", "super_admin"]);
 const GLOBAL_DEFAULT_ROLE_SLUGS = new Set(["admin", "super_admin", "principal"]);
-const DEPARTMENT_SCOPED_ROLE_SLUGS = new Set([
-  "student",
-  "teacher",
-  "hod",
-  "community_coordinator",
-]);
+const DEPARTMENT_SCOPED_ROLE_SLUGS = new Set(["student", "teacher", "hod"]);
+const COMMUNITY_SCOPED_ROLE_SLUGS = new Set(["community_coordinator"]);
 
 function compactIdentifier(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -274,7 +293,7 @@ export function RolesManager() {
   const hasCommunityAccess = canManageCommunities(user);
 
   const { communities } = useCommunitiesDirectory({
-    enabled: !authLoading && Boolean(user) && canManageRolesPerm,
+    enabled: !authLoading && Boolean(user) && hasRoleAccess,
   });
 
   const [roles, setRoles] = useState<Role[]>([]);
@@ -333,6 +352,8 @@ export function RolesManager() {
   const selectAllRef = useRef<HTMLInputElement | null>(null);
 
   const isAdminUser = isAdmin(user);
+  const isPrincipalUser = isPrincipal(user);
+  const canEditRoles = isAdminUser;
   const canEditAccountProfiles = canEditAccounts(user);
   const canDeleteAccountUsers = canDeleteAccounts(user);
   const viewerIsSuperuser = Boolean(user?.is_superuser);
@@ -348,15 +369,32 @@ export function RolesManager() {
     [user?.manageable_role_community_ids]
   );
   const maxAssignableRank = isAdminUser ? 100 : Math.max(1, actorMaxRank - 1);
+  const actorPermSet = useMemo(
+    () => new Set(user?.permissions ?? []),
+    [user?.permissions]
+  );
 
-  const canManageTargetRole = (role: Role) =>
-    isAdminUser || (!isHodOnly && role.rank < actorMaxRank);
-  const assignableRoles = roles.filter((r) =>
-    isAdminUser
-      ? true
-      : isHodOnly
-        ? r.slug === "teacher"
-        : r.rank < actorMaxRank
+  const hasOnlyActorPerms = useCallback(
+    (role: Role) => {
+      const entries = Object.entries(role.permissions_json || {});
+      return entries.every(([perm, enabled]) => !enabled || actorPermSet.has(perm));
+    },
+    [actorPermSet]
+  );
+
+  const canManageTargetRole = () => canEditRoles;
+  const assignableRoles = useMemo(
+    () =>
+      roles.filter((r) => {
+        if (isAdminUser) return true;
+        if (ADMIN_ROLE_SLUGS.has(r.slug)) return false;
+        if (!hasOnlyActorPerms(r)) return false;
+        if (isPrincipalUser) {
+          return r.rank <= actorMaxRank;
+        }
+        return r.rank < actorMaxRank;
+      }),
+    [roles, isAdminUser, isPrincipalUser, actorMaxRank, hasOnlyActorPerms]
   );
   const selectedAssignRole = useMemo(
     () => roles.find((r) => r.id === assignRoleId) ?? null,
@@ -366,28 +404,35 @@ export function RolesManager() {
   const isAssigningDeptRole = Boolean(
     selectedAssignRole && DEPARTMENT_SCOPED_ROLE_SLUGS.has(selectedAssignRole.slug)
   );
+  const isAssigningCommunityRole = Boolean(
+    selectedAssignRole && COMMUNITY_SCOPED_ROLE_SLUGS.has(selectedAssignRole.slug)
+  );
   const isAssigningGlobalRole = Boolean(
     selectedAssignRole && GLOBAL_DEFAULT_ROLE_SLUGS.has(selectedAssignRole.slug)
   );
   const showAssignScopeDropdown =
-    !isAssigningGlobalRole && !isAssigningClubLead && !isAssigningDeptRole;
+    !isAssigningGlobalRole &&
+    !isAssigningClubLead &&
+    !isAssigningDeptRole &&
+    !isAssigningCommunityRole;
   const effectiveAssignScopeType: "global" | "community" = isAssigningGlobalRole
     ? "global"
-    : isAssigningClubLead || isAssigningDeptRole
+    : isAssigningClubLead || isAssigningDeptRole || isAssigningCommunityRole
       ? "community"
       : assignScopeType;
   const grantablePermissions = isAdminUser
     ? availablePermissions
-    : availablePermissions.filter((p) => Boolean(user?.permissions.includes(p)));
+    : availablePermissions.filter((p) => actorPermSet.has(p));
   const baseAssignCommunities = useMemo(
     () =>
       canManageRolesGlobally
         ? communities
-        : communities.filter((c) =>
-            manageableCommunityIds.size > 0
+        : communities.filter((c) => {
+            if (c.kind === "club") return true;
+            return manageableCommunityIds.size > 0
               ? manageableCommunityIds.has(c.id)
-              : user?.department_id === c.id
-          ),
+              : user?.department_id === c.id;
+          }),
     [canManageRolesGlobally, communities, manageableCommunityIds, user?.department_id]
   );
   const scopedAssignCommunities = useMemo(
@@ -407,25 +452,77 @@ export function RolesManager() {
     () => scopedAssignCommunities.filter((c) => c.kind === "club"),
     [scopedAssignCommunities]
   );
+  const isDeptSelectLocked =
+    !canManageRolesGlobally && isAssigningDeptRole && assignDeptCommunities.length === 1;
+
+  const isCampusWideUserDirectory =
+    isAdminUser || canManageRolesGlobally || viewsAllUsers;
+  const scopedDepartmentLabel = useMemo(() => {
+    if (isCampusWideUserDirectory) return "All Departments";
+    const idCandidates = new Set([
+      ...(user?.manageable_role_community_ids ?? []),
+      ...(user?.account_creation_department_ids ?? []),
+    ]);
+    const names = communities
+      .filter((c) => c.kind === "department" && idCandidates.has(c.id))
+      .map((c) => c.name);
+    if (names.length > 0) return names.join(", ");
+    return user?.department_name?.trim() || "Assigned Department";
+  }, [
+    isCampusWideUserDirectory,
+    user?.manageable_role_community_ids,
+    user?.account_creation_department_ids,
+    user?.department_name,
+    communities,
+  ]);
+
+  const roleNamesByPermission = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    for (const perm of availablePermissions) {
+      map[perm] = [];
+    }
+    for (const role of roles) {
+      const perms = role.permissions_json || {};
+      for (const [perm, enabled] of Object.entries(perms)) {
+        if (!enabled) continue;
+        if (!map[perm]) map[perm] = [];
+        map[perm].push(role.name);
+      }
+    }
+    return map;
+  }, [availablePermissions, roles]);
 
   const canModifyAssignment = useCallback(
     (a: RoleAssignment) => {
       if (!canManageRolesPerm) return false;
       if (isAdminUser) return true;
+      if (isTargetAdmin(a)) return false;
       if (!isRowAssigned(a)) {
-        return !isTargetAdmin(a) && assignableRoles.length > 0;
+        return assignableRoles.length > 0;
       }
-      return isHodOnly
-        ? a.role_slug === "teacher" &&
-            a.scope_type === "community" &&
-            Boolean(a.scope_id && manageableCommunityIds.has(a.scope_id))
-        : (a.role_rank ?? 0) < actorMaxRank;
+      if (isPrincipalUser) {
+        return (a.role_rank ?? 0) <= actorMaxRank;
+      }
+      if (isHodOnly) {
+        if (a.scope_type !== "community") return false;
+        if ((a.role_rank ?? 0) >= actorMaxRank) return false;
+        if (a.scope_id) {
+          const matchedComm = communities.find((c) => c.id === a.scope_id);
+          if (matchedComm?.kind === "department" && !manageableCommunityIds.has(a.scope_id)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      return (a.role_rank ?? 0) < actorMaxRank;
     },
     [
       canManageRolesPerm,
       isAdminUser,
+      isPrincipalUser,
       isHodOnly,
       manageableCommunityIds,
+      communities,
       actorMaxRank,
       assignableRoles.length,
     ]
@@ -780,10 +877,8 @@ export function RolesManager() {
       setRoleError(null);
       try {
         const [roleList, permList, assignmentList] = await Promise.all([
-          canManageRolesPerm ? rolesApi.list() : Promise.resolve([] as Role[]),
-          canManageRolesPerm
-            ? rolesApi.listPermissions().catch(() => FALLBACK_PERMISSIONS)
-            : Promise.resolve(FALLBACK_PERMISSIONS),
+          rolesApi.list().catch(() => [] as Role[]),
+          rolesApi.listPermissions().catch(() => FALLBACK_PERMISSIONS),
           includeAssignments
             ? rolesApi.listAssignments().catch(() => [] as RoleAssignment[])
             : Promise.resolve(null),
@@ -818,7 +913,7 @@ export function RolesManager() {
         }
       }
     },
-    [pruneSelectedUserIds, canManageRolesPerm]
+    [pruneSelectedUserIds]
   );
 
   const syncAfterRoleMutation = useCallback(async () => {
@@ -1051,6 +1146,12 @@ export function RolesManager() {
       if (assignScopeType !== "community") {
         setAssignScopeType("community");
       }
+      if (isDeptSelectLocked && assignDeptCommunities[0]) {
+        if (assignCommunityId !== assignDeptCommunities[0].id) {
+          setAssignCommunityId(assignDeptCommunities[0].id);
+        }
+        return;
+      }
       if (
         assignCommunityId !== "" &&
         !assignDeptCommunities.some((c) => c.id === assignCommunityId)
@@ -1061,6 +1162,23 @@ export function RolesManager() {
             assignDeptCommunities
           ) ?? "";
         setAssignCommunityId(fallbackDeptId);
+      }
+      return;
+    }
+    if (isAssigningCommunityRole) {
+      if (assignScopeType !== "community") {
+        setAssignScopeType("community");
+      }
+      if (
+        assignCommunityId !== "" &&
+        !scopedAssignCommunities.some((c) => c.id === assignCommunityId)
+      ) {
+        const fallbackId =
+          resolveUserDepartmentCommunityId(
+            matchedAssignUser,
+            scopedAssignCommunities
+          ) ?? "";
+        setAssignCommunityId(fallbackId);
       }
       return;
     }
@@ -1085,6 +1203,8 @@ export function RolesManager() {
     isAssigningGlobalRole,
     isAssigningClubLead,
     isAssigningDeptRole,
+    isAssigningCommunityRole,
+    isDeptSelectLocked,
     assignScopeType,
     assignCommunityId,
     assignClubCommunities,
@@ -1623,7 +1743,7 @@ export function RolesManager() {
           </p>
         </div>
 
-        {canManageRolesPerm && !isHodOnly && (
+        {canEditRoles && (
           <button
             type="button"
             onClick={openCreateRoleModal}
@@ -1636,7 +1756,6 @@ export function RolesManager() {
       </header>
 
       <div className="flex flex-col gap-6">
-        {canManageRolesPerm && (
         <section className="glass-panel rounded-md overflow-hidden">
           <div className="px-5 py-3.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-headline text-headline-sm text-on-surface">
@@ -1654,7 +1773,12 @@ export function RolesManager() {
               <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
                 {roles.length} {roles.length === 1 ? "role" : "roles"}
               </span>
-              {assignableRoles.length > 0 && (
+              {!canEditRoles && (
+                <span className="px-2 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle font-label text-[11px] text-on-surface-secondary">
+                  Read-only
+                </span>
+              )}
+              {canManageRolesPerm && assignableRoles.length > 0 && (
                 <button
                   type="button"
                   onClick={() => openAssignRoleModal()}
@@ -1730,7 +1854,7 @@ export function RolesManager() {
                     const enabledCount = Object.values(role.permissions_json || {}).filter(
                       Boolean
                     ).length;
-                    const editable = canManageTargetRole(role);
+                    const editable = canManageTargetRole();
                     return (
                       <tr key={role.id}>
                         <td className="py-3 px-5">
@@ -1789,7 +1913,7 @@ export function RolesManager() {
                             </div>
                           ) : (
                             <span className="font-label text-label-sm text-on-surface-muted">
-                              Restricted
+                              Read-only
                             </span>
                           )}
                         </td>
@@ -1801,19 +1925,27 @@ export function RolesManager() {
             </div>
           )}
         </section>
-        )}
 
         <section className="glass-panel rounded-md overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="px-5 py-3.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <h2 className="font-headline text-headline-sm text-on-surface shrink-0">
+              <h2 className="font-headline text-headline-sm text-on-surface">
                 Users
               </h2>
+              <span
+                className={`px-2 py-0.5 rounded-sm border font-label text-[11px] shrink-0 ${
+                  isCampusWideUserDirectory
+                    ? "bg-surface-subtle border-border-subtle text-on-surface-secondary"
+                    : "bg-primary-container/60 border-primary/20 text-primary"
+                }`}
+              >
+                {isCampusWideUserDirectory
+                  ? "All Departments"
+                  : `Department: ${scopedDepartmentLabel}`}
+              </span>
               {!canManageRolesPerm && (
                 <span className="px-2 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle font-label text-[11px] text-on-surface-secondary shrink-0">
-                  {viewsAllUsers
-                    ? "All campus users (read-only)"
-                    : "Department users (read-only)"}
+                  Read-only
                 </span>
               )}
               {refreshingAssignments && (
@@ -2156,6 +2288,66 @@ export function RolesManager() {
             </div>
           )}
         </section>
+
+        {/* Complete Read-Only System Permissions Catalog */}
+        <section
+          aria-label="System permissions"
+          className="glass-panel rounded-md overflow-hidden"
+        >
+          <div className="px-5 py-3.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <h2 className="font-headline text-headline-sm text-on-surface">
+                System Permissions
+              </h2>
+              {!canEditRoles && (
+                <span className="px-2 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle font-label text-[11px] text-on-surface-secondary">
+                  Read-only
+                </span>
+              )}
+            </div>
+            <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
+              {availablePermissions.length}{" "}
+              {availablePermissions.length === 1 ? "permission" : "permissions"}
+            </span>
+          </div>
+
+          <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {availablePermissions.map((perm) => {
+              const grantingRoles = roleNamesByPermission[perm] ?? [];
+              return (
+                <div
+                  key={perm}
+                  className="p-3 rounded-md bg-surface/65 border border-border-subtle flex flex-col gap-1.5"
+                >
+                  <code className="font-mono text-[12px] font-medium text-on-surface break-all">
+                    {perm}
+                  </code>
+                  {PERMISSION_DESCRIPTIONS[perm] && (
+                    <p className="font-body text-[12px] text-on-surface-secondary leading-snug">
+                      {PERMISSION_DESCRIPTIONS[perm]}
+                    </p>
+                  )}
+                  {grantingRoles.length > 0 ? (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {grantingRoles.map((rName) => (
+                        <span
+                          key={`${perm}-${rName}`}
+                          className="px-1.5 py-0.5 rounded-sm bg-primary-container/60 border border-border-subtle font-label text-[10.5px] text-on-surface-secondary"
+                        >
+                          {rName}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="font-body text-[11px] text-on-surface-muted pt-0.5">
+                      Not enabled on any role
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </div>
 
       {/* Create / Edit Role Modal */}
@@ -2356,16 +2548,19 @@ export function RolesManager() {
               </label>
               <select
                 required
+                disabled={isDeptSelectLocked}
                 value={assignCommunityId}
                 onChange={(e) => {
                   setAssignCommunityOverridden(true);
                   setAssignCommunityId(e.target.value);
                 }}
-                className="h-10 px-3 rounded glass-input font-body text-body-sm"
+                className="h-10 px-3 rounded glass-input font-body text-body-sm disabled:opacity-75 disabled:cursor-not-allowed"
               >
                 {assignDeptCommunities.length > 0 ? (
                   <>
-                    <option value="">Select a department...</option>
+                    {!isDeptSelectLocked && (
+                      <option value="">Select a department...</option>
+                    )}
                     {assignDeptCommunities.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -2379,8 +2574,45 @@ export function RolesManager() {
                 )}
               </select>
               <p className="font-body text-[12px] text-on-surface-muted">
-                Defaults to the user&apos;s profile department when matched. You can change it above.
+                {isDeptSelectLocked
+                  ? "Locked to your department."
+                  : "Defaults to the user's profile department when matched. You can change it above."}
               </p>
+            </div>
+          ) : isAssigningCommunityRole ? (
+            <div className="flex flex-col gap-1">
+              <label className="font-label text-label-sm text-on-surface">
+                Department or Club
+              </label>
+              <select
+                required
+                value={assignCommunityId}
+                onChange={(e) => {
+                  setAssignCommunityOverridden(true);
+                  setAssignCommunityId(e.target.value);
+                }}
+                className="h-10 px-3 rounded glass-input font-body text-body-sm"
+              >
+                <option value="">Select a department or club...</option>
+                {assignDeptCommunities.length > 0 && (
+                  <optgroup label="Departments">
+                    {assignDeptCommunities.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {assignClubCommunities.length > 0 && (
+                  <optgroup label="Clubs">
+                    {assignClubCommunities.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
             </div>
           ) : showAssignScopeDropdown ? (
             <div

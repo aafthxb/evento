@@ -151,12 +151,12 @@ BUILTIN_ROLES: dict[str, dict] = {
     "hod": {
         "name": "HOD",
         "rank": 50,
-        "permissions": _EVENT_PERMISSIONS | {"users.view_department"},
+        "permissions": _EVENT_PERMISSIONS | {"users.view_department", "roles.manage"},
     },
     "principal": {
         "name": "Principal",
         "rank": 80,
-        "permissions": _EVENT_PERMISSIONS | {"users.view_all"},
+        "permissions": _EVENT_PERMISSIONS | {"users.view_all", "roles.manage"},
     },
     "admin": {
         "name": "Admin",
@@ -495,16 +495,25 @@ def get_role_management_scope(user) -> dict:
             "community_ids": set(),
         }
 
-    # Role management is strictly driven by the explicit `roles.manage` permission.
-    # Principal and HOD no longer hold it by default (read-only user directory only).
-    is_global = False
-    community_ids: set[UUID] = set()
+    is_global = _is_principal(user)
+    community_ids: set[UUID] = set(get_hod_department_ids(user))
 
     assignments = UserRole.objects.filter(user=user).select_related("role")
     for assignment in assignments:
         slug = assignment.role.slug
         if slug in ADMIN_ROLE_SLUGS and assignment.scope_type == ScopeType.GLOBAL:
             is_global = True
+            continue
+        if slug == "principal" and assignment.scope_type == ScopeType.GLOBAL:
+            is_global = True
+            continue
+        if slug == "hod":
+            if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
+                community_ids.add(assignment.scope_id)
+            else:
+                own_dept_id = _resolve_user_department_community_id(user)
+                if own_dept_id is not None:
+                    community_ids.add(own_dept_id)
             continue
         perms = _resolve_role_permissions(assignment.role)
         if "roles.manage" not in perms:
@@ -1238,7 +1247,7 @@ def get_account_provisioning_scope(user) -> dict:
         return {
             "can_create_accounts": True,
             "tier": "principal",
-            "allowed_roles": ["student", "teacher", "hod"],
+            "allowed_roles": ["student", "teacher", "hod", "principal"],
             "is_department_scoped": False,
             "department_ids": set(),
         }
@@ -1268,7 +1277,111 @@ def get_account_provisioning_scope(user) -> dict:
             "is_department_scoped": True,
             "department_ids": combined_dept_ids,
         }
-    return empty
+    return {
+        "can_create_accounts": False,
+        "tier": None,
+        "allowed_roles": [],
+        "is_department_scoped": False,
+        "department_ids": set(),
+    }
+
+
+def validate_role_assignment_for_actor(
+    actor,
+    role,
+    scope_type: str,
+    comm: Community | None,
+    scope_id: UUID | None,
+    target_user=None,
+    target_department_id: UUID | None = None,
+) -> tuple[int, str] | None:
+    """Validate whether `actor` may assign/revoke `role` in `(scope_type, scope_id)` for `target_user`.
+
+    Returns `None` when allowed, or `(http_status_code, error_detail)`.
+    """
+    # Club Lead is strictly valid for club communities only (all actors).
+    if role.slug == "community_lead" and (
+        scope_type != ScopeType.COMMUNITY
+        or comm is None
+        or comm.kind != CommunityKind.CLUB
+    ):
+        return 400, "Club Lead role can only be assigned to club communities."
+
+    if is_admin(actor):
+        return None
+
+    # Non-Admins can never assign Admin roles or modify Admin accounts.
+    if role.slug in ADMIN_ROLE_SLUGS:
+        return 403, "Only Admin can assign or remove Admin roles."
+    if target_user is not None and is_admin(target_user):
+        return 403, "You cannot modify roles for an Admin."
+
+    scope = get_role_management_scope(actor)
+    if not scope["can_manage_roles"]:
+        return 403, "You do not have permission to assign roles."
+
+    if scope["is_global"]:
+        comm_scope = scope_id if scope_type == ScopeType.COMMUNITY else None
+        actor_rank = get_user_max_role_rank(actor, community_id=comm_scope)
+        if _is_principal(actor):
+            if role.rank > actor_rank:
+                return 403, f"You can only assign roles equal to or below your rank ({actor_rank})."
+        else:
+            if role.rank >= actor_rank:
+                return 403, f"You can only assign roles with a rank strictly below your rank ({actor_rank})."
+        target_perms = _resolve_role_permissions(role)
+        actor_perms = get_actor_grantable_permissions(actor, community_id=comm_scope)
+        disallowed = target_perms - actor_perms
+        if disallowed:
+            return (
+                403,
+                f"Cannot assign a role containing permissions you do not possess: {', '.join(sorted(disallowed))}.",
+            )
+        return None
+
+    # Department-scoped manager (HOD or community-scoped roles.manage)
+    allowed_dept_ids = set(scope["community_ids"])
+    if scope_type != ScopeType.COMMUNITY or comm is None:
+        return 403, "HODs can only assign community-scoped roles within their own department."
+
+    if comm.kind == CommunityKind.DEPARTMENT:
+        if comm.id not in allowed_dept_ids:
+            return 403, "HODs can only assign roles within their own department."
+    elif comm.kind == CommunityKind.CLUB:
+        if role.slug not in {"community_lead", "community_coordinator"} and not role.is_custom:
+            return 403, f"The '{role.name}' role cannot be assigned to a club community by an HOD."
+    else:
+        return 403, "You do not have permission to assign roles in this scope."
+
+    resolved_target_dept_id = target_department_id
+    if target_user is not None:
+        resolved_target_dept_id = _resolve_user_department_community_id(target_user)
+        if resolved_target_dept_id is None or resolved_target_dept_id not in allowed_dept_ids:
+            return 403, "HODs can only manage roles for users in their own department."
+    elif resolved_target_dept_id is not None and resolved_target_dept_id not in allowed_dept_ids:
+        return 403, "HODs can only manage roles for users in their own department."
+
+    actor_rank = max(
+        (get_user_max_role_rank(actor, community_id=d) for d in allowed_dept_ids),
+        default=0,
+    )
+    if role.rank >= actor_rank:
+        return 403, f"You can only assign roles with a rank strictly below your rank ({actor_rank})."
+
+    perm_dept_id = (
+        resolved_target_dept_id
+        if resolved_target_dept_id in allowed_dept_ids
+        else (next(iter(allowed_dept_ids)) if allowed_dept_ids else None)
+    )
+    target_perms = _resolve_role_permissions(role)
+    actor_perms = get_actor_grantable_permissions(actor, community_id=perm_dept_id)
+    disallowed = target_perms - actor_perms
+    if disallowed:
+        return (
+            403,
+            f"Cannot assign a role containing permissions you do not possess: {', '.join(sorted(disallowed))}.",
+        )
+    return None
 
 
 def require_account_provisioning(func: Callable) -> Callable:

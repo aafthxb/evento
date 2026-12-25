@@ -105,6 +105,8 @@ export interface AccountCreatePayload {
   department?: string | null;
   year_of_study?: number | null;
   roll_number?: string | null;
+  role_id?: string | null;
+  role_scope_id?: string | null;
 }
 
 export interface AccountCreateResponse {
@@ -1982,6 +1984,7 @@ export const adminLogsApi = {
     action?: string;
     actor?: string;
     search?: string;
+    timeRange?: string;
   }): Promise<AuditLogListResponse> {
     const query = new URLSearchParams();
     if (params?.page) query.set("page", String(params.page));
@@ -1989,12 +1992,37 @@ export const adminLogsApi = {
     if (params?.action) query.set("action", params.action);
     if (params?.actor) query.set("actor", params.actor);
     if (params?.search) query.set("search", params.search);
+    if (params?.timeRange && params.timeRange !== "all") {
+      query.set("time_range", params.timeRange);
+    }
     const suffix = query.toString() ? `?${query.toString()}` : "";
     return apiRequest<AuditLogListResponse>(`/admin/logs${suffix}`, {
       method: "GET",
       auth: true,
       cache: "no-store",
     });
+  },
+
+  async exportLogs(params: {
+    format: "csv" | "json";
+    timeRange?: string;
+    action?: string;
+    actor?: string;
+    search?: string;
+  }): Promise<void> {
+    const query = new URLSearchParams();
+    query.set("format", params.format);
+    const normalizedRange = params.timeRange || "all";
+    query.set("time_range", normalizedRange);
+    if (params.action) query.set("action", params.action);
+    if (params.actor) query.set("actor", params.actor);
+    if (params.search) query.set("search", params.search);
+    const blob = await apiDownloadBlob(`/admin/logs/export?${query.toString()}`);
+    const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    triggerBlobDownload(
+      blob,
+      `evento-audit-logs-${normalizedRange}-${dateStamp}.${params.format}`
+    );
   },
 };
 

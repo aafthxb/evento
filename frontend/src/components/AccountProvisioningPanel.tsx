@@ -45,10 +45,12 @@ import {
   ApiError,
   accountsApi,
   communitiesApi,
+  rolesApi,
   triggerBlobDownload,
   type AccountCreateResponse,
   type BulkImportResponse,
   type Community,
+  type Role,
 } from "@/lib/api";
 import { emitDataSync, useDataSync } from "@/lib/dataSync";
 import { fileToDataUrl, prepareImageForUpload } from "@/lib/imageCompression";
@@ -57,6 +59,7 @@ import {
   getAccountCreationDepartmentIds,
   getCreatableAccountRoles,
   isAdmin,
+  isPrincipal,
 } from "@/lib/permissions";
 import {
   ALLOWED_IMAGE_FORMAT_LABEL,
@@ -115,12 +118,14 @@ export function AccountProvisioningPanel() {
 
   const hasAccess = canCreateAccounts(user);
   const isAdminUser = isAdmin(user);
+  const isPrincipalUser = isPrincipal(user);
   const allowedRoles = useMemo(() => getCreatableAccountRoles(user), [user]);
   const allowedDeptIds = useMemo(
     () => getAccountCreationDepartmentIds(user),
     [user]
   );
-  const isDepartmentScoped = allowedDeptIds.length > 0 && !isAdminUser && user?.base_role !== "principal";
+  const isDepartmentScoped =
+    allowedDeptIds.length > 0 && !isAdminUser && !isPrincipalUser;
 
   const allowedStaffDesignations = useMemo(
     () =>
@@ -132,6 +137,8 @@ export function AccountProvisioningPanel() {
   const [departments, setDepartments] = useState<DepartmentOption[]>([
     ...FALLBACK_DEPARTMENTS,
   ]);
+  const [clubs, setClubs] = useState<Community[]>([]);
+  const [availableRoles, setAvailableRoles] = useState<Role[]>([]);
 
   // Single account form state
   const [accountType, setAccountType] = useState<AccountType>("student");
@@ -146,6 +153,8 @@ export function AccountProvisioningPanel() {
   const [rollNumber, setRollNumber] = useState("");
   const [designation, setDesignation] = useState<StaffDesignation>("teacher");
   const [staffId, setStaffId] = useState("");
+  const [selectedExtraRoleId, setSelectedExtraRoleId] = useState("");
+  const [selectedExtraScopeId, setSelectedExtraScopeId] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -164,7 +173,7 @@ export function AccountProvisioningPanel() {
     [programLevel]
   );
 
-  // Load departments from API
+  // Load departments, clubs, and assignable roles from API
   useEffect(() => {
     let active = true;
     communitiesApi
@@ -177,10 +186,26 @@ export function AccountProvisioningPanel() {
       .catch(() => {
         // Retain fallback department list
       });
+    communitiesApi
+      .list({ kind: "club" })
+      .then((items: Community[]) => {
+        if (!active) return;
+        setClubs(items);
+      })
+      .catch(() => undefined);
+    if (hasAccess) {
+      rolesApi
+        .list()
+        .then((items: Role[]) => {
+          if (!active) return;
+          setAvailableRoles(items);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       active = false;
     };
-  }, []);
+  }, [hasAccess]);
 
   useDataSync("communities", () => {
     communitiesApi
@@ -238,6 +263,52 @@ export function AccountProvisioningPanel() {
       setDesignation(allowedStaffDesignations[0].value);
     }
   }, [allowedStaffDesignations, designation]);
+
+  const actorMaxRank = isAdminUser ? 100 : (user?.max_role_rank ?? 0);
+  const actorPermSet = useMemo(
+    () => new Set(user?.permissions ?? []),
+    [user?.permissions]
+  );
+  const impliedBaseRoleSlug = accountType === "student" ? "student" : designation;
+  const selectableExtraRoles = useMemo(
+    () =>
+      availableRoles.filter((r) => {
+        if (r.slug === "admin" || r.slug === "super_admin") return false;
+        if (r.slug === impliedBaseRoleSlug) return false;
+        if (isAdminUser) return true;
+        const hasOnlyPerms = Object.entries(r.permissions_json || {}).every(
+          ([perm, enabled]) => !enabled || actorPermSet.has(perm)
+        );
+        if (!hasOnlyPerms) return false;
+        if (isPrincipalUser) return r.rank <= actorMaxRank;
+        return r.rank < actorMaxRank;
+      }),
+    [availableRoles, impliedBaseRoleSlug, isAdminUser, isPrincipalUser, actorMaxRank, actorPermSet]
+  );
+  const selectedExtraRole = useMemo(
+    () => selectableExtraRoles.find((r) => r.id === selectedExtraRoleId) ?? null,
+    [selectableExtraRoles, selectedExtraRoleId]
+  );
+  const extraRoleNeedsClub = selectedExtraRole?.slug === "community_lead";
+  const extraRoleAllowsCommunity =
+    selectedExtraRole?.slug === "community_coordinator";
+
+  useEffect(() => {
+    if (selectedExtraRoleId && !selectedExtraRole) {
+      setSelectedExtraRoleId("");
+      setSelectedExtraScopeId("");
+    }
+  }, [selectedExtraRoleId, selectedExtraRole]);
+
+  useEffect(() => {
+    if (extraRoleNeedsClub) {
+      if (!clubs.some((c) => c.id === selectedExtraScopeId)) {
+        setSelectedExtraScopeId(clubs[0]?.id || "");
+      }
+    } else if (!extraRoleAllowsCommunity && selectedExtraScopeId) {
+      setSelectedExtraScopeId("");
+    }
+  }, [extraRoleNeedsClub, extraRoleAllowsCommunity, clubs, selectedExtraScopeId]);
 
   const sampleRows = useMemo(
     () =>
@@ -371,22 +442,39 @@ export function AccountProvisioningPanel() {
         return;
       }
 
-      const payload = buildAccountCreatePayload({
-        accountType,
-        fullName,
-        email,
-        phone,
-        password: hasCustomPassword ? password : undefined,
-        avatarUrl: photoPreview,
-        programLevel: accountType === "student" ? programLevel : null,
-        departmentId:
-          isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
-        department: isStaffPrincipal && !department ? null : department,
-        yearOfStudy: accountType === "student" ? yearOfStudy : null,
-        rollNumber: accountType === "student" ? rollNumber : null,
-        designation: accountType === "staff" ? designation : null,
-        staffId: accountType === "staff" ? staffId : null,
-      });
+      if (extraRoleNeedsClub && !selectedExtraScopeId) {
+        setError("Select a club community for the Club Lead role.");
+        return;
+      }
+
+      const payload = {
+        ...buildAccountCreatePayload({
+          accountType,
+          fullName,
+          email,
+          phone,
+          password: hasCustomPassword ? password : undefined,
+          avatarUrl: photoPreview,
+          programLevel: accountType === "student" ? programLevel : null,
+          departmentId:
+            isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
+          department: isStaffPrincipal && !department ? null : department,
+          yearOfStudy: accountType === "student" ? yearOfStudy : null,
+          rollNumber: accountType === "student" ? rollNumber : null,
+          designation: accountType === "staff" ? designation : null,
+          staffId: accountType === "staff" ? staffId : null,
+        }),
+        ...(selectedExtraRoleId
+          ? {
+              role_id: selectedExtraRoleId,
+              role_scope_id:
+                (extraRoleNeedsClub || extraRoleAllowsCommunity) &&
+                selectedExtraScopeId
+                  ? selectedExtraScopeId
+                  : null,
+            }
+          : {}),
+      };
 
       const res = await accountsApi.create(payload);
       setCreatedResult(res);
@@ -421,6 +509,8 @@ export function AccountProvisioningPanel() {
       setRollNumber("");
       setStaffId("");
       setPhotoPreview(null);
+      setSelectedExtraRoleId("");
+      setSelectedExtraScopeId("");
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -800,6 +890,11 @@ export function AccountProvisioningPanel() {
                       </option>
                     ))}
                   </select>
+                  {isDepartmentLocked && (
+                    <span className="font-body text-[12px] text-on-surface-muted">
+                      Locked to your department.
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -883,7 +978,83 @@ export function AccountProvisioningPanel() {
                       </option>
                     ))}
                   </select>
+                  {isDepartmentLocked && (
+                    <span className="font-body text-[12px] text-on-surface-muted">
+                      Locked to your department.
+                    </span>
+                  )}
                 </div>
+              </div>
+            )}
+
+            {selectableExtraRoles.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="provision-extra-role"
+                    className="font-label text-label-md text-on-surface"
+                  >
+                    Additional Role{" "}
+                    <span className="text-on-surface-muted font-normal">(Optional)</span>
+                  </label>
+                  <select
+                    id="provision-extra-role"
+                    value={selectedExtraRoleId}
+                    onChange={(e) => setSelectedExtraRoleId(e.target.value)}
+                    className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  >
+                    <option value="">None (use default account role)</option>
+                    {selectableExtraRoles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} (Rank {r.rank})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {(extraRoleNeedsClub || extraRoleAllowsCommunity) && (
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      htmlFor="provision-extra-scope"
+                      className="font-label text-label-md text-on-surface"
+                    >
+                      {extraRoleNeedsClub ? (
+                        <>
+                          Club <span className="text-status-danger">*</span>
+                        </>
+                      ) : (
+                        <>
+                          Community Scope{" "}
+                          <span className="text-on-surface-muted font-normal">
+                            (Optional — defaults to department)
+                          </span>
+                        </>
+                      )}
+                    </label>
+                    <select
+                      id="provision-extra-scope"
+                      required={extraRoleNeedsClub}
+                      value={selectedExtraScopeId}
+                      onChange={(e) => setSelectedExtraScopeId(e.target.value)}
+                      className="h-11 px-3 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    >
+                      {!extraRoleNeedsClub && (
+                        <option value="">Account&apos;s Department</option>
+                      )}
+                      {clubs.length > 0 ? (
+                        clubs.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))
+                      ) : (
+                        <option value="" disabled>
+                          No clubs available
+                        </option>
+                      )}
+                    </select>
+                  </div>
+                )}
               </div>
             )}
 

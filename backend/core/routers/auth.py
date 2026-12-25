@@ -22,6 +22,7 @@ from config.permissions import (
     get_account_provisioning_scope,
     get_actor_grantable_permissions,
     get_effective_permissions,
+    get_hod_department_ids,
     get_role_management_scope,
     get_user_directory_scope,
     get_user_max_role_rank,
@@ -112,7 +113,12 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
     role_scope = get_role_management_scope(user)
     provisioning_scope = get_account_provisioning_scope(user)
     max_rank = get_user_max_role_rank(user)
-    effective_perms = get_effective_permissions(user, community_id=user.department_id)
+    effective_dept_id = user.department_id
+    if effective_dept_id is None:
+        hod_depts = get_hod_department_ids(user)
+        if len(hod_depts) == 1:
+            effective_dept_id = next(iter(hod_depts))
+    effective_perms = get_effective_permissions(user, community_id=effective_dept_id)
     if role_scope["can_manage_roles"]:
         effective_perms = effective_perms | {"roles.manage"}
         if role_scope["is_global"]:

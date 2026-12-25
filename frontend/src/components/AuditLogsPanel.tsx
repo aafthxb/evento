@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
+  Download,
   RefreshCw,
   ScrollText,
   Search,
@@ -10,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 
+import { AdminModal } from "@/components/AdminModal";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
 import { PaginationBar } from "@/components/PaginationBar";
@@ -21,6 +23,59 @@ import {
   type AuditLogEntry,
 } from "@/lib/api";
 import { canViewAuditLogs } from "@/lib/permissions";
+
+const FALLBACK_AUDIT_ACTIONS: readonly string[] = [
+  "account.bulk_import",
+  "account.create",
+  "account.delete",
+  "collaborator.invite",
+  "collaborator.remove",
+  "community.create",
+  "community.delete",
+  "community.handover",
+  "community.update",
+  "event.approve",
+  "event.complete",
+  "event.create",
+  "event.delete",
+  "event.edit",
+  "event.publish",
+  "event.reject",
+  "event.submit",
+  "guest.add",
+  "guest.approve",
+  "guest.checkin",
+  "guest.reject",
+  "guest.remove",
+  "payment.reject",
+  "payment.verify",
+  "profile.admin_update",
+  "role.assign",
+  "role.create",
+  "role.delete",
+  "role.remove",
+  "role.update",
+  "role.update_assignment",
+  "template.update",
+];
+
+const TIME_RANGE_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: "", label: "All time" },
+  { value: "24h", label: "Last 24 hours" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "10d", label: "Last 10 days" },
+  { value: "30d", label: "Last 30 days" },
+  { value: "90d", label: "Last 90 days" },
+];
+
+const EXPORT_RANGE_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: "24h", label: "Last day (24 hours)" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "10d", label: "Last 10 days" },
+  { value: "30d", label: "Last 30 days" },
+  { value: "90d", label: "Last 90 days" },
+  { value: "all", label: "All time" },
+];
 
 function getActionBadgeClass(action: string): string {
   const lower = action.toLowerCase();
@@ -104,7 +159,9 @@ export function AuditLogsPanel() {
   const hasAccess = canViewAuditLogs(user);
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
-  const [availableActions, setAvailableActions] = useState<string[]>([]);
+  const [availableActions, setAvailableActions] = useState<string[]>([
+    ...FALLBACK_AUDIT_ACTIONS,
+  ]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [total, setTotal] = useState(0);
@@ -112,8 +169,14 @@ export function AuditLogsPanel() {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [actionFilter, setActionFilter] = useState("");
-  const [actorInput, setActorInput] = useState("");
-  const [debouncedActor, setDebouncedActor] = useState("");
+  const [timeRangeFilter, setTimeRangeFilter] = useState("");
+
+  // Export modal state
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportTimeRange, setExportTimeRange] = useState("10d");
+  const [exportFormat, setExportFormat] = useState<"csv" | "json">("csv");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -126,14 +189,6 @@ export function AuditLogsPanel() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedActor(actorInput.trim());
-      setPage(1);
-    }, 280);
-    return () => window.clearTimeout(timer);
-  }, [actorInput]);
-
   const loadLogs = useCallback(async () => {
     if (!getAccessToken() || !hasAccess) return;
     setLoading(true);
@@ -143,12 +198,16 @@ export function AuditLogsPanel() {
         page,
         pageSize,
         action: actionFilter || undefined,
-        actor: debouncedActor || undefined,
         search: debouncedSearch || undefined,
+        timeRange: timeRangeFilter || undefined,
       });
       setLogs(res.items);
       setTotal(res.total);
-      setAvailableActions(res.available_actions);
+      if (res.available_actions?.length) {
+        setAvailableActions(
+          Array.from(new Set([...FALLBACK_AUDIT_ACTIONS, ...res.available_actions])).sort()
+        );
+      }
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -158,7 +217,7 @@ export function AuditLogsPanel() {
     } finally {
       setLoading(false);
     }
-  }, [hasAccess, page, pageSize, actionFilter, debouncedActor, debouncedSearch]);
+  }, [hasAccess, page, pageSize, actionFilter, debouncedSearch, timeRangeFilter]);
 
   useEffect(() => {
     if (authLoading || !user || !hasAccess) return;
@@ -169,9 +228,37 @@ export function AuditLogsPanel() {
     setSearchInput("");
     setDebouncedSearch("");
     setActionFilter("");
-    setActorInput("");
-    setDebouncedActor("");
+    setTimeRangeFilter("");
     setPage(1);
+  };
+
+  const openExportModal = () => {
+    setExportError(null);
+    setExportTimeRange(timeRangeFilter || "10d");
+    setExportModalOpen(true);
+  };
+
+  const handleExportSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setExporting(true);
+    setExportError(null);
+    try {
+      await adminLogsApi.exportLogs({
+        format: exportFormat,
+        timeRange: exportTimeRange,
+        action: actionFilter || undefined,
+        search: debouncedSearch || undefined,
+      });
+      setExportModalOpen(false);
+    } catch (err) {
+      setExportError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not export audit logs. Please try again."
+      );
+    } finally {
+      setExporting(false);
+    }
   };
 
   if (authLoading) {
@@ -226,22 +313,32 @@ export function AuditLogsPanel() {
     );
   }
 
-  const hasFilters = Boolean(searchInput || actionFilter || actorInput);
+  const hasFilters = Boolean(searchInput || actionFilter || timeRangeFilter);
 
   return (
     <div className="flex flex-col gap-5 md:gap-6">
       <MobileHeader
         title="Audit Logs"
         rightAction={
-          <button
-            type="button"
-            onClick={() => void loadLogs()}
-            disabled={loading}
-            aria-label="Refresh audit logs"
-            className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0 disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={openExportModal}
+              aria-label="Export audit logs"
+              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadLogs()}
+              disabled={loading}
+              aria-label="Refresh audit logs"
+              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
+            </button>
+          </div>
         }
       />
 
@@ -255,15 +352,25 @@ export function AuditLogsPanel() {
             handovers, payments, check-ins, and template updates.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadLogs()}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface-secondary hover:text-primary hover:border-primary transition-colors disabled:opacity-60"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={openExportModal}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-primary hover:border-primary transition-colors"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>Export</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadLogs()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface-secondary hover:text-primary hover:border-primary transition-colors disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+        </div>
       </header>
 
       {/* Filter Toolbar */}
@@ -274,7 +381,7 @@ export function AuditLogsPanel() {
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className="relative md:col-span-5">
             <Search
-              className="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-4 h-4 stroke-[2] text-on-surface-secondary z-10 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -283,8 +390,22 @@ export function AuditLogsPanel() {
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search action, target, or actor..."
               aria-label="Search audit logs"
-              className="w-full h-10 pl-9 pr-3 rounded glass-input font-body text-body-sm"
+              className="w-full h-10 pl-9 pr-8 rounded glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted [&::-webkit-search-cancel-button]:hidden"
             />
+            {searchInput && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchInput("");
+                  setDebouncedSearch("");
+                  setPage(1);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 z-10 p-1 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-subtle/70 transition-colors"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <div className="md:col-span-3">
@@ -307,14 +428,21 @@ export function AuditLogsPanel() {
           </div>
 
           <div className="md:col-span-3">
-            <input
-              type="text"
-              value={actorInput}
-              onChange={(e) => setActorInput(e.target.value)}
-              placeholder="Filter by actor email/name"
-              aria-label="Filter by actor"
+            <select
+              value={timeRangeFilter}
+              onChange={(e) => {
+                setTimeRangeFilter(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by time range"
               className="w-full h-10 px-3 rounded glass-input font-body text-body-sm"
-            />
+            >
+              {TIME_RANGE_OPTIONS.map((opt) => (
+                <option key={opt.value || "all"} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="md:col-span-1 flex items-center justify-end">
@@ -502,6 +630,105 @@ export function AuditLogsPanel() {
           pageSizeOptions={[10, 25, 50, 100]}
         />
       </section>
+
+      <AdminModal
+        open={exportModalOpen}
+        title="Export Audit Logs"
+        subtitle="Download matching audit log entries for the selected time range."
+        closeLabel="Close export modal"
+        onClose={() => {
+          if (!exporting) setExportModalOpen(false);
+        }}
+      >
+        <form onSubmit={handleExportSubmit} className="flex flex-col gap-4">
+          {exportError && (
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+            >
+              {exportError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="export-time-range"
+                className="font-label text-label-sm text-on-surface"
+              >
+                Time Range
+              </label>
+              <select
+                id="export-time-range"
+                value={exportTimeRange}
+                onChange={(e) => setExportTimeRange(e.target.value)}
+                disabled={exporting}
+                className="h-10 px-3 rounded glass-input font-body text-body-sm"
+              >
+                {EXPORT_RANGE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="export-format"
+                className="font-label text-label-sm text-on-surface"
+              >
+                File Format
+              </label>
+              <select
+                id="export-format"
+                value={exportFormat}
+                onChange={(e) => setExportFormat(e.target.value as "csv" | "json")}
+                disabled={exporting}
+                className="h-10 px-3 rounded glass-input font-body text-body-sm"
+              >
+                <option value="csv">CSV (.csv)</option>
+                <option value="json">JSON (.json)</option>
+              </select>
+            </div>
+          </div>
+
+          {(actionFilter || debouncedSearch) && (
+            <div className="px-3 py-2 rounded glass-subtle border border-border-subtle font-body text-[12px] text-on-surface-secondary">
+              Current filters will be applied:
+              {actionFilter ? (
+                <span className="ml-1 font-mono text-on-surface">
+                  action={actionFilter}
+                </span>
+              ) : null}
+              {debouncedSearch ? (
+                <span className="ml-1 font-mono text-on-surface">
+                  search=&ldquo;{debouncedSearch}&rdquo;
+                </span>
+              ) : null}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => setExportModalOpen(false)}
+              className="px-4 py-2 rounded glass-input font-label text-label-sm text-on-surface-secondary disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={exporting}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm disabled:opacity-60"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{exporting ? "Exporting..." : "Download Export"}</span>
+            </button>
+          </div>
+        </form>
+      </AdminModal>
     </div>
   );
 }

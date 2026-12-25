@@ -294,6 +294,8 @@ class AccountCreateIn(Schema):
     department: str | None = None
     year_of_study: int | None = Field(default=None, ge=1, le=4)
     roll_number: str | None = Field(default=None, max_length=40)
+    role_id: UUID | None = None
+    role_scope_id: UUID | None = None
 
     @field_validator("full_name", "phone")
     @classmethod

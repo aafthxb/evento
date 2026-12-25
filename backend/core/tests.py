@@ -1572,16 +1572,10 @@ class EventoBackendTests(TestCase):
         self.assertEqual(principal_role.rank, 80)
         self.assertEqual(admin_role.rank, 100)
 
-        # Principal/HOD no longer hold roles.manage by default (read-only user directory).
-        # Admin may still delegate it explicitly; exercise the rank/scope guard rails that way.
-        self.assertFalse(principal_role.permissions_json.get("roles.manage"))
-        self.assertFalse(hod_role.permissions_json.get("roles.manage"))
-        for delegated_role in (hod_role, principal_role):
-            delegated_role.permissions_json = {
-                **(delegated_role.permissions_json or {}),
-                "roles.manage": True,
-            }
-            delegated_role.save(update_fields=["permissions_json"])
+        # Principal & HOD hold roles.manage by default so they can assign existing roles
+        # within their hierarchy, while role definition CRUD remains strictly Admin-only.
+        self.assertTrue(principal_role.permissions_json.get("roles.manage"))
+        self.assertTrue(hod_role.permissions_json.get("roles.manage"))
 
         principal = Profile.objects.create_user(
             email="principal.rbac@example.com",
@@ -1620,7 +1614,7 @@ class EventoBackendTests(TestCase):
         self.assertFalse(stu_me["can_manage_roles"])
         self.assertEqual(stu_me["max_role_rank"], 10)
 
-        # 2. Non-admin without roles.manage gets 403 on role-management endpoints
+        # 2. Non-admin without directory/role-management access gets 403 on role endpoints
         for token in (stu_token, teacher_token):
             self.assertEqual(
                 self.client.get("/api/roles/permissions", HTTP_AUTHORIZATION=f"Bearer {token}").status_code,
@@ -1636,13 +1630,40 @@ class EventoBackendTests(TestCase):
                 403,
             )
 
-        # 3. HOD (rank 50, BCA-scoped) can assign & remove ONLY Teacher (30) in BCA
+        # 3. HOD (rank 50, BCA-scoped) can assign & remove existing roles BELOW HOD rank
+        #    (Teacher, Teacher-in-Charge, Student, Club Lead) for users in BCA
+        coord_role = Role.objects.get(slug="community_coordinator")
+        bca_faculty = Profile.objects.create_user(
+            email="bca.faculty.rbac@example.com",
+            password="StrongPassword123!",
+            full_name="BCA Faculty RBAC",
+            base_role=BaseRole.TEACHER,
+            department=self.bca,
+        )
+        # HOD cannot assign roles to a user with no department (self.teacher has department=None)
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/assignments",
+                data=json.dumps(
+                    {
+                        "role_id": str(teacher_role.id),
+                        "user_email": self.teacher.email,
+                        "scope_type": "community",
+                        "scope_id": str(self.bca.id),
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            ).status_code,
+            403,
+        )
+
         assign_res = self.client.post(
             "/api/roles/assignments",
             data=json.dumps(
                 {
                     "role_id": str(teacher_role.id),
-                    "user_email": self.teacher.email,
+                    "user_email": bca_faculty.email,
                     "scope_type": "community",
                     "scope_id": str(self.bca.id),
                 }
@@ -1660,25 +1681,53 @@ class EventoBackendTests(TestCase):
         )
         self.assertEqual(del_res.status_code, 200, del_res.content)
 
-        # HOD cannot assign Lead, Student, HOD, Admin, global scope, another dept, or user from another dept
-        for non_teacher_role in (lead_role, student_role):
+        # HOD can assign Teacher-in-Charge (40) & Student (10) in BCA, and Club Lead (20) on a club for BCA user
+        for dept_role in (coord_role, student_role):
+            ok_dept = self.client.post(
+                "/api/roles/assignments",
+                data=json.dumps(
+                    {
+                        "role_id": str(dept_role.id),
+                        "user_email": bca_faculty.email,
+                        "scope_type": "community",
+                        "scope_id": str(self.bca.id),
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            )
+            self.assertEqual(ok_dept.status_code, 201, f"HOD->{dept_role.slug}: {ok_dept.content}")
             self.assertEqual(
-                self.client.post(
-                    "/api/roles/assignments",
-                    data=json.dumps(
-                        {
-                            "role_id": str(non_teacher_role.id),
-                            "user_email": self.teacher.email,
-                            "scope_type": "community",
-                            "scope_id": str(self.bca.id),
-                        }
-                    ),
-                    content_type="application/json",
+                self.client.delete(
+                    f"/api/roles/assignments/{ok_dept.json()['id']}",
                     HTTP_AUTHORIZATION=f"Bearer {hod_token}",
                 ).status_code,
-                403,
+                200,
             )
 
+        lead_ok = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(lead_role.id),
+                    "user_email": self.student_a.email,
+                    "scope_type": "community",
+                    "scope_id": str(self.mulearn.id),
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(lead_ok.status_code, 201, lead_ok.content)
+        self.assertEqual(
+            self.client.delete(
+                f"/api/roles/assignments/{lead_ok.json()['id']}",
+                HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+            ).status_code,
+            200,
+        )
+
+        # HOD cannot assign roles to users in another department
         self.assertEqual(
             self.client.post(
                 "/api/roles/assignments",
@@ -1696,7 +1745,7 @@ class EventoBackendTests(TestCase):
             403,
         )
 
-        # 4. HOD gets 403 removing Principal (80), assigning HOD (50) / Admin (100), global scope, or another dept
+        # 4. HOD gets 403 removing Principal (80), assigning HOD (50) / Principal (80) / Admin (100), global scope, or another dept
         self.assertEqual(
             self.client.delete(
                 f"/api/roles/assignments/{principal_assignment.id}",
@@ -1710,6 +1759,11 @@ class EventoBackendTests(TestCase):
                 "user_email": self.teacher.email,
                 "scope_type": "community",
                 "scope_id": str(self.bca.id),
+            },
+            {
+                "role_id": str(principal_role.id),
+                "user_email": self.teacher.email,
+                "scope_type": "global",
             },
             {
                 "role_id": str(admin_role.id),
@@ -1754,33 +1808,28 @@ class EventoBackendTests(TestCase):
             403,
         )
 
-        # HOD cannot create a role at rank >= 50 or grant communities.manage
+        # HOD cannot create, edit, or delete any role definition
         self.assertEqual(
             self.client.post(
                 "/api/roles/",
-                data=json.dumps({"name": "Fake HOD", "rank": 50, "permissions_json": {}}),
+                data=json.dumps({"name": "Fake HOD", "rank": 25, "permissions_json": {}}),
                 content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {hod_token}",
             ).status_code,
             403,
         )
         self.assertEqual(
-            self.client.post(
-                "/api/roles/",
-                data=json.dumps(
-                    {
-                        "name": "Comm Manager",
-                        "rank": 25,
-                        "permissions_json": {"communities.manage": True},
-                    }
-                ),
+            self.client.patch(
+                f"/api/roles/{teacher_role.id}",
+                data=json.dumps({"name": "Hacked Teacher"}),
                 content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {hod_token}",
             ).status_code,
             403,
         )
 
-        # 5. Principal (80, campus-wide) can manage roles below 80 across departments, not >= 80 or Super Admin
+        # 5. Principal (80, campus-wide) can assign existing roles <= 80 (including Principal),
+        #    cannot assign Admin (100), cannot touch Admin accounts, and cannot create/edit/delete roles.
         p_assign = self.client.post(
             "/api/roles/assignments",
             data=json.dumps(
@@ -1802,10 +1851,45 @@ class EventoBackendTests(TestCase):
             ).status_code,
             200,
         )
+        p_assign_principal = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(principal_role.id),
+                    "user_email": self.teacher.email,
+                    "scope_type": "global",
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+        )
+        self.assertEqual(p_assign_principal.status_code, 201, p_assign_principal.content)
+        self.assertEqual(
+            self.client.delete(
+                f"/api/roles/assignments/{p_assign_principal.json()['id']}",
+                HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/assignments",
+                data=json.dumps(
+                    {
+                        "role_id": str(admin_role.id),
+                        "user_email": self.teacher.email,
+                        "scope_type": "global",
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {principal_token}",
+            ).status_code,
+            403,
+        )
         self.assertEqual(
             self.client.post(
                 "/api/roles/",
-                data=json.dumps({"name": "Vice Principal", "rank": 80, "permissions_json": {}}),
+                data=json.dumps({"name": "Vice Principal", "rank": 60, "permissions_json": {}}),
                 content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {principal_token}",
             ).status_code,
@@ -1824,7 +1908,7 @@ class EventoBackendTests(TestCase):
             403,
         )
 
-        # 6. Super Admin bypasses rank and scope limits
+        # 6. Admin can create, edit, and delete custom roles and bypasses rank/scope limits
         ok_super_role = self.client.post(
             "/api/roles/",
             data=json.dumps(
@@ -1838,6 +1922,42 @@ class EventoBackendTests(TestCase):
             HTTP_AUTHORIZATION=f"Bearer {admin_token}",
         )
         self.assertEqual(ok_super_role.status_code, 201, ok_super_role.content)
+        custom_role_id = ok_super_role.json()["id"]
+        # Principal and HOD both get 403 editing or deleting the custom role
+        for tok in (principal_token, hod_token):
+            self.assertEqual(
+                self.client.patch(
+                    f"/api/roles/{custom_role_id}",
+                    data=json.dumps({"name": "Blocked Rename"}),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Bearer {tok}",
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.delete(
+                    f"/api/roles/{custom_role_id}",
+                    HTTP_AUTHORIZATION=f"Bearer {tok}",
+                ).status_code,
+                403,
+            )
+        # Admin can edit and delete the custom role
+        self.assertEqual(
+            self.client.patch(
+                f"/api/roles/{custom_role_id}",
+                data=json.dumps({"name": "Updated Campus Director"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/roles/{custom_role_id}",
+                HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+            ).status_code,
+            200,
+        )
 
     def test_superuser_no_userrole_and_student_dept_name_draft_eligibility(self):
         # Superuser with base_role=student and ZERO UserRole rows sees ALL active communities
@@ -3344,6 +3464,117 @@ class EventoBackendTests(TestCase):
         ).json()
         self.assertTrue(len(filtered_search["items"]) >= 1)
 
+        # 4. available_actions includes all standard actions emitted across the backend
+        available = set(body["available_actions"])
+        for expected_action in (
+            "community.delete",
+            "role.update_assignment",
+            "account.create",
+            "account.bulk_import",
+            "account.delete",
+            "profile.admin_update",
+            "role.create",
+            "role.update",
+            "role.delete",
+            "event.publish",
+            "event.complete",
+            "event.reject",
+            "event.submit",
+            "guest.approve",
+            "guest.reject",
+            "payment.reject",
+        ):
+            self.assertIn(expected_action, available)
+
+        # 5. Time-range filtering and CSV/JSON export guarded by logs.view
+        old_entry = AuditLog.objects.create(
+            actor=self.admin,
+            action="event.edit",
+            target_type="event",
+            target_id="old-1",
+            target_label="Very Old Audit Event",
+            metadata={"old": True},
+        )
+        mid_entry = AuditLog.objects.create(
+            actor=self.admin,
+            action="event.edit",
+            target_type="event",
+            target_id="mid-1",
+            target_label="Five Day Audit Event",
+            metadata={"mid": True},
+        )
+        AuditLog.objects.filter(pk=old_entry.pk).update(created_at=now - timedelta(days=45))
+        AuditLog.objects.filter(pk=mid_entry.pk).update(created_at=now - timedelta(days=5))
+
+        res_24h = self.client.get(
+            "/api/admin/logs?time_range=24h&page_size=100",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        ).json()
+        labels_24h = {i["target_label"] for i in res_24h["items"]}
+        self.assertNotIn("Five Day Audit Event", labels_24h)
+        self.assertNotIn("Very Old Audit Event", labels_24h)
+
+        res_10d = self.client.get(
+            "/api/admin/logs?time_range=10d&page_size=100",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        ).json()
+        labels_10d = {i["target_label"] for i in res_10d["items"]}
+        self.assertIn("Five Day Audit Event", labels_10d)
+        self.assertNotIn("Very Old Audit Event", labels_10d)
+
+        res_bad_range = self.client.get(
+            "/api/admin/logs?time_range=invalid",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(res_bad_range.status_code, 400)
+
+        # Export permissions: 401 anon, 403 for non-Admin without logs.view
+        self.assertEqual(self.client.get("/api/admin/logs/export").status_code, 401)
+        for tok in (principal_token, hod_token, teacher_token, stu_token):
+            self.assertEqual(
+                self.client.get(
+                    "/api/admin/logs/export?format=csv&time_range=10d",
+                    HTTP_AUTHORIZATION=f"Bearer {tok}",
+                ).status_code,
+                403,
+            )
+
+        # CSV export filtered by time_range and action
+        csv_exp = self.client.get(
+            "/api/admin/logs/export?format=csv&time_range=10d&action=event.edit",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(csv_exp.status_code, 200)
+        self.assertEqual(csv_exp.headers.get("Cache-Control"), "private, no-store")
+        self.assertIn("text/csv", csv_exp.headers.get("Content-Type", ""))
+        self.assertIn("attachment;", csv_exp.headers.get("Content-Disposition", ""))
+        csv_text = csv_exp.content.decode("utf-8")
+        self.assertIn("Five Day Audit Event", csv_text)
+        self.assertNotIn("Very Old Audit Event", csv_text)
+
+        # JSON export filtered by time_range=24h
+        json_exp = self.client.get(
+            "/api/admin/logs/export?format=json&time_range=24h&action=event.edit",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(json_exp.status_code, 200)
+        self.assertEqual(json_exp.headers.get("Cache-Control"), "private, no-store")
+        self.assertIn("application/json", json_exp.headers.get("Content-Type", ""))
+        exp_payload = json.loads(json_exp.content.decode("utf-8"))
+        self.assertEqual(exp_payload["time_range"], "24h")
+        exp_labels = {i["target_label"] for i in exp_payload["items"]}
+        self.assertNotIn("Five Day Audit Event", exp_labels)
+        self.assertNotIn("Very Old Audit Event", exp_labels)
+
+        # JSON export for all time includes old & mid
+        all_exp = self.client.get(
+            "/api/admin/logs/export?format=json&time_range=all&action=event.edit",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        all_labels = {i["target_label"] for i in json.loads(all_exp.content.decode("utf-8"))["items"]}
+        self.assertIn("Five Day Audit Event", all_labels)
+        self.assertIn("Very Old Audit Event", all_labels)
+
     def test_signup_auto_assigns_student_role_and_seed_backfills_admin_and_students(self):
         from io import StringIO
         from django.core.management import call_command
@@ -4464,7 +4695,7 @@ class HierarchicalAccountProvisioningTests(TestCase):
     def test_me_exposes_provisioning_capability_flags(self):
         cases = [
             (self.admin_hdr, True, ["student", "teacher", "hod", "principal"], []),
-            (self.principal_hdr, True, ["student", "teacher", "hod"], []),
+            (self.principal_hdr, True, ["student", "teacher", "hod", "principal"], []),
             (self.hod_hdr, True, ["student", "teacher"], [str(self.bca.id)]),
             (self.teacher_hdr, False, [], []),
             (self.student_hdr, False, [], []),
@@ -4621,8 +4852,22 @@ class HierarchicalAccountProvisioningTests(TestCase):
         self.assertEqual(p_hod.status_code, 201, p_hod.content)
         self.assertEqual(p_hod.json()["user"]["base_role"], "hod")
 
-        # Principal CANNOT create principal or admin
-        for desig in ("principal", "admin", "super_admin"):
+        # Principal CAN create student, teacher, hod, AND principal accounts
+        p_prn = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "principal",
+                "full_name": "Principal Created Principal",
+                "email": "prn.prn@example.com",
+                "phone": "+919847020004",
+            },
+            self.principal_hdr,
+        )
+        self.assertEqual(p_prn.status_code, 201, p_prn.content)
+        self.assertEqual(p_prn.json()["user"]["base_role"], "principal")
+
+        # Principal CANNOT create admin or super_admin
+        for desig in ("admin", "super_admin"):
             res = self._post_account(
                 {
                     "account_type": "staff",
@@ -4671,6 +4916,58 @@ class HierarchicalAccountProvisioningTests(TestCase):
         )
         self.assertEqual(blocked_admin.status_code, 403, blocked_admin.content)
 
+        # Principal can create a user and attach an existing role <= Principal (e.g. Teacher-in-Charge)
+        coord_role = Role.objects.get(slug="community_coordinator")
+        p_with_role = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "Principal Teacher With TIC",
+                "email": "prn.tic@example.com",
+                "phone": "+919847020015",
+                "department": "Commerce",
+                "role_id": str(coord_role.id),
+                "role_scope_id": str(self.commerce.id),
+            },
+            self.principal_hdr,
+        )
+        self.assertEqual(p_with_role.status_code, 201, p_with_role.content)
+        prn_tic_slugs = {r["role_slug"] for r in p_with_role.json()["user"]["roles"]}
+        self.assertIn("teacher", prn_tic_slugs)
+        self.assertIn("community_coordinator", prn_tic_slugs)
+
+        # Principal cannot attach Admin role during account creation
+        admin_role = Role.objects.get(slug="admin")
+        p_blocked_role = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "Principal Blocked Admin Role",
+                "email": "prn.badrole@example.com",
+                "phone": "+919847020016",
+                "department": "Commerce",
+                "role_id": str(admin_role.id),
+            },
+            self.principal_hdr,
+        )
+        self.assertEqual(p_blocked_role.status_code, 403, p_blocked_role.content)
+
+        # HOD cannot attach HOD role during account creation
+        hod_role = Role.objects.get(slug="hod")
+        h_blocked_role = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "HOD Blocked HOD Role",
+                "email": "hod.badrole@example.com",
+                "phone": "+919847020017",
+                "department": "BCA",
+                "role_id": str(hod_role.id),
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(h_blocked_role.status_code, 403, h_blocked_role.content)
+
     def test_bulk_csv_import_partial_failures_and_tier_scoping(self):
         # 1. HOD bulk import with UTF-8 BOM + mixed valid & invalid rows
         hod_csv = "\n".join(
@@ -4709,21 +5006,23 @@ class HierarchicalAccountProvisioningTests(TestCase):
         self.assertEqual(by_row[7]["status"], "failed")
         self.assertIn("roll number", by_row[7]["reason"].lower())
 
-        # 2. Principal bulk import creates student/teacher/hod across depts, rejects principal
+        # 2. Principal bulk import creates student/teacher/hod/principal across depts, rejects admin
         prn_csv = "\n".join(
             [
                 "full_name,email,phone,account_type,designation,department,program,year,roll_number,staff_id,password",
                 "PRN CSV HOD,prn.csv.hod@example.com,+919847050001,staff,hod,Commerce,,,,PRNHOD1,",
                 "PRN CSV Principal,prn.csv.prn@example.com,+919847050002,staff,principal,,,,,PRNPRN1,",
+                "PRN CSV Admin,prn.csv.adm@example.com,+919847050003,staff,admin,,,,,PRNADM1,",
             ]
         )
         prn_res = self._upload_csv(prn_csv, self.principal_hdr)
         self.assertEqual(prn_res.status_code, 200, prn_res.content)
         prn_report = prn_res.json()
-        self.assertEqual(prn_report["created_count"], 1)
+        self.assertEqual(prn_report["created_count"], 2)
         self.assertEqual(prn_report["failed_count"], 1)
         self.assertEqual(prn_report["results"][0]["status"], "created")
-        self.assertEqual(prn_report["results"][1]["status"], "failed")
+        self.assertEqual(prn_report["results"][1]["status"], "created")
+        self.assertEqual(prn_report["results"][2]["status"], "failed")
 
         # 3. Admin bulk import creates principal, rejects admin
         adm_csv = "\n".join(
@@ -5444,12 +5743,26 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         self.assertEqual(merge.status_code, 200, merge.content)
         self.assertEqual(UserRole.objects.filter(user=self.user_a).count(), 1)
 
-        # Non-admin (Principal rank 80) cannot escalate an assignment to Principal (80)
-        denied = self.client.patch(
+        # Principal (rank 80) CAN assign Principal (80), and CANNOT assign Admin (100)
+        allowed_principal = self.client.patch(
             f"/api/roles/assignments/{self.assign_b.id}",
             data=json.dumps(
                 {
                     "role_id": str(self.principal_role.id),
+                    "scope_type": "global",
+                }
+            ),
+            content_type="application/json",
+            **self.principal_hdr,
+        )
+        self.assertEqual(allowed_principal.status_code, 200, allowed_principal.content)
+
+        admin_role = Role.objects.get(slug="admin")
+        denied = self.client.patch(
+            f"/api/roles/assignments/{self.assign_b.id}",
+            data=json.dumps(
+                {
+                    "role_id": str(admin_role.id),
                     "scope_type": "global",
                 }
             ),
@@ -6194,10 +6507,11 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         principal_perms_res = self.client.get(
             "/api/roles/permissions", **self.principal_hdr
         )
-        # Principal no longer holds roles.manage, so role definitions are off-limits
+        # Principal can view the full read-only permissions catalog
         self.assertEqual(
-            principal_perms_res.status_code, 403, principal_perms_res.content
+            principal_perms_res.status_code, 200, principal_perms_res.content
         )
+        self.assertEqual(set(principal_perms_res.json()), admin_perms)
 
         # 2. Migration 0012 is idempotent, enables all 4 on admin, sets False on others
         admin_role = Role.objects.get(slug="admin")
@@ -6519,17 +6833,18 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         import importlib
         from django.apps import apps as django_apps
 
-        # Built-in defaults
+        # Built-in defaults: Principal & HOD have roles.manage=True (assignment only)
+        # while role definition CRUD remains strictly Admin-only and communities/logs stay restricted.
         for slug, expected in (
-            ("principal", {"users.view_all": True, "roles.manage": False, "communities.manage": False}),
-            ("hod", {"users.view_department": True, "users.view_all": False, "roles.manage": False}),
+            ("principal", {"users.view_all": True, "roles.manage": True, "communities.manage": False}),
+            ("hod", {"users.view_department": True, "users.view_all": False, "roles.manage": True}),
             ("admin", {"users.view_all": True, "accounts.create": True, "logs.view": True}),
         ):
             perms = Role.objects.get(slug=slug).permissions_json
             for key, value in expected.items():
                 self.assertIs(perms.get(key), value, f"{slug}:{key}")
 
-        # Migration 0013 re-baselines legacy Principal/HOD flags idempotently
+        # Migration 0013 -> 0014 runs idempotently and enables roles.manage on Principal/HOD
         legacy_principal = {
             k: v
             for k, v in self.principal_role.permissions_json.items()
@@ -6546,17 +6861,30 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         }
         legacy_hod["roles.manage"] = True
         Role.objects.filter(pk=self.hod_role.pk).update(permissions_json=legacy_hod)
-        mig = importlib.import_module(
+        mig13 = importlib.import_module(
             "core.migrations.0013_users_directory_permissions_principal_hod"
         )
-        mig.seed_users_directory_permissions(django_apps, None)
-        mig.seed_users_directory_permissions(django_apps, None)
+        mig13.seed_users_directory_permissions(django_apps, None)
+        mig13.seed_users_directory_permissions(django_apps, None)
         self.principal_role.refresh_from_db()
         self.hod_role.refresh_from_db()
         self.assertIs(self.principal_role.permissions_json["roles.manage"], False)
         self.assertIs(self.principal_role.permissions_json["communities.manage"], False)
         self.assertIs(self.principal_role.permissions_json["users.view_all"], True)
         self.assertIs(self.hod_role.permissions_json["roles.manage"], False)
+        self.assertIs(self.hod_role.permissions_json["users.view_department"], True)
+
+        mig14 = importlib.import_module(
+            "core.migrations.0014_enable_principal_hod_role_assignment"
+        )
+        mig14.enable_principal_hod_role_assignment(django_apps, None)
+        mig14.enable_principal_hod_role_assignment(django_apps, None)
+        self.principal_role.refresh_from_db()
+        self.hod_role.refresh_from_db()
+        self.assertIs(self.principal_role.permissions_json["roles.manage"], True)
+        self.assertIs(self.principal_role.permissions_json["communities.manage"], False)
+        self.assertIs(self.principal_role.permissions_json["users.view_all"], True)
+        self.assertIs(self.hod_role.permissions_json["roles.manage"], True)
         self.assertIs(self.hod_role.permissions_json["users.view_department"], True)
 
         hod = Profile.objects.create_user(
@@ -6580,14 +6908,16 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         # /auth/me capability flags
         principal_me = self.client.get("/api/auth/me", **self.principal_hdr).json()
         self.assertIn("users.view_all", principal_me["permissions"])
-        self.assertNotIn("roles.manage", principal_me["permissions"])
+        self.assertIn("roles.manage", principal_me["permissions"])
         self.assertNotIn("communities.manage", principal_me["permissions"])
-        self.assertFalse(principal_me["can_manage_roles"])
+        self.assertTrue(principal_me["can_manage_roles"])
+        self.assertTrue(principal_me["can_manage_roles_globally"])
         hod_me = self.client.get("/api/auth/me", **hod_hdr).json()
         self.assertIn("users.view_department", hod_me["permissions"])
         self.assertNotIn("users.view_all", hod_me["permissions"])
-        self.assertNotIn("roles.manage", hod_me["permissions"])
-        self.assertFalse(hod_me["can_manage_roles"])
+        self.assertIn("roles.manage", hod_me["permissions"])
+        self.assertTrue(hod_me["can_manage_roles"])
+        self.assertFalse(hod_me["can_manage_roles_globally"])
 
         # Principal sees all campus users; HOD only their department; student denied
         principal_list = self.client.get("/api/roles/assignments", **self.principal_hdr)
@@ -6607,33 +6937,59 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         self.assertEqual(
             self.client.get("/api/roles/assignments", **student_hdr).status_code, 403
         )
+        self.assertEqual(
+            self.client.get("/api/roles/", **student_hdr).status_code, 403
+        )
+        self.assertEqual(
+            self.client.get("/api/roles/permissions", **student_hdr).status_code, 403
+        )
 
-        # All write endpoints stay forbidden for Principal and HOD
+        # Principal & HOD can READ roles & full permissions catalog
         for hdr in (self.principal_hdr, hod_hdr):
-            self.assertEqual(self.client.get("/api/roles/", **hdr).status_code, 403)
+            self.assertEqual(self.client.get("/api/roles/", **hdr).status_code, 200)
             self.assertEqual(
-                self.client.get("/api/roles/permissions", **hdr).status_code, 403
+                self.client.get("/api/roles/permissions", **hdr).status_code, 200
             )
+
+        # Create a custom role with Admin to test strict Admin-only role CRUD lock
+        custom_role = Role.objects.create(
+            name="Event Helper",
+            slug="event_helper_lock_test",
+            rank=15,
+            is_custom=True,
+            permissions_json={"event.view_manage": True},
+        )
+        # Role definition CRUD, profile edits, account delete, and audit logs stay 403 for Principal & HOD
+        for hdr in (self.principal_hdr, hod_hdr):
             self.assertEqual(
                 self.client.post(
-                    "/api/roles/assignments",
-                    data=json.dumps(
-                        {
-                            "role_id": str(self.teacher_role.id),
-                            "user_id": str(self.user_a.id),
-                            "scope_type": "community",
-                            "scope_id": str(self.bca.id),
-                        }
-                    ),
+                    "/api/roles/",
+                    data=json.dumps({"name": "Illegal Role", "rank": 5, "permissions_json": {}}),
                     content_type="application/json",
                     **hdr,
                 ).status_code,
                 403,
             )
             self.assertEqual(
-                self.client.delete(
-                    f"/api/roles/assignments/{self.assign_a.id}", **hdr
+                self.client.patch(
+                    f"/api/roles/{self.teacher_role.id}",
+                    data=json.dumps({"name": "Illegal Edit"}),
+                    content_type="application/json",
+                    **hdr,
                 ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.patch(
+                    f"/api/roles/{custom_role.id}",
+                    data=json.dumps({"name": "Illegal Custom Edit"}),
+                    content_type="application/json",
+                    **hdr,
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.delete(f"/api/roles/{custom_role.id}", **hdr).status_code,
                 403,
             )
             self.assertEqual(
@@ -6650,7 +7006,63 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 403,
             )
             self.assertEqual(self.client.get("/api/admin/logs", **hdr).status_code, 403)
+            self.assertEqual(self.client.get("/api/admin/logs/export", **hdr).status_code, 403)
+
+        # HOD can assign allowed role (event_helper_lock_test, rank 15 < 50) to own-dept user,
+        # and is blocked on other-dept user or higher role.
+        ok_hod_assign = self.client.post(
+            "/api/roles/assignments",
+            data=json.dumps(
+                {
+                    "role_id": str(custom_role.id),
+                    "user_id": str(self.user_a.id),
+                    "scope_type": "community",
+                    "scope_id": str(self.bca.id),
+                }
+            ),
+            content_type="application/json",
+            **hod_hdr,
+        )
+        self.assertEqual(ok_hod_assign.status_code, 201, ok_hod_assign.content)
+        self.assertEqual(
+            self.client.post(
+                "/api/roles/assignments",
+                data=json.dumps(
+                    {
+                        "role_id": str(self.teacher_role.id),
+                        "user_id": str(self.user_b.id),
+                        "scope_type": "community",
+                        "scope_id": str(self.bca.id),
+                    }
+                ),
+                content_type="application/json",
+                **hod_hdr,
+            ).status_code,
+            403,
+        )
         self.assertTrue(Profile.objects.filter(id=self.user_a.id).exists())
+
+        # Custom role with logs.view CAN access logs export endpoint
+        logs_role = Role.objects.create(
+            name="Export Auditor",
+            slug="export_auditor_test",
+            rank=25,
+            is_custom=True,
+            permissions_json={"logs.view": True},
+        )
+        auditor = Profile.objects.create_user(
+            email="export.auditor@example.com",
+            password="StrongPassword123!",
+            full_name="Export Auditor",
+            base_role=BaseRole.STUDENT,
+            department=self.bca,
+        )
+        UserRole.objects.create(user=auditor, role=logs_role, scope_type=ScopeType.GLOBAL)
+        auditor_hdr = self._auth_header("export.auditor@example.com")
+        self.assertEqual(
+            self.client.get("/api/admin/logs/export?format=csv&time_range=7d", **auditor_hdr).status_code,
+            200,
+        )
 
     def _make_plain_student(self):
         return Profile.objects.create_user(
