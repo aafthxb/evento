@@ -679,6 +679,9 @@ class EventSummaryOut(Schema):
     timeline_bucket: TimelineBucket
     can_approve: bool = False
     created_by: EventCreatorSummaryOut | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    submitted_at: datetime | None = None
 
 
 class EventDetailOut(EventOut):
@@ -702,6 +705,7 @@ class EventDetailOut(EventOut):
     can_manage_certificates: bool = False
     can_generate_od: bool = False
     can_create_report: bool = False
+    submitted_at: datetime | None = None
     tickets: list["EventTicketPublicOut"] = Field(default_factory=list)
 
 

@@ -100,6 +100,12 @@ def _serialize_creator(event: Event) -> EventCreatorSummaryOut | None:
     )
 
 
+def _resolve_submitted_at(event: Event) -> datetime | None:
+    if event.status == EventStatus.PENDING_APPROVAL:
+        return event.updated_at or event.created_at
+    return None
+
+
 def serialize_event_summary(
     event: Event,
     now: datetime | None = None,
@@ -135,6 +141,9 @@ def serialize_event_summary(
         timeline_bucket=compute_timeline_bucket(event, now=now),
         can_approve=can_approve,
         created_by=_serialize_creator(event) if include_creator else None,
+        created_at=event.created_at,
+        updated_at=event.updated_at,
+        submitted_at=_resolve_submitted_at(event),
     )
 
 
@@ -282,5 +291,6 @@ def serialize_event_detail(
         can_create_report=(
             has_event_permission(user, event, "report.create") if is_authed else False
         ),
+        submitted_at=_resolve_submitted_at(event),
         tickets=serialize_event_tickets(event) if event.has_multiple_tickets else [],
     )

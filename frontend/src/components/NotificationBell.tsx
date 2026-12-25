@@ -27,6 +27,11 @@ import {
   type NotificationItem,
   type NotificationKind,
 } from "@/lib/api";
+import {
+  formatExactDateTime,
+  formatRelativeTime,
+  getSubmissionTimestamp,
+} from "@/lib/timeFormat";
 
 interface NotificationStoreState {
   items: NotificationItem[];
@@ -131,23 +136,6 @@ export function refreshNotifications(options?: { force?: boolean }): Promise<voi
 
   inFlightFetch = request;
   return request;
-}
-
-function formatRelativeTime(iso: string): string {
-  const timestamp = new Date(iso).getTime();
-  if (Number.isNaN(timestamp)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-  if (diffSec < 60) return "Just now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 7) return `${diffDay}d ago`;
-  return new Date(iso).toLocaleDateString("en-IN", {
-    month: "short",
-    day: "numeric",
-  });
 }
 
 function KindIcon({ kind }: { kind: NotificationKind }) {
@@ -490,64 +478,93 @@ export function NotificationBell({
                     {pendingApprovals.length}
                   </span>
                 </div>
-                {pendingApprovals.slice(0, 4).map((ev) => (
-                  <Link
-                    key={ev.id}
-                    href={`/manage/${ev.slug}`}
-                    onClick={() => setOpen(false)}
-                    className="flex items-start gap-3 px-4 py-2.5 hover:bg-amber-100/50 transition-colors"
-                  >
-                    <span className="w-8 h-8 rounded-full bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
-                      <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="font-headline text-[13px] font-semibold text-on-surface truncate">
-                        {ev.title}
-                      </p>
-                      <p className="font-body text-[12px] text-on-surface-secondary truncate">
-                        {ev.community_name} · Awaiting review
-                      </p>
-                    </div>
-                  </Link>
-                ))}
+                {pendingApprovals.slice(0, 4).map((ev) => {
+                  const submittedTs = getSubmissionTimestamp(ev);
+                  const relTime = formatRelativeTime(submittedTs);
+                  const exactTooltip = formatExactDateTime(submittedTs, {
+                    alwaysIncludeYear: true,
+                  });
+                  return (
+                    <Link
+                      key={ev.id}
+                      href={`/manage/${ev.slug}`}
+                      onClick={() => setOpen(false)}
+                      className="flex items-start gap-3 px-4 py-2.5 hover:bg-amber-100/50 transition-colors"
+                    >
+                      <span className="w-8 h-8 rounded-full bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                        <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-headline text-[13px] font-semibold text-on-surface truncate">
+                          {ev.title}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <p className="font-body text-[12px] text-on-surface-secondary truncate">
+                            {ev.community_name} · Awaiting review
+                          </p>
+                          {relTime && (
+                            <time
+                              dateTime={submittedTs ?? undefined}
+                              title={exactTooltip || undefined}
+                              className="text-[11px] font-medium text-on-surface-muted tabular-nums whitespace-nowrap shrink-0"
+                            >
+                              {relTime}
+                            </time>
+                          )}
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
               </div>
             )}
 
-            {snapshot.items.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => void handleNotificationClick(item)}
-                className={`w-full text-left flex items-start gap-3 px-4 py-3 transition-colors ${
-                  item.is_read
-                    ? "hover:bg-white/55"
-                    : "bg-blue-50/70 hover:bg-blue-50/95"
-                }`}
-              >
-                <KindIcon kind={item.kind} />
-                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-headline text-[13px] font-semibold text-on-surface truncate">
-                      {item.title}
-                    </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11px] font-medium text-on-surface-muted tabular-nums">
-                        {formatRelativeTime(item.created_at)}
+            {snapshot.items.map((item) => {
+              const relTime = formatRelativeTime(item.created_at);
+              const exactTooltip = formatExactDateTime(item.created_at, {
+                alwaysIncludeYear: true,
+              });
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => void handleNotificationClick(item)}
+                  className={`w-full text-left flex items-start gap-3 px-4 py-3 transition-colors ${
+                    item.is_read
+                      ? "hover:bg-white/55"
+                      : "bg-blue-50/70 hover:bg-blue-50/95"
+                  }`}
+                >
+                  <KindIcon kind={item.kind} />
+                  <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-headline text-[13px] font-semibold text-on-surface truncate">
+                        {item.title}
                       </span>
-                      {!item.is_read && (
-                        <span
-                          aria-label="Unread"
-                          className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0"
-                        />
-                      )}
-                    </span>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {relTime && (
+                          <span
+                            title={exactTooltip || undefined}
+                            className="text-[11px] font-medium text-on-surface-muted tabular-nums"
+                          >
+                            {relTime}
+                          </span>
+                        )}
+                        {!item.is_read && (
+                          <span
+                            aria-label="Unread"
+                            className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0"
+                          />
+                        )}
+                      </span>
+                    </div>
+                    <p className="font-body text-[12.5px] text-on-surface-secondary leading-snug line-clamp-3 break-words">
+                      {item.message}
+                    </p>
                   </div>
-                  <p className="font-body text-[12.5px] text-on-surface-secondary leading-snug line-clamp-3 break-words">
-                    {item.message}
-                  </p>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

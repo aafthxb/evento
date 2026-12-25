@@ -64,7 +64,9 @@ def create_account(request, payload: AccountCreateIn):
     actor: Profile = request.auth
     try:
         user, generated_password, linked_count = provision_single_account(
-            actor, payload.model_dump()
+            actor,
+            payload.model_dump(),
+            explicit_fields=payload.model_fields_set,
         )
     except AccountProvisionError as exc:
         return exc.status_code, {"detail": exc.detail}
@@ -162,11 +164,22 @@ def bulk_import_accounts(request, file: UploadedFile = File(...)):
             "year_of_study": norm.get("year") or norm.get("year_of_study") or None,
             "roll_number": norm.get("roll_number") or None,
             "staff_id": norm.get("staff_id") or None,
+            "role_id": norm.get("role_id") or None,
+            "role_scope_id": norm.get("role_scope_id") or None,
         }
+
+        row_explicit_fields: set[str] = set()
+        if norm.get("department_id"):
+            row_explicit_fields.add("department_id")
+        if norm.get("department") or norm.get("department_name"):
+            row_explicit_fields.add("department")
 
         try:
             user, generated_password, _ = provision_single_account(
-                actor, mapped_payload, scope=scope
+                actor,
+                mapped_payload,
+                scope=scope,
+                explicit_fields=row_explicit_fields,
             )
         except AccountProvisionError as exc:
             failed_count += 1

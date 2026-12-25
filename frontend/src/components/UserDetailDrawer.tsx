@@ -920,18 +920,6 @@ export function UserDetailDrawer({
                     </dd>
                   </div>
                 )}
-                <div className="py-2.5 flex items-center justify-between gap-3">
-                  <dt className="text-on-surface-secondary shrink-0">Role Status</dt>
-                  <dd className="text-right">
-                    {displayUser.hasRole ? (
-                      <span className="font-medium text-status-live">Active</span>
-                    ) : (
-                      <span className="font-medium text-status-warning">
-                        Unassigned (No Role)
-                      </span>
-                    )}
-                  </dd>
-                </div>
               </dl>
             )}
           </section>

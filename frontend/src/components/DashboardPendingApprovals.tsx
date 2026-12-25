@@ -7,6 +7,7 @@ import {
   Calendar,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Loader2,
   User,
   XCircle,
@@ -14,6 +15,10 @@ import {
 
 import { formatEventStatusLabel } from "@/config/brand";
 import type { EventSummary } from "@/lib/api";
+import {
+  formatSubmissionLabel,
+  getSubmissionTimestamp,
+} from "@/lib/timeFormat";
 
 function formatCreatorRole(role: string): string {
   const normalized = role.trim().toLowerCase();
@@ -128,6 +133,8 @@ export function DashboardPendingApprovals({
             isBusy && pendingAction?.action === "reject";
           const isRejecting = rejectingId === ev.id;
           const statusLabel = formatEventStatusLabel(ev.status);
+          const submittedTs = getSubmissionTimestamp(ev);
+          const submissionInfo = formatSubmissionLabel(submittedTs);
 
           return (
             <div
@@ -187,6 +194,17 @@ export function DashboardPendingApprovals({
                           · {ev.created_by.email}
                         </span>
                       )}
+                    </div>
+                  )}
+                  {submissionInfo && submittedTs && (
+                    <div
+                      className="relative z-10 w-fit max-w-full inline-flex items-center gap-1.5 text-[11.5px] md:text-[12px] text-on-surface-muted tabular-nums min-w-0"
+                      title={submissionInfo.tooltip}
+                    >
+                      <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <time dateTime={submittedTs} className="truncate">
+                        {submissionInfo.text}
+                      </time>
                     </div>
                   )}
                 </div>

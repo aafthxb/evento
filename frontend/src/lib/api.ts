@@ -790,6 +790,9 @@ export interface EventSummary {
   timeline_bucket: TimelineBucket;
   can_approve?: boolean;
   created_by?: EventCreatorSummary | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  submitted_at?: string | null;
 }
 
 export interface EventDetail extends EventSummary {

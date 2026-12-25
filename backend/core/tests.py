@@ -2598,6 +2598,49 @@ class EventoBackendTests(TestCase):
         self.assertTrue(len(public_items) >= 1)
         self.assertTrue(all(e["can_approve"] is False for e in public_items))
 
+        # Pending approvals expose submitted_at / updated_at / created_at
+        self.assertIsNotNone(hod_bca_queue[0]["submitted_at"])
+        self.assertIsNotNone(hod_bca_queue[0]["updated_at"])
+        self.assertIsNotNone(hod_bca_queue[0]["created_at"])
+        self.assertEqual(hod_bca_queue[0]["submitted_at"], hod_bca_queue[0]["updated_at"])
+        self.assertIsNotNone(hod_bca_detail.json()["submitted_at"])
+
+        # Draft event has submitted_at=None until submitted for approval
+        draft_ev = Event.objects.create(
+            slug="draft-ts-check-event",
+            title="Draft Timestamp Check Event",
+            start_at=now + timedelta(days=7),
+            end_at=now + timedelta(days=7, hours=2),
+            community=self.bca,
+            status=EventStatus.DRAFT,
+            created_by=self.student_a,
+        )
+        draft_managed = self.client.get(
+            "/api/events/managed",
+            HTTP_AUTHORIZATION=f"Bearer {student_a_token}",
+        ).json()
+        draft_item = next(e for e in draft_managed if e["id"] == str(draft_ev.id))
+        self.assertIsNone(draft_item["submitted_at"])
+        self.assertIsNotNone(draft_item["created_at"])
+        self.assertIsNotNone(draft_item["updated_at"])
+
+        submit_res = self.client.post(
+            f"/api/events/{draft_ev.id}/status",
+            data=json.dumps({"action": "submit"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {student_a_token}",
+        )
+        self.assertEqual(submit_res.status_code, 200, submit_res.content)
+        self.assertIsNotNone(submit_res.json()["submitted_at"])
+
+        submitted_managed = self.client.get(
+            "/api/events/managed?status=pending_approval&approvable_only=true",
+            HTTP_AUTHORIZATION=f"Bearer {hod_bca_token}",
+        ).json()
+        submitted_item = next(e for e in submitted_managed if e["id"] == str(draft_ev.id))
+        self.assertIsNotNone(submitted_item["submitted_at"])
+        self.assertEqual(submitted_item["submitted_at"], submitted_item["updated_at"])
+
     def test_manual_walkin_guest_lookup_and_linking(self):
         teacher_token = self._login("teacher@example.com")
         hod_bca_token = self._login("hod.bca@example.com")
@@ -5250,6 +5293,169 @@ class HierarchicalAccountProvisioningTests(TestCase):
         )
         self.assertEqual(upd.status_code, 200, upd.content)
         self.assertEqual(upd.json()["roll_number"], "7")
+
+    def test_hod_forged_http_payloads_blocked_across_single_bulk_and_role_scope(self):
+        coord_role = Role.objects.get(slug="community_coordinator")
+        lead_role = Role.objects.get(slug="community_lead")
+
+        # 1. Single create: forged department_id belonging to another department -> 403
+        res_other_dept = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "Forged Other Dept",
+                "email": "forged.otherdept@example.com",
+                "phone": "+919847080001",
+                "department_id": str(self.commerce.id),
+                "program_level": "UG",
+                "year_of_study": 1,
+                "roll_number": "FRG001",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(res_other_dept.status_code, 403, res_other_dept.content)
+        self.assertFalse(Profile.objects.filter(email="forged.otherdept@example.com").exists())
+
+        # 2. Single create: explicit department_id: null (student & staff) -> 403
+        res_null_stu = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "Forged Null Student",
+                "email": "forged.null.stu@example.com",
+                "phone": "+919847080002",
+                "department_id": None,
+                "program_level": "UG",
+                "year_of_study": 1,
+                "roll_number": "FRG002",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(res_null_stu.status_code, 403, res_null_stu.content)
+        self.assertFalse(Profile.objects.filter(email="forged.null.stu@example.com").exists())
+
+        res_null_staff = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "Forged Null Teacher",
+                "email": "forged.null.tch@example.com",
+                "phone": "+919847080003",
+                "department_id": None,
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(res_null_staff.status_code, 403, res_null_staff.content)
+        self.assertFalse(Profile.objects.filter(email="forged.null.tch@example.com").exists())
+
+        # 3. Single create: conflicting own department_id + other department name -> 403
+        res_conflict = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "Forged Conflict Dept",
+                "email": "forged.conflict@example.com",
+                "phone": "+919847080004",
+                "department_id": str(self.bca.id),
+                "department": "Commerce",
+                "program_level": "UG",
+                "year_of_study": 1,
+                "roll_number": "FRG004",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(res_conflict.status_code, 403, res_conflict.content)
+        self.assertFalse(Profile.objects.filter(email="forged.conflict@example.com").exists())
+
+        # 4. Bulk CSV import: rows targeting another dept by name, by UUID, or department_id=null -> all rejected
+        forged_csv = "\n".join(
+            [
+                "full_name,email,phone,account_type,designation,department,department_id,program,year,roll_number,staff_id,password",
+                "CSV Forged Name,forged.csv.name@example.com,+919847080011,student,,Commerce,,UG,1,FRGC01,,",
+                f"CSV Forged UUID,forged.csv.uuid@example.com,+919847080012,student,,,{self.commerce.id},UG,1,FRGC02,,",
+                "CSV Forged Null,forged.csv.null@example.com,+919847080013,student,,,null,UG,1,FRGC03,,",
+            ]
+        )
+        csv_res = self._upload_csv(forged_csv, self.hod_hdr)
+        self.assertEqual(csv_res.status_code, 200, csv_res.content)
+        csv_report = csv_res.json()
+        self.assertEqual(csv_report["total_rows"], 3)
+        self.assertEqual(csv_report["created_count"], 0)
+        self.assertEqual(csv_report["failed_count"], 3)
+        for email in (
+            "forged.csv.name@example.com",
+            "forged.csv.uuid@example.com",
+            "forged.csv.null@example.com",
+        ):
+            self.assertFalse(Profile.objects.filter(email=email).exists(), email)
+
+        # 5. Single create: another department's role_scope_id WITH and WITHOUT role_id -> 403
+        for idx, extra in enumerate(
+            [
+                {"role_id": str(coord_role.id), "role_scope_id": str(self.commerce.id)},
+                {"role_id": str(lead_role.id), "role_scope_id": str(self.commerce.id)},
+                {"role_scope_id": str(self.commerce.id)},
+            ]
+        ):
+            email = f"forged.scope.{idx}@example.com"
+            res_scope = self._post_account(
+                {
+                    "account_type": "staff",
+                    "designation": "teacher",
+                    "full_name": f"Forged Role Scope {idx}",
+                    "email": email,
+                    "phone": f"+91984708002{idx}",
+                    "department_id": str(self.bca.id),
+                    **extra,
+                },
+                self.hod_hdr,
+            )
+            self.assertEqual(res_scope.status_code, 403, f"case {idx}: {res_scope.content}")
+            self.assertFalse(Profile.objects.filter(email=email).exists(), email)
+
+        # 6. Single create & CSV: principal and admin blocked -> 403 / failed
+        for role_slug in ("principal", "admin"):
+            email = f"forged.priv.{role_slug}@example.com"
+            res_priv = self._post_account(
+                {
+                    "account_type": "staff",
+                    "designation": role_slug,
+                    "full_name": f"Forged {role_slug}",
+                    "email": email,
+                    "phone": "+919847080030",
+                    "department_id": str(self.bca.id),
+                },
+                self.hod_hdr,
+            )
+            self.assertEqual(res_priv.status_code, 403, res_priv.content)
+            self.assertFalse(Profile.objects.filter(email=email).exists(), email)
+
+        priv_csv = "\n".join(
+            [
+                "full_name,email,phone,account_type,designation,department,program,year,roll_number,staff_id,password",
+                "CSV Forged Principal,forged.csv.prn@example.com,+919847080031,staff,principal,BCA,,,,FRGPRN1,",
+                "CSV Forged Admin,forged.csv.adm@example.com,+919847080032,staff,admin,BCA,,,,FRGADM1,",
+            ]
+        )
+        priv_csv_res = self._upload_csv(priv_csv, self.hod_hdr)
+        self.assertEqual(priv_csv_res.status_code, 200, priv_csv_res.content)
+        self.assertEqual(priv_csv_res.json()["created_count"], 0)
+        self.assertEqual(priv_csv_res.json()["failed_count"], 2)
+        self.assertFalse(Profile.objects.filter(email="forged.csv.prn@example.com").exists())
+        self.assertFalse(Profile.objects.filter(email="forged.csv.adm@example.com").exists())
+
+        # 7. Positive case: omitting department_id and department auto-assigns HOD's own department
+        res_omitted = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "Omitted Dept Student",
+                "email": "hod.omitted.dept@example.com",
+                "phone": "+919847080040",
+                "program_level": "UG",
+                "year_of_study": 2,
+                "roll_number": "OMT001",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(res_omitted.status_code, 201, res_omitted.content)
+        self.assertEqual(res_omitted.json()["user"]["department_id"], str(self.bca.id))
 
 
 class NotificationTests(TestCase):

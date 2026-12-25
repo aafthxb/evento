@@ -6,8 +6,10 @@ import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ChevronRight,
+  Download,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   ShieldAlert,
@@ -24,6 +26,8 @@ import { useAuth } from "@/components/AuthProvider";
 import {
   UserDetailDrawer,
   formatAccountTypeLabel,
+  formatDesignationLabel,
+  formatProgramAndYear,
   formatScopeLabel,
   getUserInitials,
   type GroupedUser,
@@ -33,16 +37,19 @@ import {
   RolesTableSkeleton,
   UsersTableSkeleton,
 } from "@/components/PageSkeletons";
+import { formatCsvString } from "@/lib/accountSignup";
 import {
   ApiError,
   accountsApi,
   getAccessToken,
   rolesApi,
+  triggerBlobDownload,
   type Community,
   type Role,
   type RoleAssignment,
 } from "@/lib/api";
 import { emitDataSync, useDataSync, type DataSyncPayload } from "@/lib/dataSync";
+import { invalidateMemoryCache } from "@/lib/memoryCache";
 import {
   canDeleteAccounts,
   canEditAccounts,
@@ -234,7 +241,7 @@ export function RolesManager() {
   const hasRoleAccess = canViewUserDirectory(user);
   const hasCommunityAccess = canManageCommunities(user);
 
-  const { communities } = useCommunitiesDirectory({
+  const { communities, reload: reloadCommunities } = useCommunitiesDirectory({
     enabled: !authLoading && Boolean(user) && hasRoleAccess,
   });
 
@@ -284,9 +291,11 @@ export function RolesManager() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [revokingAssignmentId, setRevokingAssignmentId] = useState<string | null>(null);
 
-  // User detail drawer & client-side search
+  // User detail drawer & client-side filters / search
   const [inspectedUserId, setInspectedUserId] = useState<string | null>(null);
   const [userSearchQuery, setUserSearchQuery] = useState("");
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>("all");
+  const [selectedDepartmentFilter, setSelectedDepartmentFilter] = useState<string>("all");
   const userSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Multi-select state for Users (deduplicated by user_id)
@@ -529,13 +538,132 @@ export function RolesManager() {
 
   const totalUsersCount = groupedUsers.length;
 
+  const departmentCommunities = useMemo(
+    () =>
+      communities
+        .filter((c) => c.kind === "department")
+        .sort((a, b) =>
+          a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+        ),
+    [communities]
+  );
+
+  const departmentFilterOptions = useMemo(() => {
+    const options: Array<{ value: string; label: string }> =
+      departmentCommunities.map((c) => ({ value: c.id, label: c.name }));
+    const extraNames = new Map<string, string>();
+    let hasDepartmentless = false;
+    for (const u of groupedUsers) {
+      const trimmedName = u.departmentName.trim();
+      if (!u.departmentId && !trimmedName) {
+        hasDepartmentless = true;
+        continue;
+      }
+      if (trimmedName && !resolveUserDepartmentCommunityId(u, departmentCommunities)) {
+        const key = trimmedName.toLowerCase();
+        if (!extraNames.has(key)) {
+          extraNames.set(key, trimmedName);
+        }
+      }
+    }
+    Array.from(extraNames.entries())
+      .sort((a, b) => a[1].localeCompare(b[1], undefined, { sensitivity: "base" }))
+      .forEach(([key, label]) => {
+        options.push({ value: `name:${key}`, label });
+      });
+    if (hasDepartmentless) {
+      options.push({ value: "__none__", label: "No Department" });
+    }
+    return options;
+  }, [departmentCommunities, groupedUsers]);
+
+  useEffect(() => {
+    if (
+      selectedRoleFilter !== "all" &&
+      roles.length > 0 &&
+      !roles.some((r) => r.id === selectedRoleFilter)
+    ) {
+      setSelectedRoleFilter("all");
+    }
+  }, [roles, selectedRoleFilter]);
+
+  useEffect(() => {
+    if (!isCampusWideUserDirectory) {
+      if (selectedDepartmentFilter !== "all") {
+        setSelectedDepartmentFilter("all");
+      }
+      return;
+    }
+    if (
+      selectedDepartmentFilter !== "all" &&
+      hasLoadedAssignments &&
+      !departmentFilterOptions.some((opt) => opt.value === selectedDepartmentFilter)
+    ) {
+      setSelectedDepartmentFilter("all");
+    }
+  }, [
+    isCampusWideUserDirectory,
+    selectedDepartmentFilter,
+    hasLoadedAssignments,
+    departmentFilterOptions,
+  ]);
+
   const trimmedSearchQuery = userSearchQuery.trim();
   const isSearchFiltered = trimmedSearchQuery.length > 0;
+  const effectiveDepartmentFilter = isCampusWideUserDirectory
+    ? selectedDepartmentFilter
+    : "all";
+  const selectedFilterRole = useMemo(
+    () =>
+      selectedRoleFilter === "all"
+        ? null
+        : roles.find((r) => r.id === selectedRoleFilter) ?? null,
+    [roles, selectedRoleFilter]
+  );
+  const hasActiveFilters =
+    isSearchFiltered ||
+    selectedRoleFilter !== "all" ||
+    effectiveDepartmentFilter !== "all";
+
+  const clearAllFilters = useCallback(() => {
+    setUserSearchQuery("");
+    setSelectedRoleFilter("all");
+    setSelectedDepartmentFilter("all");
+  }, []);
 
   const filteredUsers = useMemo(() => {
-    if (!isSearchFiltered) return groupedUsers;
     const q = trimmedSearchQuery.toLowerCase();
     return groupedUsers.filter((u) => {
+      if (selectedRoleFilter !== "all") {
+        const matchesRole = u.roleAssignments.some(
+          (a) =>
+            a.role_id === selectedRoleFilter ||
+            Boolean(selectedFilterRole && a.role_slug === selectedFilterRole.slug)
+        );
+        if (!matchesRole) return false;
+      }
+
+      if (effectiveDepartmentFilter !== "all") {
+        if (effectiveDepartmentFilter === "__none__") {
+          if (u.departmentId || u.departmentName.trim()) return false;
+        } else if (effectiveDepartmentFilter.startsWith("name:")) {
+          const targetName = effectiveDepartmentFilter.slice(5);
+          if (
+            resolveUserDepartmentCommunityId(u, departmentCommunities) !== null ||
+            u.departmentName.trim().toLowerCase() !== targetName
+          ) {
+            return false;
+          }
+        } else {
+          const matchesDept =
+            u.departmentId === effectiveDepartmentFilter ||
+            resolveUserDepartmentCommunityId(u, departmentCommunities) ===
+              effectiveDepartmentFilter;
+          if (!matchesDept) return false;
+        }
+      }
+
+      if (!isSearchFiltered) return true;
       if (
         u.fullName.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
@@ -559,7 +687,15 @@ export function RolesManager() {
         );
       });
     });
-  }, [groupedUsers, isSearchFiltered, trimmedSearchQuery]);
+  }, [
+    groupedUsers,
+    selectedRoleFilter,
+    selectedFilterRole,
+    effectiveDepartmentFilter,
+    departmentCommunities,
+    isSearchFiltered,
+    trimmedSearchQuery,
+  ]);
 
   const getModifiableAssignments = useCallback(
     (u: GroupedUser): RoleAssignment[] => {
@@ -851,6 +987,63 @@ export function RolesManager() {
     await loadAssignmentsData();
     router.refresh();
   }, [loadAssignmentsData, router]);
+
+  const handleRefreshUsers = useCallback(async () => {
+    if (refreshingAssignments || loadingAssignments) return;
+    setUserError(null);
+    invalidateMemoryCache("/roles");
+    invalidateMemoryCache("/users");
+    invalidateMemoryCache("/communities");
+    await Promise.all([
+      loadAssignmentsData(),
+      reloadCommunities(true).catch(() => undefined),
+    ]);
+  }, [
+    refreshingAssignments,
+    loadingAssignments,
+    loadAssignmentsData,
+    reloadCommunities,
+  ]);
+
+  const handleExportFilteredUsers = useCallback(() => {
+    if (filteredUsers.length === 0) return;
+    const headers = [
+      "Name",
+      "Email",
+      "Account Type",
+      "Department",
+      "Program / Year",
+      "Roll Number",
+      "Phone",
+    ];
+    const rows = filteredUsers.map((u) => {
+      const baseType = formatAccountTypeLabel(u.accountType);
+      const desig = formatDesignationLabel(u.designation);
+      const accountTypeCsv =
+        baseType === "—" ? "" : desig ? `${baseType} · ${desig}` : baseType;
+      const progYear = formatProgramAndYear(u.programLevel, u.yearOfStudy);
+      const programYearCsv = progYear === "—" ? "" : progYear;
+      return [
+        u.fullName.trim(),
+        u.email.trim(),
+        accountTypeCsv,
+        u.departmentName.trim(),
+        programYearCsv,
+        (u.rollNumber || "").trim(),
+        (u.phone || "").trim(),
+      ];
+    });
+    const csv = formatCsvString(headers, rows);
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const dd = String(now.getDate()).padStart(2, "0");
+    const filename = `evento-users-${yyyy}-${mm}-${dd}.csv`;
+    const blob = new Blob(["\uFEFF" + csv], {
+      type: "text/csv;charset=utf-8;",
+    });
+    triggerBlobDownload(blob, filename);
+  }, [filteredUsers]);
 
   useEffect(() => {
     if (authLoading || !user || !hasRoleAccess) return;
@@ -1851,8 +2044,8 @@ export function RolesManager() {
         </section>
 
         <section className="glass-panel rounded-md overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="px-5 py-3.5 border-b border-border-subtle flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
               <h2 className="font-headline text-headline-sm text-on-surface">
                 Users
               </h2>
@@ -1883,7 +2076,7 @@ export function RolesManager() {
               <span className="font-body text-body-sm text-on-surface-muted tabular-nums shrink-0">
                 {isInitialUsersLoading
                   ? "—"
-                  : isSearchFiltered
+                  : hasActiveFilters
                     ? `${filteredUsers.length} of ${totalUsersCount} ${
                         totalUsersCount === 1 ? "user" : "users"
                       }`
@@ -1891,33 +2084,115 @@ export function RolesManager() {
               </span>
             </div>
 
-            <div className="relative w-full sm:w-72 md:w-80">
-              <Search
-                className="w-4 h-4 stroke-[2] text-on-surface-secondary z-10 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <input
-                ref={userSearchInputRef}
-                type="search"
-                value={userSearchQuery}
-                onChange={(e) => setUserSearchQuery(e.target.value)}
-                placeholder="Search name, email, role, or dept..."
-                aria-label="Search users"
-                className="w-full h-9 pl-9 pr-8 rounded glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted [&::-webkit-search-cancel-button]:hidden"
-              />
-              {isSearchFiltered && (
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
+              <select
+                value={selectedRoleFilter}
+                onChange={(e) => setSelectedRoleFilter(e.target.value)}
+                aria-label="Filter users by role"
+                className="h-9 px-3 rounded glass-input font-body text-body-sm text-on-surface w-full sm:w-auto sm:min-w-[140px] max-w-full"
+              >
+                <option value="all">All Roles</option>
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+
+              {isCampusWideUserDirectory && (
+                <select
+                  value={selectedDepartmentFilter}
+                  onChange={(e) => setSelectedDepartmentFilter(e.target.value)}
+                  aria-label="Filter users by department"
+                  className="h-9 px-3 rounded glass-input font-body text-body-sm text-on-surface w-full sm:w-auto sm:min-w-[160px] max-w-full"
+                >
+                  <option value="all">All Departments</option>
+                  {departmentFilterOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div className="relative w-full sm:w-64 lg:w-72">
+                <Search
+                  className="w-4 h-4 stroke-[2] text-on-surface-secondary z-10 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  ref={userSearchInputRef}
+                  type="search"
+                  value={userSearchQuery}
+                  onChange={(e) => setUserSearchQuery(e.target.value)}
+                  placeholder="Search name, email, role, or dept..."
+                  aria-label="Search users"
+                  className="w-full h-9 pl-9 pr-8 rounded glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted [&::-webkit-search-cancel-button]:hidden"
+                />
+                {isSearchFiltered && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setUserSearchQuery("");
+                      userSearchInputRef.current?.focus();
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-subtle/70 transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              {hasActiveFilters && (
                 <button
                   type="button"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setUserSearchQuery("");
-                    userSearchInputRef.current?.focus();
-                  }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-subtle/70 transition-colors"
+                  onClick={clearAllFilters}
+                  className="inline-flex items-center gap-1 h-9 px-2.5 rounded font-label text-label-sm text-primary hover:bg-primary-container/50 hover:underline whitespace-nowrap shrink-0 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Clear filters</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                disabled={refreshingAssignments || loadingAssignments}
+                onClick={() => void handleRefreshUsers()}
+                aria-label="Refresh users"
+                title="Refresh users"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:border-primary hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${refreshingAssignments ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>Refresh</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isInitialUsersLoading || filteredUsers.length === 0}
+                onClick={handleExportFilteredUsers}
+                aria-label={
+                  filteredUsers.length === 0
+                    ? "No users to export"
+                    : `Export ${filteredUsers.length} filtered ${
+                        filteredUsers.length === 1 ? "user" : "users"
+                      } to CSV`
+                }
+                title={
+                  filteredUsers.length === 0
+                    ? "No users to export"
+                    : `Export ${filteredUsers.length} ${
+                        filteredUsers.length === 1 ? "user" : "users"
+                      } as CSV`
+                }
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:border-primary hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Export</span>
+              </button>
             </div>
           </div>
 
@@ -2027,16 +2302,16 @@ export function RolesManager() {
             </div>
           ) : filteredUsers.length === 0 ? (
             <div className="p-8 text-center flex flex-col items-center gap-2 font-body text-body-sm text-on-surface-muted">
-              <span>No users match “{trimmedSearchQuery}”.</span>
+              <span>No users match the selected filters.</span>
               <button
                 type="button"
                 onClick={() => {
-                  setUserSearchQuery("");
+                  clearAllFilters();
                   userSearchInputRef.current?.focus();
                 }}
                 className="font-label text-label-sm text-primary hover:underline"
               >
-                Clear search
+                Clear filters
               </button>
             </div>
           ) : (

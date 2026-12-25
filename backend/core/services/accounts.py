@@ -55,6 +55,7 @@ ALLOWED_STAFF_DESIGNATION_TO_ROLE: dict[str, tuple[str, str]] = {
 
 _TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
 _YEAR_PREFIX_RE = re.compile(r"^\s*([1-4])\s*(?:st|nd|rd|th)?(?:\s*year)?\s*$", re.IGNORECASE)
+_NULL_LITERALS: frozenset[str] = frozenset({"null", "none", "nil"})
 
 
 class AccountProvisionError(Exception):
@@ -141,8 +142,34 @@ def _resolve_hod_department(
     department_id: Any,
     department_name: str | None,
     allowed_dept_ids: set[UUID],
+    *,
+    explicit_null_dept_id: bool = False,
+    explicit_null_dept_name: bool = False,
 ) -> tuple[Community, str]:
     """Enforce that HODs can only target their own department Community(ies)."""
+    if not allowed_dept_ids:
+        raise AccountProvisionError(
+            403, "HODs can only create accounts within their own department."
+        )
+
+    if isinstance(department_id, str) and department_id.strip().lower() in _NULL_LITERALS:
+        explicit_null_dept_id = True
+        department_id = None
+    if department_name and department_name.strip().lower() in _NULL_LITERALS:
+        explicit_null_dept_name = True
+        department_name = None
+
+    if explicit_null_dept_id and not department_name:
+        raise AccountProvisionError(
+            403,
+            "HODs cannot create departmentless accounts; accounts must belong to your own department.",
+        )
+    if explicit_null_dept_name and not department_id:
+        raise AccountProvisionError(
+            403,
+            "HODs cannot create departmentless accounts; accounts must belong to your own department.",
+        )
+
     if not department_id and not department_name:
         if len(allowed_dept_ids) == 1:
             sole_id = next(iter(allowed_dept_ids))
@@ -157,24 +184,35 @@ def _resolve_hod_department(
             return dept, dept.name
         raise AccountProvisionError(400, "Department is required.")
 
-    dept_uuid = _parse_uuid(department_id)
-    if department_id and dept_uuid is None:
-        raise AccountProvisionError(400, "Invalid department ID.")
-
-    dept: Community | None = None
-    if dept_uuid is not None:
+    if department_id:
+        dept_uuid = _parse_uuid(department_id)
+        if dept_uuid is None:
+            raise AccountProvisionError(400, "Invalid department ID.")
         dept = Community.objects.filter(
             id=dept_uuid,
             kind=CommunityKind.DEPARTMENT,
         ).first()
-    elif department_name:
-        cleaned = department_name.strip()
-        dept = (
-            Community.objects.filter(kind=CommunityKind.DEPARTMENT)
-            .filter(Q(name__iexact=cleaned) | Q(slug__iexact=cleaned))
-            .first()
-        )
+        if dept is None or dept.id not in allowed_dept_ids:
+            raise AccountProvisionError(
+                403, "HODs can only create accounts within their own department."
+            )
+        if department_name:
+            cleaned_name = department_name.strip().lower()
+            if cleaned_name not in {
+                dept.name.strip().lower(),
+                dept.slug.strip().lower(),
+            }:
+                raise AccountProvisionError(
+                    403, "HODs can only create accounts within their own department."
+                )
+        return dept, dept.name
 
+    cleaned = (department_name or "").strip()
+    dept = (
+        Community.objects.filter(kind=CommunityKind.DEPARTMENT)
+        .filter(Q(name__iexact=cleaned) | Q(slug__iexact=cleaned))
+        .first()
+    )
     if dept is None or dept.id not in allowed_dept_ids:
         raise AccountProvisionError(
             403, "HODs can only create accounts within their own department."
@@ -187,6 +225,7 @@ def provision_single_account(
     raw: dict[str, Any],
     *,
     scope: dict | None = None,
+    explicit_fields: set[str] | frozenset[str] | None = None,
 ) -> tuple[Profile, str | None, int]:
     """Validate hierarchy, department scope, and fields, then create a user + RBAC role."""
     resolved_scope = scope if scope is not None else get_account_provisioning_scope(actor)
@@ -268,10 +307,22 @@ def provision_single_account(
     ) or None
 
     if resolved_scope["is_department_scoped"]:
+        explicit_null_dept_id = bool(
+            explicit_fields is not None
+            and "department_id" in explicit_fields
+            and raw_dept_id is None
+        )
+        explicit_null_dept_name = bool(
+            explicit_fields is not None
+            and ("department" in explicit_fields or "department_name" in explicit_fields)
+            and not raw_dept_name
+        )
         dept_obj, dept_name = _resolve_hod_department(
             raw_dept_id,
             raw_dept_name,
             set(resolved_scope["department_ids"]),
+            explicit_null_dept_id=explicit_null_dept_id,
+            explicit_null_dept_name=explicit_null_dept_name,
         )
     else:
         if (
@@ -393,6 +444,42 @@ def provision_single_account(
     extra_scope_type: str = ScopeType.GLOBAL
     extra_scope_id: UUID | None = None
     raw_role_id = raw.get("role_id")
+    raw_role_scope_id = raw.get("role_scope_id")
+
+    if (
+        resolved_scope["is_department_scoped"]
+        and raw_role_scope_id is not None
+        and _clean_str(raw_role_scope_id) != ""
+    ):
+        allowed_dept_ids = set(resolved_scope["department_ids"])
+        if _clean_str(raw_role_scope_id).lower() in _NULL_LITERALS:
+            raise AccountProvisionError(
+                403, "HODs can only assign roles within their own department."
+            )
+        check_scope_uuid = _parse_uuid(raw_role_scope_id)
+        if check_scope_uuid is None:
+            raise AccountProvisionError(400, "Invalid role scope community ID.")
+        scope_comm = Community.objects.filter(id=check_scope_uuid).first()
+        if scope_comm is None:
+            raise AccountProvisionError(
+                403, "HODs can only assign roles within their own department."
+            )
+        if (
+            scope_comm.kind == CommunityKind.DEPARTMENT
+            and scope_comm.id not in allowed_dept_ids
+        ):
+            raise AccountProvisionError(
+                403, "HODs can only assign roles within their own department."
+            )
+        if raw_role_id is None or _clean_str(raw_role_id) == "":
+            if (
+                scope_comm.kind != CommunityKind.DEPARTMENT
+                or scope_comm.id not in allowed_dept_ids
+            ):
+                raise AccountProvisionError(
+                    403, "HODs can only assign roles within their own department."
+                )
+
     if raw_role_id is not None and _clean_str(raw_role_id) != "":
         role_uuid = _parse_uuid(raw_role_id)
         if role_uuid is None:
@@ -406,7 +493,6 @@ def provision_single_account(
             )
 
         extra_comm: Community | None = None
-        raw_role_scope_id = raw.get("role_scope_id")
         if extra_role.slug == "principal":
             extra_scope_type = ScopeType.GLOBAL
             extra_scope_id = None
