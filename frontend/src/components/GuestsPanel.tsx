@@ -40,16 +40,19 @@ import {
 } from "@/config/brand";
 import {
   ApiError,
+  CACHE_KEYS,
   attendanceApi,
   eventsApi,
   getAccessToken,
   registrationsApi,
   type AttendanceMode,
+  type Community,
   type EventDetail,
   type EventSummary,
   type RegistrationStatus,
 } from "@/lib/api";
 import { emitDataSync, useDataSync, type DataSyncPayload } from "@/lib/dataSync";
+import { readMemoryCache } from "@/lib/memoryCache";
 
 type GuestStatusFilter =
   | "all"
@@ -61,6 +64,38 @@ type GuestStatusFilter =
 
 type ProgramFilter = "all" | "UG" | "PG";
 type YearFilter = "all" | "1" | "2" | "3" | "4";
+
+const NO_DEPARTMENT_VALUE = "__no_department__";
+
+const COMMUNITIES_CACHE_KEYS = [
+  CACHE_KEYS.communities("?active_only=true"),
+  CACHE_KEYS.communities("?active_only=false"),
+  CACHE_KEYS.communities("?kind=department"),
+  CACHE_KEYS.communities(""),
+];
+
+function getCachedDepartmentNames(): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const key of COMMUNITIES_CACHE_KEYS) {
+    const cached = readMemoryCache<Community[]>(key);
+    if (!cached?.data) continue;
+    for (const item of cached.data) {
+      if (item.kind !== "department" || item.is_active === false) continue;
+      const trimmed = item.name.trim();
+      if (!trimmed) continue;
+      const normalized = trimmed.toLowerCase();
+      if (seen.has(normalized)) continue;
+      seen.add(normalized);
+      names.push(trimmed);
+    }
+  }
+  return names;
+}
+
+function normalizeDepartmentKey(value: string | null | undefined): string {
+  return (value || "").trim().toLowerCase();
+}
 
 export interface GuestRecord {
   id: string;
@@ -377,11 +412,13 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
     { id: string; slug: string; title: string; attendance_mode: AttendanceMode }[]
   >([]);
   const [guests, setGuests] = useState<GuestRecord[]>([]);
+  const [campusDepartments, setCampusDepartments] = useState<string[]>([]);
 
   // Filters
   const [selectedEventId, setSelectedEventId] = useState<string>(event?.id || "all");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<GuestStatusFilter>("all");
+  const [departmentFilter, setDepartmentFilter] = useState<string>("all");
   const [programFilter, setProgramFilter] = useState<ProgramFilter>("all");
   const [yearFilter, setYearFilter] = useState<YearFilter>("all");
 
@@ -552,6 +589,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
 
   useEffect(() => {
     setMounted(true);
+    setCampusDepartments(getCachedDepartmentNames());
   }, []);
 
   useEffect(() => {
@@ -613,7 +651,11 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
               student_email: reg.student_email,
               student_phone: reg.student_phone,
               student_roll_number: reg.student_roll_number,
-              department_name: rosterEntry?.department_name || parsed.department,
+              department_name:
+                (rosterEntry?.department_name || "").trim() ||
+                (typeof reg.student_department_name === "string"
+                  ? reg.student_department_name.trim()
+                  : parsed.department),
               program_level:
                 (rosterEntry?.program_level as ProgramLevel | null) || parsed.level,
               year_of_study: rosterEntry?.year_of_study ?? parsed.year,
@@ -709,7 +751,11 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                 student_email: reg.student_email,
                 student_phone: reg.student_phone,
                 student_roll_number: reg.student_roll_number,
-                department_name: rosterEntry?.department_name || parsed.department,
+                department_name:
+                (rosterEntry?.department_name || "").trim() ||
+                (typeof reg.student_department_name === "string"
+                  ? reg.student_department_name.trim()
+                  : parsed.department),
                 program_level:
                   (rosterEntry?.program_level as ProgramLevel | null) || parsed.level,
                 year_of_study: rosterEntry?.year_of_study ?? parsed.year,
@@ -809,6 +855,10 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
         }
       }
 
+      if (syncEvent.topic === "communities") {
+        setCampusDepartments(getCachedDepartmentNames());
+      }
+
       if (
         (syncEvent.source !== "GuestsPanel" || syncEvent.fromBroadcast) &&
         !usingFallback &&
@@ -825,6 +875,55 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
     return guests.filter((g) => g.event_id === selectedEventId);
   }, [guests, selectedEventId]);
 
+  const departmentFilterOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    let hasWithoutDepartment = false;
+
+    for (const g of eventScopedGuests) {
+      const trimmed = (g.department_name || "").trim();
+      if (!trimmed) {
+        hasWithoutDepartment = true;
+        continue;
+      }
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.set(key, trimmed);
+      }
+    }
+
+    for (const deptName of campusDepartments) {
+      const trimmed = deptName.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.set(key, trimmed);
+      }
+    }
+
+    const sorted = Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+    return {
+      departments: sorted,
+      hasWithoutDepartment,
+    };
+  }, [eventScopedGuests, campusDepartments]);
+
+  useEffect(() => {
+    if (loading || departmentFilter === "all") return;
+    if (departmentFilter === NO_DEPARTMENT_VALUE) {
+      if (!departmentFilterOptions.hasWithoutDepartment) {
+        setDepartmentFilter("all");
+      }
+      return;
+    }
+    const target = normalizeDepartmentKey(departmentFilter);
+    const exists = departmentFilterOptions.departments.some(
+      (name) => normalizeDepartmentKey(name) === target
+    );
+    if (!exists) {
+      setDepartmentFilter("all");
+    }
+  }, [loading, departmentFilter, departmentFilterOptions]);
+
   const summaryStats = useMemo(() => {
     const total = eventScopedGuests.filter((g) => g.status !== "rejected").length;
     const checkedIn = eventScopedGuests.filter(
@@ -838,6 +937,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
 
   const filteredGuests = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const deptTarget = normalizeDepartmentKey(departmentFilter);
     return eventScopedGuests.filter((g) => {
       if (statusFilter === "confirmed" && g.status !== "registered") return false;
       if (statusFilter === "checked_in" && g.status !== "attended" && g.status !== "partial")
@@ -845,6 +945,12 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
       if (statusFilter === "waitlisted" && g.status !== "waitlisted") return false;
       if (statusFilter === "pending_verification" && g.status !== "payment_pending") return false;
       if (statusFilter === "cancelled" && g.status !== "rejected") return false;
+
+      if (departmentFilter === NO_DEPARTMENT_VALUE) {
+        if ((g.department_name || "").trim()) return false;
+      } else if (departmentFilter !== "all") {
+        if (normalizeDepartmentKey(g.department_name) !== deptTarget) return false;
+      }
 
       if (programFilter !== "all" && g.program_level !== programFilter) return false;
       if (yearFilter !== "all" && String(g.year_of_study ?? "") !== yearFilter) return false;
@@ -864,11 +970,11 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
       }
       return true;
     });
-  }, [eventScopedGuests, search, statusFilter, programFilter, yearFilter]);
+  }, [eventScopedGuests, search, statusFilter, departmentFilter, programFilter, yearFilter]);
 
   useEffect(() => {
     setPage(1);
-  }, [selectedEventId, search, statusFilter, programFilter, yearFilter]);
+  }, [selectedEventId, search, statusFilter, departmentFilter, programFilter, yearFilter]);
 
   const totalGuestPages = Math.max(1, Math.ceil(filteredGuests.length / pageSize));
   const currentGuestPage = Math.min(page, totalGuestPages);
@@ -1145,7 +1251,10 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
           student_email: reg.student_email,
           student_phone: reg.student_phone,
           student_roll_number: reg.student_roll_number,
-          department_name: reg.student_department_name || parsed.department,
+          department_name:
+            typeof reg.student_department_name === "string"
+              ? reg.student_department_name.trim()
+              : parsed.department,
           program_level: (reg.student_program_level as ProgramLevel | null) || parsed.level,
           year_of_study: reg.student_year_of_study ?? parsed.year,
           academic_label:
@@ -1255,9 +1364,10 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
         </section>
         <section className="glass-panel rounded-lg p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <Skeleton className="h-10 flex-1 min-w-[220px] rounded-md" />
-            <Skeleton className="h-10 w-28 rounded-md" />
+            <Skeleton className="h-10 flex-1 min-w-[200px] rounded-md" />
+            <Skeleton className="h-10 w-36 rounded-md" />
             <Skeleton className="h-10 w-32 rounded-md" />
+            <Skeleton className="h-10 w-28 rounded-md" />
           </div>
           <Skeleton className="h-10 w-full max-w-xl rounded-md" />
         </section>
@@ -1479,8 +1589,8 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
 
       {/* Filter & Search Toolbar */}
       <section className="flex flex-col gap-2.5 md:glass-panel md:rounded-lg md:p-4 md:gap-3">
-        <div className="flex flex-col md:flex-row md:flex-wrap md:items-center gap-2.5 md:gap-3">
-          <div className="relative flex-1 min-w-0 md:min-w-[230px]">
+        <div className="flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap md:items-center gap-2.5 md:gap-3">
+          <div className="relative flex-1 min-w-0 md:min-w-[180px]">
             <Search
               className="w-4 h-4 text-on-surface-muted absolute left-3.5 md:left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
@@ -1494,7 +1604,24 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2 md:flex md:items-center md:gap-3">
+          <div className="grid grid-cols-2 gap-2 md:flex md:items-center md:gap-3 shrink-0">
+            <select
+              aria-label="Filter by department"
+              value={departmentFilter}
+              onChange={(e) => setDepartmentFilter(e.target.value)}
+              className="col-span-2 md:col-span-1 h-10 px-3 rounded-full md:rounded-md glass-input font-label text-[12.5px] md:text-label-md text-on-surface md:max-w-[200px] focus:outline-none focus:border-primary"
+            >
+              <option value="all">All Departments</option>
+              {departmentFilterOptions.departments.map((deptName) => (
+                <option key={deptName} value={deptName}>
+                  {deptName}
+                </option>
+              ))}
+              {departmentFilterOptions.hasWithoutDepartment && (
+                <option value={NO_DEPARTMENT_VALUE}>No Department</option>
+              )}
+            </select>
+
             <select
               aria-label="Filter by UG or PG"
               value={programFilter}
@@ -1557,12 +1684,13 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                 onClick={() => {
                   setSearch("");
                   setStatusFilter("all");
+                  setDepartmentFilter("all");
                   setProgramFilter("all");
                   setYearFilter("all");
                 }}
                 className="btn-glass-secondary min-h-[40px] px-4 py-2 rounded-xl md:rounded-md font-label text-label-md"
               >
-                Reset Filters
+                Clear filters
               </button>
             )}
             {!readOnly && (
