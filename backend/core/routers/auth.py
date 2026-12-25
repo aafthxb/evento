@@ -123,6 +123,8 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         effective_perms = effective_perms | {"roles.manage"}
         if role_scope["is_global"]:
             effective_perms = effective_perms | get_actor_grantable_permissions(user)
+    if provisioning_scope["can_create_accounts"]:
+        effective_perms = effective_perms | {"accounts.create"}
     directory_scope = get_user_directory_scope(user)
     if directory_scope["can_view"]:
         effective_perms = effective_perms | {

@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { formatOptionalRollNumber } from "@/lib/accountSignup";
 import {
@@ -328,8 +329,23 @@ export function ODAndReportsPanel({
           )}
 
           {odLoading ? (
-            <div className="glass-panel rounded-md p-8 text-center text-body-sm text-on-surface-muted">
-              Loading department OD letter groupings...
+            <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading OD letter groupings">
+              {Array.from({ length: 2 }).map((_, idx) => (
+                <section key={idx} className="glass-panel rounded-md overflow-hidden">
+                  <div className="p-4 border-b border-border-subtle flex flex-wrap items-center justify-between gap-3 bg-surface-subtle/30">
+                    <div className="flex flex-col gap-1.5">
+                      <Skeleton className="h-5 w-48" />
+                      <Skeleton className="h-3.5 w-60 max-w-full" />
+                    </div>
+                    <Skeleton className="h-9 w-32 rounded" />
+                  </div>
+                  <div className="p-4 flex flex-col gap-2.5">
+                    <Skeleton className="h-7 w-full rounded-sm" />
+                    <Skeleton className="h-10 w-full rounded-sm" />
+                    <Skeleton className="h-10 w-full rounded-sm" />
+                  </div>
+                </section>
+              ))}
             </div>
           ) : !odData || odData.departments.length === 0 ? (
             <div className="glass-panel rounded-md p-8 text-center font-body text-body-md text-on-surface-muted">
@@ -836,9 +852,41 @@ export function ODAndReportsPanel({
           </section>
 
           {certLoading ? (
-            <div className="glass-panel rounded-md p-6 text-center text-body-sm text-on-surface-muted">
-              Loading eligible certificate recipients...
-            </div>
+            <section className="glass-panel rounded-md overflow-hidden" aria-busy="true" aria-label="Loading certificate recipients">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                      <th className="py-2.5 px-4">Student</th>
+                      <th className="py-2.5 px-3">Cert ID</th>
+                      <th className="py-2.5 px-3">Email Status</th>
+                      <th className="py-2.5 px-4 text-right">PDF</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-footer">
+                    {Array.from({ length: 4 }).map((_, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2.5 px-4">
+                          <div className="flex flex-col gap-1.5">
+                            <Skeleton className="h-4 w-36" />
+                            <Skeleton className="h-3 w-48" />
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <Skeleton className="h-4 w-24" />
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <Skeleton className="h-5 w-20 rounded-sm" />
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          <Skeleton className="h-7 w-16 rounded inline-block" />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           ) : certStatus && certStatus.recipients.length > 0 ? (
             <section className="glass-panel rounded-md overflow-hidden">
               <div className="overflow-x-auto">

@@ -29,7 +29,10 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
-import { Skeleton } from "@/components/ui/Skeleton";
+import {
+  ManagedEventsGridSkeleton,
+  ManagedEventsPageSkeleton,
+} from "@/components/PageSkeletons";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { CAMPUS_VENUES, formatEventStatusLabel } from "@/config/brand";
 import {
@@ -450,7 +453,7 @@ function ManageEventsContent() {
                     >
                       {showCreateAccountQuickLink && (
                         <Link
-                          href="/admin/accounts"
+                          href="/accounts"
                           role="menuitem"
                           onClick={() => setAdminMenuOpen(false)}
                           className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
@@ -461,7 +464,7 @@ function ManageEventsContent() {
                       )}
                       {showCommunitiesQuickLink && (
                         <Link
-                          href="/admin/communities"
+                          href="/communities"
                           role="menuitem"
                           onClick={() => setAdminMenuOpen(false)}
                           className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
@@ -472,7 +475,7 @@ function ManageEventsContent() {
                       )}
                       {showRolesQuickLink && (
                         <Link
-                          href="/admin/roles"
+                          href="/roles"
                           role="menuitem"
                           onClick={() => setAdminMenuOpen(false)}
                           className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
@@ -483,7 +486,7 @@ function ManageEventsContent() {
                       )}
                       {showLogsQuickLink && (
                         <Link
-                          href="/admin/logs"
+                          href="/logs"
                           role="menuitem"
                           onClick={() => setAdminMenuOpen(false)}
                           className="min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium text-on-surface hover:bg-primary-container/60 hover:text-primary transition-colors"
@@ -497,7 +500,7 @@ function ManageEventsContent() {
                 </>
               ) : showCreateAccountQuickLink ? (
                 <Link
-                  href="/admin/accounts"
+                  href="/accounts"
                   aria-label="Create account"
                   className="w-8 h-8 rounded-full glass-mobile-pill-btn flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
                 >
@@ -505,7 +508,7 @@ function ManageEventsContent() {
                 </Link>
               ) : showCommunitiesQuickLink ? (
                 <Link
-                  href="/admin/communities"
+                  href="/communities"
                   aria-label="Manage communities"
                   className="w-8 h-8 rounded-full glass-mobile-pill-btn flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
                 >
@@ -513,7 +516,7 @@ function ManageEventsContent() {
                 </Link>
               ) : showRolesQuickLink ? (
                 <Link
-                  href="/admin/roles"
+                  href="/roles"
                   aria-label="Manage roles and access"
                   className="w-8 h-8 rounded-full glass-mobile-pill-btn flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
                 >
@@ -617,23 +620,7 @@ function ManageEventsContent() {
           </Link>
         </section>
       ) : loading ? (
-        <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading managed events">
-          {Array.from({ length: 5 }).map((_, idx) => (
-            <article
-              key={idx}
-              className="glass-panel rounded-[20px] md:rounded-md p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4"
-            >
-              <div className="flex flex-col gap-2 flex-1 min-w-[220px]">
-                <Skeleton className="h-5 w-60 max-w-full" />
-                <Skeleton className="h-4 w-48 max-w-full" />
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <Skeleton className="h-6 w-24 rounded-full md:rounded-sm" />
-                <Skeleton className="h-9 w-24 rounded" />
-              </div>
-            </article>
-          ))}
-        </div>
+        <ManagedEventsGridSkeleton />
       ) : events.length === 0 ? (
         <section className="glass-panel rounded-[20px] md:rounded-md p-8 flex flex-col items-center text-center gap-3">
           <CalendarCheck className="w-8 h-8 text-primary" aria-hidden="true" />
@@ -878,40 +865,7 @@ function ManageEventsContent() {
 export default function ManagePage() {
   return (
     <AppShell hideMobileTopBar>
-      <Suspense
-        fallback={
-          <div className="flex flex-col gap-6" aria-busy="true" aria-label="Loading managed events">
-            <MobileHeader title="Managed Events" />
-            <header className="hidden md:flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-col gap-1.5">
-                <Skeleton className="h-8 w-48" />
-                <Skeleton className="h-4 w-80 max-w-full" />
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <Skeleton className="h-10 w-36 rounded" />
-                <Skeleton className="h-10 w-32 rounded" />
-              </div>
-            </header>
-            <div className="flex flex-col gap-3">
-              {Array.from({ length: 5 }).map((_, idx) => (
-                <article
-                  key={idx}
-                  className="glass-panel rounded-[20px] md:rounded-md p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4"
-                >
-                  <div className="flex flex-col gap-2 flex-1 min-w-[220px]">
-                    <Skeleton className="h-5 w-60 max-w-full" />
-                    <Skeleton className="h-4 w-48 max-w-full" />
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <Skeleton className="h-6 w-24 rounded-full md:rounded-sm" />
-                    <Skeleton className="h-9 w-24 rounded" />
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
-        }
-      >
+      <Suspense fallback={<ManagedEventsPageSkeleton />}>
         <ManageEventsContent />
       </Suspense>
     </AppShell>

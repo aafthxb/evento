@@ -14,8 +14,11 @@ import {
 import { AdminModal } from "@/components/AdminModal";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
+import {
+  AuditLogsSkeleton,
+  AuditLogsTableSkeleton,
+} from "@/components/PageSkeletons";
 import { PaginationBar } from "@/components/PaginationBar";
-import { Skeleton } from "@/components/ui/Skeleton";
 import {
   adminLogsApi,
   ApiError,
@@ -119,39 +122,6 @@ function formatMetadataEntries(meta: Record<string, unknown> | undefined): strin
     }
   }
   return entries.slice(0, 4);
-}
-
-function AuditLogsSkeleton() {
-  return (
-    <div
-      className="flex flex-col gap-6"
-      aria-busy="true"
-      aria-label="Loading audit logs"
-    >
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <Skeleton className="h-8 w-40" />
-          <Skeleton className="h-4 w-80 max-w-full" />
-        </div>
-        <Skeleton className="h-10 w-28 rounded" />
-      </header>
-      <section className="glass-panel rounded-md p-4 grid grid-cols-1 md:grid-cols-3 gap-3">
-        <Skeleton className="h-10 w-full rounded" />
-        <Skeleton className="h-10 w-full rounded" />
-        <Skeleton className="h-10 w-full rounded" />
-      </section>
-      <section className="glass-panel rounded-md overflow-hidden p-5 flex flex-col gap-3">
-        {Array.from({ length: 6 }).map((_, idx) => (
-          <div key={idx} className="flex items-center justify-between gap-4 py-2">
-            <Skeleton className="h-4 w-36" />
-            <Skeleton className="h-4 w-44" />
-            <Skeleton className="h-5 w-28 rounded-sm" />
-            <Skeleton className="h-4 w-52 flex-1" />
-          </div>
-        ))}
-      </section>
-    </div>
-  );
 }
 
 export function AuditLogsPanel() {
@@ -294,7 +264,7 @@ export function AuditLogsPanel() {
           <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
             {!user ? (
               <Link
-                href="/register?mode=login&next=/admin/logs"
+                href="/register?mode=login&next=/logs"
                 className="inline-flex items-center min-h-[40px] px-5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
               >
                 Sign In
@@ -489,9 +459,7 @@ export function AuditLogsPanel() {
         </div>
 
         {loading && logs.length === 0 ? (
-          <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
-            Loading audit logs...
-          </div>
+          <AuditLogsTableSkeleton />
         ) : logs.length === 0 ? (
           <div className="p-10 text-center flex flex-col items-center gap-2">
             <ScrollText className="w-7 h-7 text-on-surface-muted" aria-hidden="true" />

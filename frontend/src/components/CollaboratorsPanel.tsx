@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { MailPlus, Trash2, UserCheck, Clock } from "lucide-react";
 
+import { Skeleton } from "@/components/ui/Skeleton";
 import {
   ApiError,
   eventsApi,
@@ -176,8 +177,40 @@ export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelPro
         </div>
 
         {loading ? (
-          <div className="p-6 text-center font-body text-body-sm text-on-surface-muted">
-            Loading collaborators...
+          <div className="overflow-x-auto" aria-busy="true" aria-label="Loading collaborators">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                  <th className="py-2.5 px-5">Email / User</th>
+                  <th className="py-2.5 px-4">Role</th>
+                  <th className="py-2.5 px-4">Status</th>
+                  {canManage && <th className="py-2.5 px-5 text-right">Remove</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-footer">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <tr key={idx}>
+                    <td className="py-3 px-5">
+                      <div className="flex flex-col gap-1.5">
+                        <Skeleton className="h-4 w-36" />
+                        <Skeleton className="h-3 w-44" />
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <Skeleton className="h-5 w-24 rounded-sm" />
+                    </td>
+                    <td className="py-3 px-4">
+                      <Skeleton className="h-5 w-20 rounded-sm" />
+                    </td>
+                    {canManage && (
+                      <td className="py-3 px-5 text-right">
+                        <Skeleton className="h-7 w-7 rounded inline-block" />
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : items.length === 0 ? (
           <div className="p-6 text-center font-body text-body-sm text-on-surface-muted">

@@ -8,7 +8,7 @@ import { Clock, Download, Ticket } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { TicketsGridSkeleton } from "@/components/PageSkeletons";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   CACHE_KEYS,
@@ -249,34 +249,7 @@ export default function TicketsPage() {
             </div>
 
             {loading ? (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6" aria-busy="true" aria-label="Loading tickets">
-                {Array.from({ length: 4 }).map((_, idx) => (
-                  <article
-                    key={idx}
-                    className="glass-panel rounded-[24px] md:rounded-md overflow-hidden flex flex-col justify-between"
-                  >
-                    <div className="p-5 flex items-start justify-between gap-4">
-                      <div className="flex flex-col gap-2.5 flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <Skeleton className="h-5 w-20 rounded-sm" />
-                          <Skeleton className="h-4 w-24" />
-                        </div>
-                        <Skeleton className="h-6 w-56 max-w-full" />
-                        <Skeleton className="h-4 w-64 max-w-full" />
-                        <div className="flex items-center gap-3 pt-1">
-                          <Skeleton className="h-3.5 w-24" />
-                          <Skeleton className="h-3.5 w-20" />
-                        </div>
-                      </div>
-                      <Skeleton className="w-[96px] h-[96px] md:w-[104px] md:h-[104px] rounded shrink-0" />
-                    </div>
-                    <div className="px-5 py-3 border-t border-border-footer bg-surface/50 flex items-center justify-between gap-2">
-                      <Skeleton className="h-4 w-36" />
-                      <Skeleton className="h-4 w-28" />
-                    </div>
-                  </article>
-                ))}
-              </div>
+              <TicketsGridSkeleton />
             ) : activeList.length === 0 ? (
               <section className="glass-panel rounded-[24px] md:rounded-md p-8 flex flex-col items-center text-center gap-3">
                 <Ticket className="w-8 h-8 text-primary" aria-hidden="true" />

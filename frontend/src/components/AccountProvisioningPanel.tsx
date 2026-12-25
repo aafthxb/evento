@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { AccountProvisioningSkeleton } from "@/components/PageSkeletons";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   FALLBACK_DEPARTMENTS,
@@ -82,34 +82,6 @@ const ROLE_LABELS: Record<string, string> = {
   hod: "HOD",
   principal: "Principal",
 };
-
-function AccountProvisioningSkeleton() {
-  return (
-    <div
-      className="flex flex-col gap-6"
-      aria-busy="true"
-      aria-label="Loading account provisioning"
-    >
-      <header className="flex flex-col gap-1.5">
-        <Skeleton className="h-8 w-52" />
-        <Skeleton className="h-4 w-96 max-w-full" />
-      </header>
-      <Skeleton className="h-11 w-72 max-w-full rounded-md" />
-      <section className="glass-panel rounded-md p-6 flex flex-col gap-4">
-        <Skeleton className="h-11 w-full rounded" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Skeleton className="h-11 w-full rounded" />
-          <Skeleton className="h-11 w-full rounded" />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Skeleton className="h-11 w-full rounded" />
-          <Skeleton className="h-11 w-full rounded" />
-        </div>
-        <Skeleton className="h-11 w-44 rounded mt-2" />
-      </section>
-    </div>
-  );
-}
 
 export function AccountProvisioningPanel() {
   const { user, authLoading } = useAuth();
@@ -280,10 +252,21 @@ export function AccountProvisioningPanel() {
           ([perm, enabled]) => !enabled || actorPermSet.has(perm)
         );
         if (!hasOnlyPerms) return false;
+        if (isDepartmentScoped) {
+          return r.slug !== "principal" && r.rank <= actorMaxRank && r.rank < 80;
+        }
         if (isPrincipalUser) return r.rank <= actorMaxRank;
         return r.rank < actorMaxRank;
       }),
-    [availableRoles, impliedBaseRoleSlug, isAdminUser, isPrincipalUser, actorMaxRank, actorPermSet]
+    [
+      availableRoles,
+      impliedBaseRoleSlug,
+      isAdminUser,
+      isDepartmentScoped,
+      isPrincipalUser,
+      actorMaxRank,
+      actorPermSet,
+    ]
   );
   const selectedExtraRole = useMemo(
     () => selectableExtraRoles.find((r) => r.id === selectedExtraRoleId) ?? null,
@@ -356,7 +339,7 @@ export function AccountProvisioningPanel() {
           <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
             {!user ? (
               <Link
-                href="/register?mode=login&next=/admin/accounts"
+                href="/register?mode=login&next=/accounts"
                 className="inline-flex items-center min-h-[40px] px-5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
               >
                 Sign In

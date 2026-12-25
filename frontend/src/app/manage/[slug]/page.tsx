@@ -2,6 +2,7 @@ import { Suspense } from "react";
 
 import { AppShell } from "@/components/AppShell";
 import { EventManagementHub } from "@/components/EventManagementHub";
+import { EventManagementHubSkeleton } from "@/components/PageSkeletons";
 import { BRAND } from "@/config/brand";
 
 export const metadata = {
@@ -16,13 +17,7 @@ export default async function ManageEventSlugPage({
   const { slug } = await params;
   return (
     <AppShell hideMobileTopBar>
-      <Suspense
-        fallback={
-          <div className="glass-panel rounded-md p-8 text-center text-body-md text-on-surface-muted mt-4 md:mt-0">
-            Loading hub...
-          </div>
-        }
-      >
+      <Suspense fallback={<EventManagementHubSkeleton />}>
         <EventManagementHub slug={slug} />
       </Suspense>
     </AppShell>

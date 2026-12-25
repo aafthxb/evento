@@ -46,25 +46,25 @@ const ORGANIZER_NAV: NavItem[] = [
 ];
 
 const CREATE_ACCOUNT_ADMIN_NAV_ITEM: NavItem = {
-  href: "/admin/accounts",
+  href: "/accounts",
   label: "Create Account",
   icon: UserPlus,
 };
 
 const COMMUNITIES_ADMIN_NAV_ITEM: NavItem = {
-  href: "/admin/communities",
+  href: "/communities",
   label: "Communities",
   icon: Users,
 };
 
 const ROLES_ADMIN_NAV_ITEM: NavItem = {
-  href: "/admin/roles",
+  href: "/roles",
   label: "Roles & Access",
   icon: Shield,
 };
 
 const AUDIT_LOGS_ADMIN_NAV_ITEM: NavItem = {
-  href: "/admin/logs",
+  href: "/logs",
   label: "Logs",
   icon: ScrollText,
 };

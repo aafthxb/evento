@@ -28,7 +28,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { DashboardPendingApprovals } from "@/components/DashboardPendingApprovals";
 import { MobileHeader } from "@/components/MobileHeader";
 import { NotificationBell, refreshNotifications } from "@/components/NotificationBell";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { DashboardContentSkeleton } from "@/components/PageSkeletons";
 import {
   ApiError,
   CACHE_KEYS,
@@ -338,60 +338,7 @@ export default function DashboardPage() {
             </div>
           </section>
         ) : loading ? (
-          <div className="flex flex-col gap-5 md:gap-6" aria-busy="true" aria-label="Loading dashboard">
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 md:gap-4">
-              {Array.from({ length: 4 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="glass-panel rounded-[18px] p-4 min-h-[100px] md:rounded-md md:p-5 md:min-h-0 flex flex-col justify-between gap-2.5 md:gap-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <Skeleton className="h-3.5 w-20 md:h-4 md:w-28" />
-                    <Skeleton className="w-7 h-7 rounded-full md:w-9 md:h-9 md:rounded-md" />
-                  </div>
-                  <Skeleton className="h-7 w-12 md:h-8 md:w-16" />
-                  <Skeleton className="hidden md:block h-3.5 w-24" />
-                </div>
-              ))}
-            </section>
-            <section className="grid grid-cols-1 lg:grid-cols-3 gap-5 md:gap-4">
-              <div className="lg:col-span-2 glass-panel rounded-[22px] md:rounded-md p-5 flex flex-col gap-4">
-                <div className="flex items-center justify-between">
-                  <Skeleton className="h-5 w-44 md:w-48" />
-                  <Skeleton className="h-4 w-16" />
-                </div>
-                <div className="flex flex-col gap-3">
-                  {Array.from({ length: 3 }).map((_, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded p-4 md:p-3.5 glass-input flex items-center justify-between gap-3"
-                    >
-                      <div className="flex flex-col gap-2 flex-1">
-                        <Skeleton className="h-4 w-48 max-w-full" />
-                        <Skeleton className="h-3.5 w-36" />
-                      </div>
-                      <Skeleton className="h-6 w-20 rounded-sm" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="glass-panel rounded-[20px] md:rounded-md p-5 flex flex-col gap-3.5 md:gap-3">
-                <Skeleton className="h-5 w-44 mb-1" />
-                {Array.from({ length: 5 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center justify-between gap-3 p-3.5 md:p-3 rounded glass-input"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Skeleton className="w-4 h-4 rounded-sm" />
-                      <Skeleton className="h-4 w-28" />
-                    </div>
-                    <Skeleton className="h-5 w-8 rounded-sm" />
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
+          <DashboardContentSkeleton />
         ) : (
           <div className="flex flex-col gap-5 md:gap-6">
             {/* Quick Stat Cards (2x2 compact grid on mobile, 4-col on desktop) */}

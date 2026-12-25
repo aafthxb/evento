@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -8,12 +9,17 @@ import {
   Building2,
   Pencil,
   Plus,
+  ShieldAlert,
   Trash2,
   Users,
 } from "lucide-react";
 
 import { AdminModal } from "@/components/AdminModal";
 import { useAuth } from "@/components/AuthProvider";
+import {
+  CommunitiesManagerSkeleton,
+  CommunitiesTableSkeleton,
+} from "@/components/PageSkeletons";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
@@ -42,8 +48,11 @@ function slugifyCommunity(value: string): string {
 export function CommunitiesManager() {
   const router = useRouter();
   const { user, authLoading } = useAuth();
+  const hasCommunityAccess = canManageCommunities(user);
   const { communities, loading, error, reload, upsertCommunity, removeCommunity } =
-    useCommunitiesDirectory();
+    useCommunitiesDirectory({
+      enabled: !authLoading && Boolean(user) && hasCommunityAccess,
+    });
 
   const [kindFilter, setKindFilter] = useState<"all" | CommunityKind>("all");
   const [page, setPage] = useState(1);
@@ -68,8 +77,6 @@ export function CommunitiesManager() {
   const [coordEmail, setCoordEmail] = useState("");
   const [leadEmailsText, setLeadEmailsText] = useState("");
   const [handoverError, setHandoverError] = useState<string | null>(null);
-
-  const hasCommunityAccess = canManageCommunities(user);
 
   const visibleCommunities = useMemo(
     () =>
@@ -272,6 +279,56 @@ export function CommunitiesManager() {
     }
   };
 
+  if (authLoading) {
+    return <CommunitiesManagerSkeleton />;
+  }
+
+  if (!user || !hasCommunityAccess) {
+    return (
+      <div className="flex flex-col gap-6">
+        <header className="flex flex-col gap-1">
+          <h1 className="font-headline text-headline-lg text-on-surface">
+            Communities
+          </h1>
+          <p className="font-body text-body-md text-on-surface-secondary">
+            Manage academic departments, student clubs, and annual leadership handovers.
+          </p>
+        </header>
+
+        <section className="glass-panel rounded-md p-8 flex flex-col items-center text-center gap-3">
+          <span className="w-12 h-12 rounded-full bg-status-danger-bg text-status-danger flex items-center justify-center">
+            <ShieldAlert className="w-6 h-6" aria-hidden="true" />
+          </span>
+          <h2 className="font-headline text-headline-md text-on-surface">
+            Access Restricted
+          </h2>
+          <p className="font-body text-body-md text-on-surface-secondary max-w-md">
+            {!user
+              ? "Sign in with an authorized account that has communities.manage permission to manage campus departments and clubs."
+              : "Communities management requires Admin access or the communities.manage permission."}
+          </p>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
+            {!user ? (
+              <Link
+                href="/register?mode=login&next=/communities"
+                className="inline-flex items-center min-h-[40px] px-5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
+              >
+                Sign In
+              </Link>
+            ) : (
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface hover:border-primary hover:text-primary transition-colors"
+              >
+                Back to Dashboard
+              </Link>
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -345,9 +402,7 @@ export function CommunitiesManager() {
         </div>
 
         {loading ? (
-          <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
-            Loading communities...
-          </div>
+          <CommunitiesTableSkeleton />
         ) : visibleCommunities.length === 0 ? (
           <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
             No communities found.
@@ -460,14 +515,6 @@ export function CommunitiesManager() {
           </>
         )}
       </section>
-
-      {!authLoading && !hasCommunityAccess && (
-        <p className="font-body text-body-sm text-on-surface-muted">
-          Read-only view. Sign in as an authorized administrator with{" "}
-          <code className="font-mono text-mono-sm">communities.manage</code> to manage
-          communities or leadership handovers.
-        </p>
-      )}
 
       {/* Create / Edit Community Modal */}
       <AdminModal

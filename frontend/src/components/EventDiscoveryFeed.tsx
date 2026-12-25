@@ -14,6 +14,7 @@ import {
 
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
+import { ExploreEventsGridSkeleton } from "@/components/PageSkeletons";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { BRAND } from "@/config/brand";
@@ -27,6 +28,7 @@ import {
 } from "@/lib/api";
 import { readMemoryCache, writeMemoryCache } from "@/lib/memoryCache";
 import { deferDuringTabGlide } from "@/lib/navTransition";
+import { canManageCommunities } from "@/lib/permissions";
 
 const TIMELINE_TABS: { id: TimelineBucket; label: string }[] = [
   { id: "ongoing", label: "Ongoing" },
@@ -116,6 +118,7 @@ export function EventDiscoveryFeed({
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const { user, authLoading } = useAuth();
   const isSignedIn = Boolean(user);
+  const showCommunitiesLink = canManageCommunities(user);
 
   useEffect(() => {
     if (initialEvents !== undefined) {
@@ -333,12 +336,14 @@ export function EventDiscoveryFeed({
                   >
                     Free events only
                   </button>
-                  <Link
-                    href="/communities"
-                    className="min-h-[34px] px-3.5 rounded-full bg-white/85 border border-white text-[12px] font-medium text-on-surface-secondary inline-flex items-center whitespace-nowrap"
-                  >
-                    Communities
-                  </Link>
+                  {showCommunitiesLink && (
+                    <Link
+                      href="/communities"
+                      className="min-h-[34px] px-3.5 rounded-full bg-white/85 border border-white text-[12px] font-medium text-on-surface-secondary inline-flex items-center whitespace-nowrap"
+                    >
+                      Communities
+                    </Link>
+                  )}
                 </div>
                 {hasActiveMobileFilters && (
                   <button
@@ -442,31 +447,7 @@ export function EventDiscoveryFeed({
 
       {/* Event Cards Grid */}
       {loading ? (
-        <section
-          aria-busy="true"
-          aria-label="Loading campus events"
-          className="mt-1 md:mt-0"
-        >
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6 items-stretch">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <article
-                key={idx}
-                className="glass-panel rounded-[22px] md:rounded-md overflow-hidden flex flex-col justify-between h-full"
-              >
-                <Skeleton className="w-full aspect-video rounded-none" />
-                <div className="p-4 flex flex-col gap-2 flex-1">
-                  <Skeleton className="h-3.5 w-36" />
-                  <Skeleton className="h-5 w-4/5" />
-                  <Skeleton className="h-4 w-3/5" />
-                </div>
-                <footer className="hidden md:flex px-4 py-3 border-t border-border-footer items-center justify-between gap-2">
-                  <Skeleton className="h-4 w-24" />
-                  <Skeleton className="h-4 w-16" />
-                </footer>
-              </article>
-            ))}
-          </div>
-        </section>
+        <ExploreEventsGridSkeleton />
       ) : filteredEvents.length === 0 ? (
         <section className="glass-panel rounded-[22px] md:rounded-md p-8 sm:p-10 flex flex-col items-center text-center gap-4 mt-1 md:mt-0">
           <span className="w-12 h-12 rounded-full md:rounded-md bg-primary-container text-primary flex items-center justify-center">
@@ -505,12 +486,14 @@ export function EventDiscoveryFeed({
                 <span>Sign In</span>
               </Link>
             )}
-            <Link
-              href="/communities"
-              className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-full md:rounded glass-input text-on-surface hover:border-primary hover:text-primary font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
-            >
-              <span>View Communities</span>
-            </Link>
+            {showCommunitiesLink && (
+              <Link
+                href="/communities"
+                className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-full md:rounded glass-input text-on-surface hover:border-primary hover:text-primary font-label text-label-lg transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
+              >
+                <span>View Communities</span>
+              </Link>
+            )}
           </div>
         </section>
       ) : (

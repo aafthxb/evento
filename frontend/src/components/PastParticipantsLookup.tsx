@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Lock, Search, Users } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
+import { Skeleton } from "@/components/ui/Skeleton";
 import {
   ApiError,
   eventsApi,
@@ -135,8 +136,46 @@ export function PastParticipantsLookup({ eventId, isPast }: PastParticipantsLook
       )}
 
       {loading ? (
-        <div className="p-6 text-center font-body text-body-sm text-on-surface-muted">
-          Loading participants...
+        <div className="overflow-x-auto" aria-busy="true" aria-label="Loading participants">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                <th className="py-2.5 px-4">Student</th>
+                <th className="py-2.5 px-3">Cohort</th>
+                <th className="py-2.5 px-3">Roll Number</th>
+                <th className="py-2.5 px-3">Tier</th>
+                <th className="py-2.5 px-3">Scans</th>
+                <th className="py-2.5 px-3">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-footer">
+              {Array.from({ length: 5 }).map((_, idx) => (
+                <tr key={idx}>
+                  <td className="py-2.5 px-4">
+                    <div className="flex flex-col gap-1.5">
+                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-3 w-40" />
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <Skeleton className="h-4 w-24" />
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <Skeleton className="h-4 w-16" />
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <Skeleton className="h-4 w-20" />
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <Skeleton className="h-4 w-16" />
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <Skeleton className="h-5 w-20 rounded-sm" />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       ) : participants.length === 0 ? (
         <div className="p-6 text-center font-body text-body-sm text-on-surface-muted">

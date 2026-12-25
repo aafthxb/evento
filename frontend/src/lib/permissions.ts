@@ -100,7 +100,16 @@ export function getCreatableAccountRoles(
   if (user.creatable_account_roles && user.creatable_account_roles.length > 0) {
     return user.creatable_account_roles;
   }
-  if (isAdmin(user) || user.permissions.includes("accounts.create")) {
+  if (isAdmin(user) || isPrincipal(user)) {
+    return ["student", "teacher", "hod", "principal"];
+  }
+  if (user.permissions.includes("accounts.create")) {
+    if (
+      user.base_role === "hod" ||
+      (user.account_creation_department_ids?.length ?? 0) > 0
+    ) {
+      return ["student", "teacher", "hod"];
+    }
     return ["student", "teacher", "hod", "principal"];
   }
   return [];

@@ -6,7 +6,7 @@ export const metadata = {
   title: `Roles & Access — ${BRAND.name}`,
 };
 
-export default function AdminRolesPage() {
+export default function RolesPage() {
   return (
     <AppShell>
       <RolesManager />

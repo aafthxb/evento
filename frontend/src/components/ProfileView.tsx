@@ -29,7 +29,6 @@ import {
   Ticket,
   User,
   UserPlus,
-  Users,
   X,
 } from "lucide-react";
 
@@ -909,7 +908,7 @@ export function ProfileView() {
                   <dd className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
                     {showCreateAccountAdmin && (
                       <Link
-                        href="/admin/accounts"
+                        href="/accounts"
                         className="inline-flex items-center gap-1 text-[13px] font-semibold text-primary hover:underline whitespace-nowrap"
                       >
                         <span>Create Account</span>
@@ -918,7 +917,7 @@ export function ProfileView() {
                     )}
                     {showCommunitiesAdmin && (
                       <Link
-                        href="/admin/communities"
+                        href="/communities"
                         className="inline-flex items-center gap-1 text-[13px] font-semibold text-primary hover:underline whitespace-nowrap"
                       >
                         <span>Communities</span>
@@ -927,7 +926,7 @@ export function ProfileView() {
                     )}
                     {showRolesAdmin && (
                       <Link
-                        href="/admin/roles"
+                        href="/roles"
                         className="inline-flex items-center gap-1 text-[13px] font-semibold text-primary hover:underline whitespace-nowrap"
                       >
                         <span>Roles &amp; Access</span>
@@ -1290,21 +1289,9 @@ export function ProfileView() {
                 <ChevronRight className="w-4 h-4 text-on-surface-muted" aria-hidden="true" />
               </Link>
 
-              <Link
-                href="/communities"
-                onClick={() => setSettingsOpen(false)}
-                className="min-h-[48px] px-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 flex items-center justify-between gap-3 text-[14px] font-semibold text-on-surface"
-              >
-                <span className="inline-flex items-center gap-3">
-                  <Users className="w-4 h-4 text-primary" aria-hidden="true" />
-                  <span>Communities</span>
-                </span>
-                <ChevronRight className="w-4 h-4 text-on-surface-muted" aria-hidden="true" />
-              </Link>
-
               {showCreateAccountAdmin && (
                 <Link
-                  href="/admin/accounts"
+                  href="/accounts"
                   onClick={() => setSettingsOpen(false)}
                   className="min-h-[48px] px-3.5 rounded-2xl bg-[#1D4ED8]/8 hover:bg-[#1D4ED8]/12 border border-[#1D4ED8]/15 flex items-center justify-between gap-3 text-[14px] font-semibold text-primary"
                 >
@@ -1318,7 +1305,7 @@ export function ProfileView() {
 
               {showCommunitiesAdmin && (
                 <Link
-                  href="/admin/communities"
+                  href="/communities"
                   onClick={() => setSettingsOpen(false)}
                   className="min-h-[48px] px-3.5 rounded-2xl bg-[#1D4ED8]/8 hover:bg-[#1D4ED8]/12 border border-[#1D4ED8]/15 flex items-center justify-between gap-3 text-[14px] font-semibold text-primary"
                 >
@@ -1332,7 +1319,7 @@ export function ProfileView() {
 
               {showRolesAdmin && (
                 <Link
-                  href="/admin/roles"
+                  href="/roles"
                   onClick={() => setSettingsOpen(false)}
                   className="min-h-[48px] px-3.5 rounded-2xl bg-[#1D4ED8]/8 hover:bg-[#1D4ED8]/12 border border-[#1D4ED8]/15 flex items-center justify-between gap-3 text-[14px] font-semibold text-primary"
                 >

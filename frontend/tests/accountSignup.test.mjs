@@ -187,6 +187,18 @@ test("buildSampleAccountsRows and formatCsvString respect caller scope and escap
   assert.equal(hodRows[1][4], "teacher");
   assert.equal(hodRows[1][5], "Physics");
 
+  const hodFullRows = buildSampleAccountsRows({
+    allowedRoles: ["student", "teacher", "hod"],
+    lockedDepartmentName: "Physics",
+  });
+  assert.equal(hodFullRows.length, 3);
+  assert.deepEqual(
+    hodFullRows.map((row) => row[4] || row[3]),
+    ["student", "teacher", "hod"]
+  );
+  assert.ok(hodFullRows.every((row) => row[5] === "Physics"));
+  assert.ok(hodFullRows.every((row) => row[4] !== "principal"));
+
   const adminRows = buildSampleAccountsRows({
     allowedRoles: ["student", "teacher", "hod", "principal"],
   });

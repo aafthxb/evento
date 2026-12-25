@@ -6,7 +6,7 @@ export const metadata = {
   title: `Create Account — ${BRAND.name}`,
 };
 
-export default function AdminAccountsPage() {
+export default function AccountsPage() {
   return (
     <AppShell>
       <AccountProvisioningPanel />

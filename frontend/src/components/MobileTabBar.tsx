@@ -15,7 +15,6 @@ import {
   CalendarCheck,
   Compass,
   Home,
-  Settings2,
   Shield,
   Ticket,
   User,
@@ -91,16 +90,13 @@ function getMobileRouteTitle(pathname: string): string {
   if (pathname === "/certificates" || pathname.startsWith("/certificates/")) {
     return "Certificates";
   }
-  if (pathname === "/admin/accounts" || pathname.startsWith("/admin/accounts/")) {
+  if (pathname === "/accounts" || pathname.startsWith("/accounts/")) {
     return "Create Account";
   }
-  if (pathname === "/admin/communities" || pathname.startsWith("/admin/communities/")) {
-    return "Communities";
-  }
-  if (pathname === "/admin/roles" || pathname.startsWith("/admin/roles/")) {
+  if (pathname === "/roles" || pathname.startsWith("/roles/")) {
     return "Roles & Access";
   }
-  if (pathname === "/admin/logs" || pathname.startsWith("/admin/logs/")) {
+  if (pathname === "/logs" || pathname.startsWith("/logs/")) {
     return "Audit Logs";
   }
   if (pathname === "/communities" || pathname.startsWith("/communities/")) {
@@ -130,7 +126,6 @@ export function MobileTopBar() {
   const title = getMobileRouteTitle(pathname);
   const onCommunitiesRoute =
     pathname === "/communities" || pathname.startsWith("/communities/");
-  const showCommunitiesAction = onCommunitiesRoute && canManageCommunities(user);
   const showRolesAction = onCommunitiesRoute && canManageRoles(user);
 
   return (
@@ -141,26 +136,15 @@ export function MobileTopBar() {
             {title}
           </h1>
         </div>
-        {(showCommunitiesAction || showRolesAction) && (
+        {showRolesAction && (
           <div className="flex items-center justify-end gap-2 shrink-0 whitespace-nowrap">
-            {showCommunitiesAction && (
-              <Link
-                href="/admin/communities"
-                aria-label="Manage communities"
-                className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
-              >
-                <Settings2 className="w-[18px] h-[18px]" aria-hidden="true" />
-              </Link>
-            )}
-            {showRolesAction && (
-              <Link
-                href="/admin/roles"
-                aria-label="Manage roles and access"
-                className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
-              >
-                <Shield className="w-[18px] h-[18px]" aria-hidden="true" />
-              </Link>
-            )}
+            <Link
+              href="/roles"
+              aria-label="Manage roles and access"
+              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
+            >
+              <Shield className="w-[18px] h-[18px]" aria-hidden="true" />
+            </Link>
           </div>
         )}
       </div>
@@ -187,10 +171,10 @@ function MobileTabBarInner() {
             icon: CalendarCheck,
             active:
               matchesPath("/manage") ||
-              matchesPath("/admin/accounts") ||
-              matchesPath("/admin/communities") ||
-              matchesPath("/admin/roles") ||
-              matchesPath("/admin/logs"),
+              matchesPath("/accounts") ||
+              matchesPath("/communities") ||
+              matchesPath("/roles") ||
+              matchesPath("/logs"),
           },
         ]
       : []),

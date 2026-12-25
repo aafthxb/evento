@@ -6,9 +6,9 @@ export const metadata = {
   title: `Audit Logs — ${BRAND.name}`,
 };
 
-export default function AdminLogsPage() {
+export default function LogsPage() {
   return (
-    <AppShell>
+    <AppShell hideMobileTopBar>
       <AuditLogsPanel />
     </AppShell>
   );

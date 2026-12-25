@@ -449,6 +449,7 @@ def provision_single_account(
             comm=extra_comm,
             scope_id=extra_scope_id,
             target_department_id=dept_obj.id if dept_obj is not None else None,
+            allow_equal_rank_for_hod=True,
         )
         if role_err:
             raise AccountProvisionError(role_err[0], role_err[1])

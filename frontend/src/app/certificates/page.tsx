@@ -6,7 +6,7 @@ import { Award, Calendar, Download, Lock, MailCheck } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { CertificatesGridSkeleton } from "@/components/PageSkeletons";
 import {
   ApiError,
   CACHE_KEYS,
@@ -128,24 +128,7 @@ export default function CertificatesPage() {
             </Link>
           </section>
         ) : loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" aria-busy="true" aria-label="Loading certificates">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <article
-                key={idx}
-                className="glass-panel rounded-md overflow-hidden flex flex-col justify-between"
-              >
-                <Skeleton className="w-full aspect-[16/10] rounded-none" />
-                <div className="p-4 flex flex-col gap-2">
-                  <Skeleton className="h-5 w-4/5" />
-                  <Skeleton className="h-3.5 w-3/5" />
-                </div>
-                <footer className="px-4 py-3 border-t border-border-footer bg-surface/50 flex items-center justify-between gap-2">
-                  <Skeleton className="h-4 w-24" />
-                  <Skeleton className="h-9 w-32 rounded" />
-                </footer>
-              </article>
-            ))}
-          </div>
+          <CertificatesGridSkeleton />
         ) : items.length === 0 ? (
           <section className="glass-panel rounded-md p-8 flex flex-col items-center text-center gap-3">
             <span className="w-12 h-12 rounded-md bg-primary-container text-primary flex items-center justify-center">

@@ -4694,19 +4694,33 @@ class HierarchicalAccountProvisioningTests(TestCase):
 
     def test_me_exposes_provisioning_capability_flags(self):
         cases = [
-            (self.admin_hdr, True, ["student", "teacher", "hod", "principal"], []),
-            (self.principal_hdr, True, ["student", "teacher", "hod", "principal"], []),
-            (self.hod_hdr, True, ["student", "teacher"], [str(self.bca.id)]),
-            (self.teacher_hdr, False, [], []),
-            (self.student_hdr, False, [], []),
+            (self.admin_hdr, True, ["student", "teacher", "hod", "principal"], [], True),
+            (self.principal_hdr, True, ["student", "teacher", "hod", "principal"], [], False),
+            (self.hod_hdr, True, ["student", "teacher", "hod"], [str(self.bca.id)], False),
+            (self.teacher_hdr, False, [], [], False),
+            (self.student_hdr, False, [], [], False),
         ]
-        for hdr, can_create, roles, dept_ids in cases:
+        admin_only_perms = (
+            "accounts.edit",
+            "accounts.delete",
+            "communities.manage",
+            "logs.view",
+        )
+        for hdr, can_create, roles, dept_ids, is_adm in cases:
             res = self.client.get("/api/auth/me", **hdr)
             self.assertEqual(res.status_code, 200, res.content)
             data = res.json()
             self.assertEqual(data["can_create_accounts"], can_create, data["email"])
             self.assertEqual(data["creatable_account_roles"], roles, data["email"])
             self.assertEqual(data["account_creation_department_ids"], dept_ids, data["email"])
+            perms = set(data["permissions"])
+            if can_create:
+                self.assertIn("accounts.create", perms, data["email"])
+            else:
+                self.assertNotIn("accounts.create", perms, data["email"])
+            if not is_adm:
+                for perm in admin_only_perms:
+                    self.assertNotIn(perm, perms, f"{data['email']}:{perm}")
 
     def test_hod_permissions_same_dept_allowed_other_dept_and_higher_roles_blocked(self):
         # Allowed: student in own dept (department omitted -> auto-locked to BCA, password omitted -> auto-generated)
@@ -4793,8 +4807,117 @@ class HierarchicalAccountProvisioningTests(TestCase):
         )
         self.assertEqual(unknown_dept.status_code, 403, unknown_dept.content)
 
-        # Blocked (403): HOD cannot create hod, principal, or admin (even with duplicate email -> no leak)
-        for desig in ("hod", "principal", "admin", "super_admin"):
+        # Allowed: HOD in own dept (BCA)
+        hod_ok = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "hod",
+                "full_name": "HOD Created HOD",
+                "email": "hod.newhod@example.com",
+                "phone": "+919847010006",
+                "department": "BCA",
+                "staff_id": "EMP-BCA-HOD2",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(hod_ok.status_code, 201, hod_ok.content)
+        self.assertEqual(hod_ok.json()["user"]["base_role"], "hod")
+        self.assertEqual(hod_ok.json()["user"]["department_name"], "BCA")
+
+        # Blocked (403): HOD in another dept (Commerce)
+        hod_other_dept = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "hod",
+                "full_name": "Blocked Other Dept HOD",
+                "email": "hod.otherhod@example.com",
+                "phone": "+919847010007",
+                "department": "Commerce",
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(hod_other_dept.status_code, 403, hod_other_dept.content)
+
+        # Allowed: HOD can attach community_coordinator (in BCA) & community_lead (in club) during account creation
+        coord_role = Role.objects.get(slug="community_coordinator")
+        lead_role = Role.objects.get(slug="community_lead")
+        club = Community.objects.filter(kind=CommunityKind.CLUB).first()
+        self.assertIsNotNone(club)
+        hod_with_coord = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "HOD Teacher With TIC",
+                "email": "hod.tch.tic@example.com",
+                "phone": "+919847010011",
+                "department": "BCA",
+                "role_id": str(coord_role.id),
+                "role_scope_id": str(self.bca.id),
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(hod_with_coord.status_code, 201, hod_with_coord.content)
+        self.assertIn(
+            "community_coordinator",
+            {r["role_slug"] for r in hod_with_coord.json()["user"]["roles"]},
+        )
+
+        hod_with_lead = self._post_account(
+            {
+                "account_type": "student",
+                "full_name": "HOD Student With Lead",
+                "email": "hod.stu.lead@example.com",
+                "phone": "+919847010012",
+                "department": "BCA",
+                "program_level": "UG",
+                "year_of_study": 2,
+                "roll_number": "BCA26L01",
+                "role_id": str(lead_role.id),
+                "role_scope_id": str(club.id),
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(hod_with_lead.status_code, 201, hod_with_lead.content)
+        self.assertIn(
+            "community_lead",
+            {r["role_slug"] for r in hod_with_lead.json()["user"]["roles"]},
+        )
+
+        # Blocked (403): HOD cannot attach another department's scope via role_scope_id
+        hod_cross_scope = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "HOD Cross Scope",
+                "email": "hod.crossscope@example.com",
+                "phone": "+919847010013",
+                "department": "BCA",
+                "role_id": str(coord_role.id),
+                "role_scope_id": str(self.commerce.id),
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(hod_cross_scope.status_code, 403, hod_cross_scope.content)
+
+        # Blocked (403): HOD cannot attach principal or admin role via role_id
+        for role_slug in ("principal", "admin"):
+            blocked_role = Role.objects.get(slug=role_slug)
+            res = self._post_account(
+                {
+                    "account_type": "staff",
+                    "designation": "teacher",
+                    "full_name": f"HOD Bad Role {role_slug}",
+                    "email": f"hod.badrole.{role_slug}@example.com",
+                    "phone": "+919847010014",
+                    "department": "BCA",
+                    "role_id": str(blocked_role.id),
+                },
+                self.hod_hdr,
+            )
+            self.assertEqual(res.status_code, 403, f"HOD role_id->{role_slug}: {res.content}")
+
+        # Blocked (403): HOD cannot create principal, admin, or super_admin (even with duplicate email -> no leak)
+        for desig in ("principal", "admin", "super_admin"):
             blocked = self._post_account(
                 {
                     "account_type": "staff",
@@ -4952,21 +5075,58 @@ class HierarchicalAccountProvisioningTests(TestCase):
         )
         self.assertEqual(p_blocked_role.status_code, 403, p_blocked_role.content)
 
-        # HOD cannot attach HOD role during account creation
+        # HOD can attach HOD role in own dept (BCA) during account creation
         hod_role = Role.objects.get(slug="hod")
-        h_blocked_role = self._post_account(
+        h_with_hod_role = self._post_account(
             {
                 "account_type": "staff",
                 "designation": "teacher",
-                "full_name": "HOD Blocked HOD Role",
-                "email": "hod.badrole@example.com",
+                "full_name": "HOD With HOD Role",
+                "email": "hod.withhodrole@example.com",
                 "phone": "+919847020017",
                 "department": "BCA",
                 "role_id": str(hod_role.id),
+                "role_scope_id": str(self.bca.id),
             },
             self.hod_hdr,
         )
-        self.assertEqual(h_blocked_role.status_code, 403, h_blocked_role.content)
+        self.assertEqual(h_with_hod_role.status_code, 201, h_with_hod_role.content)
+        self.assertIn(
+            "hod",
+            {r["role_slug"] for r in h_with_hod_role.json()["user"]["roles"]},
+        )
+
+        # HOD cannot attach HOD role scoped to another department (Commerce)
+        h_blocked_other_dept = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "HOD Blocked Other Dept HOD Role",
+                "email": "hod.badrole.otherdept@example.com",
+                "phone": "+919847020018",
+                "department": "BCA",
+                "role_id": str(hod_role.id),
+                "role_scope_id": str(self.commerce.id),
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(h_blocked_other_dept.status_code, 403, h_blocked_other_dept.content)
+
+        # HOD cannot attach principal role during account creation
+        principal_role = Role.objects.get(slug="principal")
+        h_blocked_principal_role = self._post_account(
+            {
+                "account_type": "staff",
+                "designation": "teacher",
+                "full_name": "HOD Blocked Principal Role",
+                "email": "hod.badrole.prn@example.com",
+                "phone": "+919847020019",
+                "department": "BCA",
+                "role_id": str(principal_role.id),
+            },
+            self.hod_hdr,
+        )
+        self.assertEqual(h_blocked_principal_role.status_code, 403, h_blocked_principal_role.content)
 
     def test_bulk_csv_import_partial_failures_and_tier_scoping(self):
         # 1. HOD bulk import with UTF-8 BOM + mixed valid & invalid rows
@@ -4977,16 +5137,18 @@ class HierarchicalAccountProvisioningTests(TestCase):
                 "CSV BCA Teacher,csv.bca.tch@example.com,+919847040002,staff,teacher,BCA,,,,CSVEMP01,StrongCsv@1",
                 "CSV Dup Email,hier.student.bca@example.com,+919847040003,student,,BCA,UG,1,CSVBCA02,,",
                 "CSV Out Dept,csv.com.stu@example.com,+919847040004,student,,Commerce,UG,1,CSVCOM01,,",
-                "CSV Disallowed HOD,csv.hod@example.com,+919847040005,staff,hod,BCA,,,,CSVHOD01,",
+                "CSV Allowed HOD,csv.hod@example.com,+919847040005,staff,hod,BCA,,,,CSVHOD01,",
                 "CSV Missing Roll,csv.noroll@example.com,+919847040006,student,,BCA,UG,1,,,",
+                "CSV Disallowed Principal,csv.prn@example.com,+919847040007,staff,principal,BCA,,,,CSVPRN01,",
+                "CSV Disallowed Admin,csv.adm@example.com,+919847040008,staff,admin,BCA,,,,CSVADM01,",
             ]
         )
         hod_res = self._upload_csv(hod_csv, self.hod_hdr, bom=True)
         self.assertEqual(hod_res.status_code, 200, hod_res.content)
         report = hod_res.json()
-        self.assertEqual(report["total_rows"], 6)
-        self.assertEqual(report["created_count"], 2)
-        self.assertEqual(report["failed_count"], 4)
+        self.assertEqual(report["total_rows"], 8)
+        self.assertEqual(report["created_count"], 3)
+        self.assertEqual(report["failed_count"], 5)
 
         by_row = {r["row_number"]: r for r in report["results"]}
         self.assertEqual(by_row[2]["status"], "created")
@@ -5001,10 +5163,14 @@ class HierarchicalAccountProvisioningTests(TestCase):
         self.assertIn("already exists", by_row[4]["reason"].lower())
         self.assertEqual(by_row[5]["status"], "failed")
         self.assertIn("own department", by_row[5]["reason"].lower())
-        self.assertEqual(by_row[6]["status"], "failed")
-        self.assertIn("hod", by_row[6]["reason"].lower())
+        self.assertEqual(by_row[6]["status"], "created")
+        self.assertEqual(by_row[6]["role"], "hod")
         self.assertEqual(by_row[7]["status"], "failed")
         self.assertIn("roll number", by_row[7]["reason"].lower())
+        self.assertEqual(by_row[8]["status"], "failed")
+        self.assertIn("principal", by_row[8]["reason"].lower())
+        self.assertEqual(by_row[9]["status"], "failed")
+        self.assertIn("admin", by_row[9]["reason"].lower())
 
         # 2. Principal bulk import creates student/teacher/hod/principal across depts, rejects admin
         prn_csv = "\n".join(
@@ -6543,13 +6709,18 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             self.principal_role.permissions_json.get("communities.manage"), True
         )
 
-        # seed_builtin_roles matches identically
+        # seed_builtin_roles grants accounts.create to Principal & HOD while keeping
+        # accounts.edit, accounts.delete, communities.manage, and logs.view Admin-only.
         seed_builtin_roles()
         admin_role.refresh_from_db()
         self.principal_role.refresh_from_db()
+        self.hod_role.refresh_from_db()
         for perm in new_perms:
             self.assertIs(admin_role.permissions_json.get(perm), True)
-            self.assertIs(self.principal_role.permissions_json.get(perm), False)
+        for role_obj in (self.principal_role, self.hod_role):
+            self.assertIs(role_obj.permissions_json.get("accounts.create"), True)
+            for perm in ("accounts.edit", "accounts.delete", "communities.manage", "logs.view"):
+                self.assertIs(role_obj.permissions_json.get(perm), False)
 
         # 3. Custom role with logs.view can list audit logs; Principal still gets 403
         logs_role = Role.objects.create(
@@ -6834,10 +7005,34 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         from django.apps import apps as django_apps
 
         # Built-in defaults: Principal & HOD have roles.manage=True (assignment only)
-        # while role definition CRUD remains strictly Admin-only and communities/logs stay restricted.
+        # and accounts.create=True while role definition CRUD, accounts.edit/delete,
+        # communities.manage, and logs.view remain strictly Admin-only.
         for slug, expected in (
-            ("principal", {"users.view_all": True, "roles.manage": True, "communities.manage": False}),
-            ("hod", {"users.view_department": True, "users.view_all": False, "roles.manage": True}),
+            (
+                "principal",
+                {
+                    "users.view_all": True,
+                    "roles.manage": True,
+                    "accounts.create": True,
+                    "accounts.edit": False,
+                    "accounts.delete": False,
+                    "communities.manage": False,
+                    "logs.view": False,
+                },
+            ),
+            (
+                "hod",
+                {
+                    "users.view_department": True,
+                    "users.view_all": False,
+                    "roles.manage": True,
+                    "accounts.create": True,
+                    "accounts.edit": False,
+                    "accounts.delete": False,
+                    "communities.manage": False,
+                    "logs.view": False,
+                },
+            ),
             ("admin", {"users.view_all": True, "accounts.create": True, "logs.view": True}),
         ):
             perms = Role.objects.get(slug=slug).permissions_json
@@ -6886,6 +7081,38 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         self.assertIs(self.principal_role.permissions_json["users.view_all"], True)
         self.assertIs(self.hod_role.permissions_json["roles.manage"], True)
         self.assertIs(self.hod_role.permissions_json["users.view_department"], True)
+
+        # Migration 0015 runs idempotently and enables accounts.create on Principal/HOD
+        # while keeping accounts.edit, accounts.delete, communities.manage, and logs.view False.
+        for role_obj in (self.principal_role, self.hod_role):
+            mutated = dict(role_obj.permissions_json)
+            mutated.update(
+                {
+                    "accounts.create": False,
+                    "accounts.edit": True,
+                    "accounts.delete": True,
+                    "communities.manage": True,
+                    "logs.view": True,
+                }
+            )
+            Role.objects.filter(pk=role_obj.pk).update(permissions_json=mutated)
+
+        mig15 = importlib.import_module(
+            "core.migrations.0015_enable_principal_hod_accounts_create"
+        )
+        mig15.enable_principal_hod_accounts_create(django_apps, None)
+        mig15.enable_principal_hod_accounts_create(django_apps, None)
+        self.principal_role.refresh_from_db()
+        self.hod_role.refresh_from_db()
+        for role_obj in (self.principal_role, self.hod_role):
+            self.assertIs(role_obj.permissions_json["accounts.create"], True)
+            for restricted in (
+                "accounts.edit",
+                "accounts.delete",
+                "communities.manage",
+                "logs.view",
+            ):
+                self.assertIs(role_obj.permissions_json[restricted], False)
 
         hod = Profile.objects.create_user(
             email="rbac.dir.hod@example.com",

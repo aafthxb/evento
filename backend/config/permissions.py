@@ -151,12 +151,12 @@ BUILTIN_ROLES: dict[str, dict] = {
     "hod": {
         "name": "HOD",
         "rank": 50,
-        "permissions": _EVENT_PERMISSIONS | {"users.view_department", "roles.manage"},
+        "permissions": _EVENT_PERMISSIONS | {"users.view_department", "roles.manage", "accounts.create"},
     },
     "principal": {
         "name": "Principal",
         "rank": 80,
-        "permissions": _EVENT_PERMISSIONS | {"users.view_all", "roles.manage"},
+        "permissions": _EVENT_PERMISSIONS | {"users.view_all", "roles.manage", "accounts.create"},
     },
     "admin": {
         "name": "Admin",
@@ -1235,18 +1235,18 @@ def get_account_provisioning_scope(user) -> dict:
             "is_department_scoped": False,
             "department_ids": set(),
         }
-    if has_permission(user, "accounts.create"):
-        return {
-            "can_create_accounts": True,
-            "tier": "custom",
-            "allowed_roles": ["student", "teacher", "hod", "principal"],
-            "is_department_scoped": False,
-            "department_ids": set(),
-        }
     if _is_principal(user):
         return {
             "can_create_accounts": True,
             "tier": "principal",
+            "allowed_roles": ["student", "teacher", "hod", "principal"],
+            "is_department_scoped": False,
+            "department_ids": set(),
+        }
+    if has_permission(user, "accounts.create"):
+        return {
+            "can_create_accounts": True,
+            "tier": "custom",
             "allowed_roles": ["student", "teacher", "hod", "principal"],
             "is_department_scoped": False,
             "department_ids": set(),
@@ -1273,7 +1273,7 @@ def get_account_provisioning_scope(user) -> dict:
         return {
             "can_create_accounts": True,
             "tier": "hod" if hod_dept_ids else "custom",
-            "allowed_roles": ["student", "teacher"],
+            "allowed_roles": ["student", "teacher", "hod"],
             "is_department_scoped": True,
             "department_ids": combined_dept_ids,
         }
@@ -1294,6 +1294,7 @@ def validate_role_assignment_for_actor(
     scope_id: UUID | None,
     target_user=None,
     target_department_id: UUID | None = None,
+    allow_equal_rank_for_hod: bool = False,
 ) -> tuple[int, str] | None:
     """Validate whether `actor` may assign/revoke `role` in `(scope_type, scope_id)` for `target_user`.
 
@@ -1365,7 +1366,13 @@ def validate_role_assignment_for_actor(
         (get_user_max_role_rank(actor, community_id=d) for d in allowed_dept_ids),
         default=0,
     )
-    if role.rank >= actor_rank:
+    if allow_equal_rank_for_hod:
+        if role.rank > actor_rank or role.rank >= ROLE_DEFAULT_RANKS["principal"]:
+            return (
+                403,
+                f"You can only assign roles equal to or below your rank ({actor_rank}) and below Principal rank.",
+            )
+    elif role.rank >= actor_rank:
         return 403, f"You can only assign roles with a rank strictly below your rank ({actor_rank})."
 
     perm_dept_id = (

@@ -24,6 +24,7 @@ import { GuestsPanel } from "@/components/GuestsPanel";
 import { InsightsPanel } from "@/components/InsightsPanel";
 import { MobileHeader } from "@/components/MobileHeader";
 import { ODAndReportsPanel } from "@/components/ODAndReportsPanel";
+import { EventManagementHubSkeleton } from "@/components/PageSkeletons";
 import { PaymentsWaitlistPanel } from "@/components/PaymentsWaitlistPanel";
 import { QRScannerPanel } from "@/components/QRScannerPanel";
 import { TemplateBuilderPanel } from "@/components/TemplateBuilderPanel";
@@ -230,14 +231,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   };
 
   if (loading) {
-    return (
-      <div className="flex flex-col gap-4">
-        <MobileHeader backHref="/manage" backLabel="Back to Managed Events" title="Loading event..." />
-        <div className="glass-panel rounded-md p-8 text-center font-body text-body-md text-on-surface-muted mt-1 md:mt-0">
-          Loading Event Management Hub...
-        </div>
-      </div>
-    );
+    return <EventManagementHubSkeleton />;
   }
 
   if (!event) {

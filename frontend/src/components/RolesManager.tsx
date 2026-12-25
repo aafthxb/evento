@@ -28,7 +28,11 @@ import {
   getUserInitials,
   type GroupedUser,
 } from "@/components/UserDetailDrawer";
-import { Skeleton } from "@/components/ui/Skeleton";
+import {
+  RolesManagerSkeleton,
+  RolesTableSkeleton,
+  UsersTableSkeleton,
+} from "@/components/PageSkeletons";
 import {
   ApiError,
   accountsApi,
@@ -219,68 +223,6 @@ function UserRowAvatar({
         getUserInitials(fullName, email)
       )}
     </span>
-  );
-}
-
-function RolesManagerSkeleton() {
-  return (
-    <div
-      className="flex flex-col gap-6"
-      aria-busy="true"
-      aria-label="Loading roles and access"
-    >
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <Skeleton className="h-8 w-48" />
-          <Skeleton className="h-4 w-96 max-w-full" />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Skeleton className="h-10 w-36 rounded" />
-          <Skeleton className="h-10 w-28 rounded" />
-        </div>
-      </header>
-
-      <section className="glass-panel rounded-md overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
-          <Skeleton className="h-5 w-52" />
-          <Skeleton className="h-8 w-28 rounded" />
-        </div>
-        <div className="p-5 flex flex-col gap-3">
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <div key={idx} className="flex items-center justify-between gap-4 py-2">
-              <div className="flex items-center gap-3 flex-1 min-w-0">
-                <Skeleton className="w-8 h-8 rounded shrink-0" />
-                <div className="flex flex-col gap-1.5 flex-1">
-                  <Skeleton className="h-4 w-40 max-w-full" />
-                  <Skeleton className="h-3 w-28 max-w-full" />
-                </div>
-              </div>
-              <Skeleton className="h-5 w-16 rounded-sm" />
-              <Skeleton className="h-8 w-36 rounded" />
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="glass-panel rounded-md overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between gap-2">
-          <Skeleton className="h-5 w-44" />
-          <Skeleton className="h-4 w-24" />
-        </div>
-        <div className="p-5 flex flex-col gap-3">
-          {Array.from({ length: 3 }).map((_, idx) => (
-            <div key={idx} className="flex items-center justify-between gap-4 py-2">
-              <div className="flex flex-col gap-1.5 flex-1">
-                <Skeleton className="h-4 w-44 max-w-full" />
-                <Skeleton className="h-3 w-52 max-w-full" />
-              </div>
-              <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-8 w-24 rounded" />
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
   );
 }
 
@@ -475,22 +417,6 @@ export function RolesManager() {
     user?.department_name,
     communities,
   ]);
-
-  const roleNamesByPermission = useMemo(() => {
-    const map: Record<string, string[]> = {};
-    for (const perm of availablePermissions) {
-      map[perm] = [];
-    }
-    for (const role of roles) {
-      const perms = role.permissions_json || {};
-      for (const [perm, enabled] of Object.entries(perms)) {
-        if (!enabled) continue;
-        if (!map[perm]) map[perm] = [];
-        map[perm].push(role.name);
-      }
-    }
-    return map;
-  }, [availablePermissions, roles]);
 
   const canModifyAssignment = useCallback(
     (a: RoleAssignment) => {
@@ -1253,7 +1179,7 @@ export function RolesManager() {
           <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
             {!user ? (
               <Link
-                href="/register?mode=login&next=/admin/roles"
+                href="/register?mode=login&next=/roles"
                 className="inline-flex items-center min-h-[40px] px-5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors"
               >
                 Sign In
@@ -1268,7 +1194,7 @@ export function RolesManager() {
                 </Link>
                 {hasCommunityAccess && (
                   <Link
-                    href="/admin/communities"
+                    href="/communities"
                     className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-primary hover:border-primary transition-colors"
                   >
                     <Users className="w-4 h-4" aria-hidden="true" />
@@ -1829,9 +1755,7 @@ export function RolesManager() {
           )}
 
           {loadingRoles && roles.length === 0 ? (
-            <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
-              Loading roles...
-            </div>
+            <RolesTableSkeleton />
           ) : roles.length === 0 ? (
             <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
               No roles found. Click <strong>Add Role</strong> to create a custom global or
@@ -2096,9 +2020,7 @@ export function RolesManager() {
           )}
 
           {isInitialUsersLoading ? (
-            <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
-              Loading users...
-            </div>
+            <UsersTableSkeleton showCheckbox={canManageRolesPerm} />
           ) : groupedUsers.length === 0 ? (
             <div className="p-8 text-center font-body text-body-sm text-on-surface-muted">
               No users found.
@@ -2287,66 +2209,6 @@ export function RolesManager() {
               </table>
             </div>
           )}
-        </section>
-
-        {/* Complete Read-Only System Permissions Catalog */}
-        <section
-          aria-label="System permissions"
-          className="glass-panel rounded-md overflow-hidden"
-        >
-          <div className="px-5 py-3.5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <h2 className="font-headline text-headline-sm text-on-surface">
-                System Permissions
-              </h2>
-              {!canEditRoles && (
-                <span className="px-2 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle font-label text-[11px] text-on-surface-secondary">
-                  Read-only
-                </span>
-              )}
-            </div>
-            <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
-              {availablePermissions.length}{" "}
-              {availablePermissions.length === 1 ? "permission" : "permissions"}
-            </span>
-          </div>
-
-          <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {availablePermissions.map((perm) => {
-              const grantingRoles = roleNamesByPermission[perm] ?? [];
-              return (
-                <div
-                  key={perm}
-                  className="p-3 rounded-md bg-surface/65 border border-border-subtle flex flex-col gap-1.5"
-                >
-                  <code className="font-mono text-[12px] font-medium text-on-surface break-all">
-                    {perm}
-                  </code>
-                  {PERMISSION_DESCRIPTIONS[perm] && (
-                    <p className="font-body text-[12px] text-on-surface-secondary leading-snug">
-                      {PERMISSION_DESCRIPTIONS[perm]}
-                    </p>
-                  )}
-                  {grantingRoles.length > 0 ? (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {grantingRoles.map((rName) => (
-                        <span
-                          key={`${perm}-${rName}`}
-                          className="px-1.5 py-0.5 rounded-sm bg-primary-container/60 border border-border-subtle font-label text-[10.5px] text-on-surface-secondary"
-                        >
-                          {rName}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="font-body text-[11px] text-on-surface-muted pt-0.5">
-                      Not enabled on any role
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
         </section>
       </div>
 
