@@ -23,11 +23,13 @@ import { EventEditor } from "@/components/EventEditor";
 import { GuestsPanel } from "@/components/GuestsPanel";
 import { InsightsPanel } from "@/components/InsightsPanel";
 import { MobileHeader } from "@/components/MobileHeader";
+import { refreshNotifications } from "@/components/NotificationBell";
 import { ODAndReportsPanel } from "@/components/ODAndReportsPanel";
 import { EventManagementHubSkeleton } from "@/components/PageSkeletons";
 import { PaymentsWaitlistPanel } from "@/components/PaymentsWaitlistPanel";
 import { QRScannerPanel } from "@/components/QRScannerPanel";
 import { TemplateBuilderPanel } from "@/components/TemplateBuilderPanel";
+import { useToast } from "@/components/ToastProvider";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   formatEventStatusLabel,
@@ -40,6 +42,7 @@ import {
   getAccessToken,
   type EventDetail,
 } from "@/lib/api";
+import { emitDataSync } from "@/lib/dataSync";
 
 const STATUS_BADGE: Record<string, string> = {
   published: "bg-status-live-bg text-status-live",
@@ -79,14 +82,15 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       ? (initialTab as ManagementHubTabId)
       : "overview"
   );
+  const toast = useToast();
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<
     "submit" | "approve" | "reject" | "complete" | "publish" | null
   >(null);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [shareToast, setShareToast] = useState<string | null>(null);
+  const [showRejectBox, setShowRejectBox] = useState(false);
+  const [rejectNotes, setRejectNotes] = useState("");
   const actionBusy = pendingAction !== null;
   const tabScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileTabScrollRef = useRef<HTMLDivElement | null>(null);
@@ -112,18 +116,6 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       }
     });
   }, []);
-
-  useEffect(() => {
-    if (!shareToast) return;
-    const t = setTimeout(() => setShareToast(null), 2600);
-    return () => clearTimeout(t);
-  }, [shareToast]);
-
-  useEffect(() => {
-    if (!statusNotice) return;
-    const t = setTimeout(() => setStatusNotice(null), 3200);
-    return () => clearTimeout(t);
-  }, [statusNotice]);
 
   useEffect(() => {
     const el = tabScrollRef.current;
@@ -174,9 +166,9 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
     }
     try {
       await navigator.clipboard.writeText(url);
-      setShareToast("Public event link copied");
+      toast.success("Public event link copied");
     } catch {
-      setShareToast("Could not copy link");
+      toast.error("Could not copy link");
     }
   };
 
@@ -203,28 +195,41 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   }, [slug]);
 
   const handleStatusAction = async (
-    action: "submit" | "approve" | "reject" | "complete" | "publish"
+    action: "submit" | "approve" | "reject" | "complete" | "publish",
+    notes = ""
   ) => {
     if (!event || pendingAction !== null) return;
-    const notes =
-      action === "reject" ? window.prompt("Reason for rejection (optional):") || "" : "";
     setPendingAction(action);
     setError(null);
-    setStatusNotice(null);
     try {
       const updated = await eventsApi.transitionStatus(event.id, action, notes);
       setEvent(updated);
+      if (action === "reject") {
+        setShowRejectBox(false);
+        setRejectNotes("");
+      }
+      emitDataSync("events", {
+        source: "EventManagementHub",
+        action: "update",
+        eventId: event.id,
+      });
+      void refreshNotifications({ force: true });
+
       if (action === "approve") {
-        setStatusNotice("Approved!");
+        toast.success(`"${event.title}" approved and is now live`);
       } else if (action === "reject") {
-        setStatusNotice("Rejected");
+        toast.warning(`"${event.title}" rejected`);
       } else if (action === "submit") {
-        setStatusNotice("Submitted for approval");
+        toast.success(`"${event.title}" submitted for approval`);
       } else if (action === "complete") {
-        setStatusNotice("Marked completed");
+        toast.success(`"${event.title}" marked as completed`);
+      } else if (action === "publish") {
+        toast.success(`"${event.title}" is now live`);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Action failed.");
+      const message = err instanceof ApiError ? err.message : "Action failed.";
+      setError(message);
+      toast.error(message);
     } finally {
       setPendingAction(null);
     }
@@ -265,16 +270,6 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
 
   return (
     <div className="flex flex-col gap-3.5 md:gap-6">
-      {shareToast && (
-        <div
-          role="status"
-          className="fixed bottom-[88px] md:bottom-6 right-4 md:right-6 z-50 glass-popover text-white px-4 py-2.5 rounded-lg flex items-center gap-2 text-body-sm font-label animate-fade-in-up"
-        >
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-          <span>{shareToast}</span>
-        </div>
-      )}
-
       {/* Mobile Nested Header + SlidingTabs */}
       <MobileHeader
         backHref="/manage"
@@ -490,7 +485,8 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             </div>
           </div>
 
-          <section className="glass-panel rounded-md p-5 flex flex-wrap items-center justify-between gap-4">
+          <section className="glass-panel rounded-md p-5 flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-col gap-1.5 text-body-sm text-on-surface-secondary">
               <div className="inline-flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-primary" aria-hidden="true" />
@@ -534,20 +530,11 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             </div>
 
             <div className="flex flex-wrap items-stretch gap-2.5 w-full md:w-auto">
-              {statusNotice && (
-                <span
-                  role="status"
-                  className="self-center inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm animate-fade-in-up"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{statusNotice}</span>
-                </span>
-              )}
               {event.can_edit && (event.status === "draft" || event.status === "rejected") && (
                 <button
                   type="button"
                   disabled={actionBusy}
-                  onClick={() => handleStatusAction("submit")}
+                  onClick={() => void handleStatusAction("submit")}
                   className="btn-glass-tint flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
                 >
                   {pendingAction === "submit" && (
@@ -563,7 +550,13 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   <button
                     type="button"
                     disabled={actionBusy}
-                    onClick={() => handleStatusAction("reject")}
+                    onClick={() => {
+                      setShowRejectBox((prev) => {
+                        const next = !prev;
+                        if (!next) setRejectNotes("");
+                        return next;
+                      });
+                    }}
                     className="btn-glass-danger flex-1 min-w-0 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 py-2 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     {pendingAction === "reject" ? (
@@ -576,7 +569,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   <button
                     type="button"
                     disabled={actionBusy}
-                    onClick={() => handleStatusAction("approve")}
+                    onClick={() => void handleStatusAction("approve")}
                     className="btn-glass-primary flex-1 min-w-0 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3 md:px-3.5 py-2 rounded-xl md:rounded font-label text-[12.5px] md:text-label-sm font-semibold whitespace-nowrap"
                   >
                     {pendingAction === "approve" ? (
@@ -599,7 +592,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                 <button
                   type="button"
                   disabled={actionBusy}
-                  onClick={() => handleStatusAction("complete")}
+                  onClick={() => void handleStatusAction("complete")}
                   className="btn-glass-secondary flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
                 >
                   {pendingAction === "complete" && (
@@ -611,6 +604,45 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                 </button>
               )}
             </div>
+            </div>
+
+            {showRejectBox && event.can_approve && event.status === "pending_approval" && (
+              <div className="pt-3 border-t border-border-subtle/60 flex flex-col sm:flex-row sm:items-center gap-2">
+                <input
+                  type="text"
+                  disabled={actionBusy}
+                  value={rejectNotes}
+                  onChange={(e) => setRejectNotes(e.target.value)}
+                  placeholder="Reason for rejection (optional)"
+                  aria-label={`Rejection reason for ${event.title}`}
+                  className="flex-1 min-w-0 min-h-[38px] px-3 rounded bg-white border border-border-subtle font-body text-body-sm text-on-surface disabled:opacity-60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                />
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void handleStatusAction("reject", rejectNotes.trim())}
+                    className="btn-glass-danger-solid inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-semibold whitespace-nowrap"
+                  >
+                    {pendingAction === "reject" && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{pendingAction === "reject" ? "Rejecting..." : "Confirm Reject"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => {
+                      setShowRejectBox(false);
+                      setRejectNotes("");
+                    }}
+                    className="btn-glass-secondary inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-medium whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         </div>
       )}

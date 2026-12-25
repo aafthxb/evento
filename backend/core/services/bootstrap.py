@@ -21,10 +21,9 @@ from core.models import (
 )
 
 STARTER_DEPARTMENTS: list[dict[str, str]] = [
-    {"name": "BCA", "slug": "bca", "description": "Department of Computer Applications"},
+    {"name": "Computer Science", "slug": "computer-science", "description": "Department of Computer Science"},
     {"name": "Commerce", "slug": "commerce", "description": "Department of Commerce"},
     {"name": "English", "slug": "english", "description": "Department of English"},
-    {"name": "Computer Science", "slug": "computer-science", "description": "Department of Computer Science"},
     {"name": "Physics", "slug": "physics", "description": "Department of Physics"},
 ]
 

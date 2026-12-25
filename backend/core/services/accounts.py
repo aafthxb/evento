@@ -6,7 +6,6 @@ from typing import Any
 from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError, Q
 from ninja.errors import HttpError
@@ -40,6 +39,7 @@ from core.services.storage import (
     is_supabase_storage_configured,
     persist_profile_avatar,
 )
+from core.validation import validate_email_address, validate_indian_phone
 
 logger = logging.getLogger(__name__)
 
@@ -347,19 +347,15 @@ def provision_single_account(
             400, "Full name must be between 2 and 150 characters."
         )
 
-    email = _clean_str(raw.get("email")).lower()
-    if not email:
-        raise AccountProvisionError(400, "Email address is required.")
     try:
-        validate_email(email)
-    except DjangoValidationError:
-        raise AccountProvisionError(400, f"Invalid email address: '{email}'.")
+        email = validate_email_address(raw.get("email"))
+    except ValueError as exc:
+        raise AccountProvisionError(400, str(exc))
 
-    phone = _clean_str(raw.get("phone"))
-    if len(phone) < 7 or len(phone) > 20:
-        raise AccountProvisionError(
-            400, "Phone number must be between 7 and 20 characters."
-        )
+    try:
+        phone = validate_indian_phone(raw.get("phone"))
+    except ValueError as exc:
+        raise AccountProvisionError(400, str(exc))
 
     raw_password = raw.get("password")
     password_str = "" if raw_password is None else str(raw_password)

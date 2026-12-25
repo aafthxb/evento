@@ -20,10 +20,12 @@ import {
   ShieldAlert,
   Upload,
   User,
+  X,
 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { AccountProvisioningSkeleton } from "@/components/PageSkeletons";
+import { useToast } from "@/components/ToastProvider";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   FALLBACK_DEPARTMENTS,
@@ -64,9 +66,18 @@ import {
   AVATAR_IMAGE_MAX_LABEL,
   IMAGE_UPLOAD_ACCEPT,
 } from "@/lib/uploadPolicy";
+import {
+  getEmailError,
+  getPhoneError,
+  normalizeEmail,
+  normalizePhone,
+  validateBulkImportCsv,
+  type CsvValidationPreview,
+} from "@/lib/validation";
 
 type ProvisionTab = "single" | "bulk";
 type ResultFilter = "all" | "created" | "failed";
+type PreviewFilter = "all" | "invalid" | "valid";
 
 interface DepartmentOption {
   id?: string;
@@ -83,6 +94,7 @@ const ROLE_LABELS: Record<string, string> = {
 
 export function AccountProvisioningPanel() {
   const { user, authLoading } = useAuth();
+  const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -124,11 +136,15 @@ export function AccountProvisioningPanel() {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [createdResult, setCreatedResult] = useState<AccountCreateResponse | null>(null);
   const [copiedPassword, setCopiedPassword] = useState(false);
 
   // Bulk import state
   const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvPreview, setCsvPreview] = useState<CsvValidationPreview | null>(null);
+  const [previewFilter, setPreviewFilter] = useState<PreviewFilter>("all");
   const [importing, setImporting] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkResult, setBulkResult] = useState<BulkImportResponse | null>(null);
@@ -229,6 +245,13 @@ export function AccountProvisioningPanel() {
     return bulkResult.results.filter((r) => r.status === resultFilter);
   }, [bulkResult, resultFilter]);
 
+  const filteredPreviewRows = useMemo(() => {
+    if (!csvPreview) return [];
+    if (previewFilter === "all") return csvPreview.rows;
+    if (previewFilter === "invalid") return csvPreview.rows.filter((r) => !r.isValid);
+    return csvPreview.rows.filter((r) => r.isValid);
+  }, [csvPreview, previewFilter]);
+
   if (authLoading) {
     return <AccountProvisioningSkeleton />;
   }
@@ -312,45 +335,55 @@ export function AccountProvisioningPanel() {
 
   const handleSingleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setSubmitting(true);
     setError(null);
     setCreatedResult(null);
     setCopiedPassword(false);
 
+    const nextEmailError = getEmailError(email);
+    const nextPhoneError = getPhoneError(phone);
+    setEmailError(nextEmailError);
+    setPhoneError(nextPhoneError);
+    if (nextEmailError || nextPhoneError) {
+      return;
+    }
+
+    const selectedDeptObj = scopedDepartments.find((d) => d.name === department);
+    const isStaffPrincipal =
+      accountType === "staff" && designation === "principal";
+    const hasCustomPassword = password.trim().length > 0;
+    const normalizedEmail = normalizeEmail(email);
+    const normalizedPhone = normalizePhone(phone);
+
+    const validationError = validateAccountFields(
+      {
+        accountType,
+        fullName,
+        email: normalizedEmail,
+        phone: normalizedPhone,
+        password: hasCustomPassword ? password : "",
+        programLevel: accountType === "student" ? programLevel : null,
+        departmentId:
+          isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
+        department: isStaffPrincipal && !department ? null : department,
+        yearOfStudy: accountType === "student" ? yearOfStudy : null,
+        rollNumber: accountType === "student" ? rollNumber : null,
+        designation: accountType === "staff" ? designation : null,
+        staffId: accountType === "staff" ? staffId : null,
+      },
+      { requireEmail: true, requirePassword: hasCustomPassword }
+    );
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      const selectedDeptObj = scopedDepartments.find((d) => d.name === department);
-      const isStaffPrincipal =
-        accountType === "staff" && designation === "principal";
-      const hasCustomPassword = password.trim().length > 0;
-
-      const validationError = validateAccountFields(
-        {
-          accountType,
-          fullName,
-          email,
-          phone,
-          password: hasCustomPassword ? password : "",
-          programLevel: accountType === "student" ? programLevel : null,
-          departmentId:
-            isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
-          department: isStaffPrincipal && !department ? null : department,
-          yearOfStudy: accountType === "student" ? yearOfStudy : null,
-          rollNumber: accountType === "student" ? rollNumber : null,
-          designation: accountType === "staff" ? designation : null,
-          staffId: accountType === "staff" ? staffId : null,
-        },
-        { requireEmail: true, requirePassword: hasCustomPassword }
-      );
-      if (validationError) {
-        setError(validationError);
-        return;
-      }
-
       const payload = buildAccountCreatePayload({
         accountType,
         fullName,
-        email,
-        phone,
+        email: normalizedEmail,
+        phone: normalizedPhone,
         password: hasCustomPassword ? password : undefined,
         avatarUrl: photoPreview,
         programLevel: accountType === "student" ? programLevel : null,
@@ -364,7 +397,14 @@ export function AccountProvisioningPanel() {
       });
 
       const res = await accountsApi.create(payload);
-      setCreatedResult(res);
+      const roleLabel = ROLE_LABELS[res.user.base_role] || res.user.base_role;
+      const deptSuffix = res.user.department_name
+        ? ` · ${res.user.department_name}`
+        : "";
+      toast.success(
+        `Created account for ${res.user.full_name} (${res.user.email}) — ${roleLabel}${deptSuffix}.`
+      );
+      setCreatedResult(res.generated_password ? res : null);
       emitDataSync(["users", "roles"], {
         source: "AccountProvisioningPanel",
         action: "create",
@@ -392,6 +432,8 @@ export function AccountProvisioningPanel() {
       setFullName("");
       setEmail("");
       setPhone("");
+      setEmailError(null);
+      setPhoneError(null);
       setPassword("");
       setRollNumber("");
       setStaffId("");
@@ -423,16 +465,46 @@ export function AccountProvisioningPanel() {
     triggerBlobDownload(blob, "evento-accounts-sample.csv");
   };
 
-  const handleCsvFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleCsvFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] || null;
     setCsvFile(file);
     setBulkError(null);
+    setBulkResult(null);
+    setCsvPreview(null);
+    setPreviewFilter("all");
+
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setBulkError("CSV file must be 2 MB or smaller.");
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      const preview = validateBulkImportCsv(text);
+      setCsvPreview(preview);
+      if (preview.error) {
+        setBulkError(preview.error);
+      }
+    } catch {
+      setBulkError("Could not read selected CSV file.");
+    }
   };
 
   const handleBulkSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!csvFile) {
       setBulkError("Select a CSV file before starting the import.");
+      return;
+    }
+    if (csvPreview?.error) {
+      setBulkError(csvPreview.error);
+      return;
+    }
+    if (csvPreview && csvPreview.validCount === 0) {
+      setBulkError(
+        "No valid rows found. Fix the flagged email or phone errors before uploading."
+      );
       return;
     }
     setImporting(true);
@@ -503,6 +575,8 @@ export function AccountProvisioningPanel() {
         onChange={(next) => {
           setTab(next);
           setError(null);
+          setEmailError(null);
+          setPhoneError(null);
           setBulkError(null);
         }}
         className="self-start"
@@ -520,17 +594,27 @@ export function AccountProvisioningPanel() {
               role="status"
               className="p-4 rounded-md bg-status-live-bg border border-status-live/25 flex flex-col gap-2"
             >
-              <div className="flex items-center gap-2 text-status-live font-label text-label-md">
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>
-                  Created account for {createdResult.user.full_name} (
-                  {createdResult.user.email}) —{" "}
-                  {ROLE_LABELS[createdResult.user.base_role] ||
-                    createdResult.user.base_role}
-                  {createdResult.user.department_name
-                    ? ` · ${createdResult.user.department_name}`
-                    : ""}
-                </span>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 text-status-live font-label text-label-md min-w-0">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 break-words">
+                    Created account for {createdResult.user.full_name} (
+                    {createdResult.user.email}) —{" "}
+                    {ROLE_LABELS[createdResult.user.base_role] ||
+                      createdResult.user.base_role}
+                    {createdResult.user.department_name
+                      ? ` · ${createdResult.user.department_name}`
+                      : ""}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss temporary password notice"
+                  onClick={() => setCreatedResult(null)}
+                  className="p-0.5 rounded text-status-live hover:bg-status-live/10 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               </div>
               {createdResult.generated_password && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -570,9 +654,17 @@ export function AccountProvisioningPanel() {
           {error && (
             <div
               role="alert"
-              className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+              className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
             >
-              {error}
+              <span className="min-w-0">{error}</span>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={() => setError(null)}
+                className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
             </div>
           )}
 
@@ -611,7 +703,7 @@ export function AccountProvisioningPanel() {
             </div>
           </div>
 
-          <form className="flex flex-col gap-4" onSubmit={handleSingleSubmit}>
+          <form className="flex flex-col gap-4" noValidate onSubmit={handleSingleSubmit}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
                 <span className="font-label text-label-md text-on-surface">
@@ -625,6 +717,8 @@ export function AccountProvisioningPanel() {
                   onChange={(nextType) => {
                     setAccountType(nextType);
                     setError(null);
+                    setEmailError(null);
+                    setPhoneError(null);
                   }}
                   className="h-11 bg-slate-200/60 border border-slate-300/60 p-1 !rounded-xl"
                   buttonClassName="h-full font-label text-label-md !rounded-lg"
@@ -723,11 +817,30 @@ export function AccountProvisioningPanel() {
                   id="provision-email"
                   type="email"
                   required
+                  autoComplete="email"
+                  aria-invalid={Boolean(emailError)}
+                  aria-describedby={emailError ? "provision-email-error" : undefined}
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (emailError) setEmailError(null);
+                  }}
                   placeholder="user@campus.edu"
-                  className="h-11 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  className={`h-11 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:ring-1 ${
+                    emailError
+                      ? "border-status-danger focus:border-status-danger focus:ring-status-danger"
+                      : "focus:border-primary focus:ring-primary"
+                  }`}
                 />
+                {emailError && (
+                  <p
+                    id="provision-email-error"
+                    role="alert"
+                    className="font-body text-[12px] text-status-danger"
+                  >
+                    {emailError}
+                  </p>
+                )}
               </div>
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="provision-phone" className="font-label text-label-md text-on-surface">
@@ -736,12 +849,32 @@ export function AccountProvisioningPanel() {
                 <input
                   id="provision-phone"
                   type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
                   required
+                  aria-invalid={Boolean(phoneError)}
+                  aria-describedby={phoneError ? "provision-phone-error" : undefined}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    if (phoneError) setPhoneError(null);
+                  }}
                   placeholder="+91 98470 00000"
-                  className="h-11 px-3 rounded glass-input font-mono text-mono-sm text-on-surface tabular-nums focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  className={`h-11 px-3 rounded glass-input font-mono text-mono-sm text-on-surface tabular-nums focus:outline-none focus:ring-1 ${
+                    phoneError
+                      ? "border-status-danger focus:border-status-danger focus:ring-status-danger"
+                      : "focus:border-primary focus:ring-primary"
+                  }`}
                 />
+                {phoneError && (
+                  <p
+                    id="provision-phone-error"
+                    role="alert"
+                    className="font-body text-[12px] text-status-danger"
+                  >
+                    {phoneError}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -973,9 +1106,17 @@ export function AccountProvisioningPanel() {
             {bulkError && (
               <div
                 role="alert"
-                className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+                className="px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
               >
-                {bulkError}
+                <span className="min-w-0">{bulkError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss bulk import error"
+                  onClick={() => setBulkError(null)}
+                  className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               </div>
             )}
 
@@ -1012,7 +1153,13 @@ export function AccountProvisioningPanel() {
 
               <button
                 type="submit"
-                disabled={importing || !csvFile}
+                disabled={
+                  importing ||
+                  !csvFile ||
+                  !csvPreview ||
+                  Boolean(csvPreview.error) ||
+                  csvPreview.validCount === 0
+                }
                 className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-md transition-colors shrink-0"
               >
                 <Upload className="w-4 h-4" aria-hidden="true" />
@@ -1020,6 +1167,138 @@ export function AccountProvisioningPanel() {
               </button>
             </form>
           </section>
+
+          {/* Pre-upload CSV preview & email/phone validation */}
+          {csvFile && csvPreview && !csvPreview.error && !bulkResult && (
+            <section className="glass-panel rounded-md overflow-hidden flex flex-col">
+              <div className="px-5 py-4 border-b border-border-subtle flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  <h2 className="font-headline text-headline-sm text-on-surface">
+                    CSV Preview &amp; Validation
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-2 font-label text-label-sm tabular-nums">
+                    <span className="px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-secondary">
+                      Total: {csvPreview.totalRows}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-status-live-bg text-status-live">
+                      Valid: {csvPreview.validCount}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-status-danger-bg text-status-danger">
+                      Invalid: {csvPreview.invalidCount}
+                    </span>
+                  </div>
+                </div>
+                {csvPreview.invalidCount > 0 && (
+                  <SlidingTabs
+                    ariaLabel="Filter preview rows"
+                    value={previewFilter}
+                    onChange={setPreviewFilter}
+                    buttonClassName="px-3 py-1.5 min-h-[34px] font-label text-label-sm"
+                    options={[
+                      { value: "all", label: `All (${csvPreview.totalRows})` },
+                      { value: "invalid", label: `Invalid (${csvPreview.invalidCount})` },
+                      { value: "valid", label: `Valid (${csvPreview.validCount})` },
+                    ]}
+                  />
+                )}
+              </div>
+
+              {csvPreview.invalidCount > 0 && (
+                <div
+                  role="alert"
+                  className="mx-5 mt-4 px-3.5 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+                >
+                  {csvPreview.validCount === 0
+                    ? "All rows contain invalid email or phone values. Fix the CSV before importing."
+                    : `${csvPreview.invalidCount} row(s) have invalid email or phone values and are flagged below. Invalid rows will be skipped during import.`}
+                </div>
+              )}
+
+              <div className="overflow-x-auto [scrollbar-gutter:stable] mt-2">
+                <table className="w-full min-w-[760px] text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
+                      <th className="py-2.5 px-4 w-16">Row</th>
+                      <th className="py-2.5 px-4">User</th>
+                      <th className="py-2.5 px-4">Phone</th>
+                      <th className="py-2.5 px-4 w-28">Role</th>
+                      <th className="py-2.5 px-4 w-28">Validation</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-footer font-body text-body-sm">
+                    {filteredPreviewRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className="py-6 px-4 text-center text-on-surface-muted"
+                        >
+                          No rows match this filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredPreviewRows.map((row) => (
+                        <tr
+                          key={`preview-${row.rowNumber}`}
+                          className={!row.isValid ? "bg-status-danger-bg/30" : undefined}
+                        >
+                          <td className="py-2.5 px-4 font-mono text-mono-sm text-on-surface-muted tabular-nums">
+                            #{row.rowNumber}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-medium text-on-surface truncate">
+                              {row.fullName || "—"}
+                            </div>
+                            <div
+                              className={`font-mono text-[11px] truncate ${
+                                row.emailError ? "text-status-danger" : "text-on-surface-muted"
+                              }`}
+                            >
+                              {row.email || "—"}
+                            </div>
+                            {row.emailError && (
+                              <div className="font-body text-[11px] text-status-danger mt-0.5">
+                                {row.emailError}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div
+                              className={`font-mono text-[11px] tabular-nums ${
+                                row.phoneError ? "text-status-danger" : "text-on-surface-secondary"
+                              }`}
+                            >
+                              {row.phone || "—"}
+                            </div>
+                            {row.phoneError && (
+                              <div className="font-body text-[11px] text-status-danger mt-0.5">
+                                {row.phoneError}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 capitalize text-on-surface-secondary">
+                            {row.role || "—"}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            {row.isValid ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">
+                                <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                                <span>Valid</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-status-danger-bg text-status-danger font-label text-label-sm">
+                                <AlertCircle className="w-3 h-3" aria-hidden="true" />
+                                <span>Invalid</span>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
 
           {/* Per-row import summary report */}
           {bulkResult && (

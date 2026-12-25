@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 
 import { AdminModal } from "@/components/AdminModal";
@@ -21,6 +22,7 @@ import {
   CommunitiesTableSkeleton,
 } from "@/components/PageSkeletons";
 import { PaginationBar } from "@/components/PaginationBar";
+import { useToast } from "@/components/ToastProvider";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   ApiError,
@@ -48,6 +50,7 @@ function slugifyCommunity(value: string): string {
 export function CommunitiesManager() {
   const router = useRouter();
   const { user, authLoading } = useAuth();
+  const toast = useToast();
   const hasCommunityAccess = canManageCommunities(user);
   const { communities, loading, error, reload, upsertCommunity, removeCommunity } =
     useCommunitiesDirectory({
@@ -57,7 +60,7 @@ export function CommunitiesManager() {
   const [kindFilter, setKindFilter] = useState<"all" | CommunityKind>("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
 
   // Create / Edit Community modal
   const [editorOpen, setEditorOpen] = useState(false);
@@ -157,7 +160,7 @@ export function CommunitiesManager() {
     const savedKind = formKind;
     setSaving(true);
     setModalError(null);
-    setNotice(null);
+    setDismissedError(null);
     try {
       const saved = editing
         ? await communitiesApi.update(editing.id, {
@@ -174,7 +177,7 @@ export function CommunitiesManager() {
             description: formDesc.trim(),
             is_active: formActive,
           });
-      setNotice(editing ? `Updated ${saved.name}.` : `Created ${saved.name}.`);
+      toast.success(editing ? `Updated ${saved.name}.` : `Created ${saved.name}.`);
       invalidateMemoryCache(CACHE_KEYS.communities("?active_only=false"));
       upsertCommunity(saved);
       emitDataSync(["communities", "users", "roles", "auth", "events"], {
@@ -208,7 +211,7 @@ export function CommunitiesManager() {
     const target = editing;
     setDeleting(true);
     setModalError(null);
-    setNotice(null);
+    setDismissedError(null);
     try {
       const res = await communitiesApi.delete(target.id);
       removeCommunity(target.id);
@@ -221,7 +224,7 @@ export function CommunitiesManager() {
         departmentName: "",
         deleted: true,
       });
-      setNotice(res.detail || `Deleted ${target.name}.`);
+      toast.success(res.detail || `Deleted ${target.name}.`);
       setEditorOpen(false);
       setConfirmingDelete(false);
       setEditing(null);
@@ -242,7 +245,7 @@ export function CommunitiesManager() {
     if (!handoverTarget) return;
     setSaving(true);
     setHandoverError(null);
-    setNotice(null);
+    setDismissedError(null);
     try {
       const leadEmails =
         handoverTarget.kind === "club"
@@ -263,7 +266,7 @@ export function CommunitiesManager() {
         communityId: saved.id,
         communityName: saved.name,
       });
-      setNotice(`Leadership handed over for ${saved.name}.`);
+      toast.success(`Leadership handed over for ${saved.name}.`);
       setHandoverTarget(null);
       setHandoverError(null);
       setCoordEmail("");
@@ -369,20 +372,20 @@ export function CommunitiesManager() {
         </div>
       </header>
 
-      {error && (
+      {error && error !== dismissedError && (
         <div
           role="alert"
-          className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+          className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
         >
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div
-          role="status"
-          className="px-4 py-3 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm"
-        >
-          {notice}
+          <span className="min-w-0">{error}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setDismissedError(error)}
+            className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
         </div>
       )}
 

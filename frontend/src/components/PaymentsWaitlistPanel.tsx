@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, FileCheck2, Search, XCircle } from "lucide-react";
+import { CheckCircle2, FileCheck2, Search, X, XCircle } from "lucide-react";
 
+import { useToast } from "@/components/ToastProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
   ApiError,
@@ -31,6 +32,7 @@ export function PaymentsWaitlistPanel({
   eventId,
   readOnly = false,
 }: PaymentsWaitlistPanelProps) {
+  const toast = useToast();
   const [queue, setQueue] = useState<PaymentQueueResponse | null>(null);
   const [tiers, setTiers] = useState<EventTicket[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState("");
@@ -40,7 +42,6 @@ export function PaymentsWaitlistPanel({
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -85,14 +86,13 @@ export function PaymentsWaitlistPanel({
   ) => {
     setActing(true);
     setError(null);
-    setNotice(null);
     try {
       const note =
         action.startsWith("reject")
           ? window.prompt("Optional rejection reason:") || ""
           : "";
       await registrationsApi.review(eventId, reg.id, action, note);
-      setNotice(`Updated ${reg.student_name} (${action.replace("_", " ")}).`);
+      toast.success(`Updated ${reg.student_name} (${action.replace("_", " ")}).`);
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update registration.");
@@ -141,17 +141,17 @@ export function PaymentsWaitlistPanel({
       {error && (
         <div
           role="alert"
-          className="px-4 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+          className="px-4 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
         >
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div
-          role="status"
-          className="px-4 py-2.5 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm"
-        >
-          {notice}
+          <span className="min-w-0">{error}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setError(null)}
+            className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
         </div>
       )}
 

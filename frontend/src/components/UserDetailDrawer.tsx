@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 
+import { useToast } from "@/components/ToastProvider";
 import {
   PROGRAM_LEVELS,
   STAFF_DESIGNATIONS,
@@ -154,6 +155,7 @@ export function UserDetailDrawer({
   onRevokeAssignment,
   onDeleteAccount,
 }: UserDetailDrawerProps) {
+  const toast = useToast();
   const [mounted, setMounted] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [localPatch, setLocalPatch] = useState<Partial<GroupedUser> | null>(null);
@@ -161,7 +163,6 @@ export function UserDetailDrawer({
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-  const [editNotice, setEditNotice] = useState<string | null>(null);
   const [editFullName, setEditFullName] = useState("");
   const [editAccountType, setEditAccountType] = useState<AccountType>("student");
   const [editDepartmentId, setEditDepartmentId] = useState("");
@@ -190,8 +191,15 @@ export function UserDetailDrawer({
     setIsEditingProfile(false);
     setSavingProfile(false);
     setEditError(null);
-    setEditNotice(null);
   }, [user?.userId]);
+
+  useEffect(() => {
+    if (!feedbackNotice || !onDismissFeedback) return;
+    const timer = setTimeout(() => {
+      onDismissFeedback();
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [feedbackNotice, onDismissFeedback]);
 
   useDataSync(
     ["users", "roles", "communities", "auth"],
@@ -375,7 +383,6 @@ export function UserDetailDrawer({
     setEditDesignation(nextDesig);
     setEditStaffId(displayUser.staffId || "");
     setEditError(null);
-    setEditNotice(null);
     setIsEditingProfile(true);
   };
 
@@ -417,7 +424,6 @@ export function UserDetailDrawer({
 
     setSavingProfile(true);
     setEditError(null);
-    setEditNotice(null);
     try {
       const updated = await accountsApi.updateProfile(displayUser.userId, payload);
       setLocalPatch((prev) => ({
@@ -463,7 +469,7 @@ export function UserDetailDrawer({
         },
       });
       setIsEditingProfile(false);
-      setEditNotice("Profile details updated.");
+      toast.success("Profile details updated.");
     } catch (err) {
       setEditError(
         err instanceof ApiError ? err.message : "Failed to update user profile."
@@ -474,7 +480,7 @@ export function UserDetailDrawer({
   };
 
   const activeError = editError || feedbackError;
-  const activeNotice = editNotice || feedbackNotice;
+  const activeNotice = feedbackNotice;
   const yearOptions = YEAR_OPTIONS_BY_LEVEL[editProgramLevel || "UG"];
 
   return createPortal(
@@ -569,13 +575,12 @@ export function UserDetailDrawer({
                 className="px-3.5 py-2.5 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm flex items-start justify-between gap-2"
               >
                 <span className="min-w-0">{activeNotice}</span>
-                {(editNotice || onDismissFeedback) && (
+                {onDismissFeedback && (
                   <button
                     type="button"
                     aria-label="Dismiss message"
                     onClick={() => {
-                      setEditNotice(null);
-                      onDismissFeedback?.();
+                      onDismissFeedback();
                     }}
                     className="p-0.5 rounded hover:bg-status-live/10 shrink-0"
                   >

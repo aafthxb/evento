@@ -7,6 +7,8 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import EmailStr, Field, field_validator, model_validator
 
+from core.validation import validate_email_address, validate_indian_phone
+
 
 class MessageOut(Schema):
     detail: str
@@ -86,22 +88,22 @@ class SignupIn(Schema):
 
 
 class LoginIn(Schema):
-    email: EmailStr
+    email: str
     password: str = Field(min_length=1, max_length=128)
 
     @field_validator("email")
     @classmethod
-    def normalize_email(cls, value: EmailStr) -> str:
-        return str(value).strip().lower()
+    def normalize_email(cls, value: str) -> str:
+        return validate_email_address(value)
 
 
 class ForgotPasswordIn(Schema):
-    email: EmailStr
+    email: str
 
     @field_validator("email")
     @classmethod
-    def normalize_email(cls, value: EmailStr) -> str:
-        return str(value).strip().lower()
+    def normalize_email(cls, value: str) -> str:
+        return validate_email_address(value)
 
 
 class ResetPasswordIn(Schema):
@@ -280,8 +282,8 @@ class AuthTokenOut(Schema):
 
 class AccountCreateIn(Schema):
     full_name: str = Field(min_length=2, max_length=150)
-    email: EmailStr
-    phone: str = Field(min_length=7, max_length=20)
+    email: str
+    phone: str
     password: str | None = Field(default=None, max_length=128)
     avatar_url: str | None = None
     account_type: str = "student"
@@ -297,7 +299,7 @@ class AccountCreateIn(Schema):
     role_id: UUID | None = None
     role_scope_id: UUID | None = None
 
-    @field_validator("full_name", "phone")
+    @field_validator("full_name")
     @classmethod
     def strip_required_text(cls, value: str) -> str:
         cleaned = value.strip()
@@ -307,8 +309,13 @@ class AccountCreateIn(Schema):
 
     @field_validator("email")
     @classmethod
-    def normalize_email(cls, value: EmailStr) -> str:
-        return str(value).strip().lower()
+    def normalize_email(cls, value: str) -> str:
+        return validate_email_address(value)
+
+    @field_validator("phone")
+    @classmethod
+    def normalize_phone(cls, value: str) -> str:
+        return validate_indian_phone(value)
 
     @field_validator("password")
     @classmethod

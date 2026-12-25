@@ -43,7 +43,14 @@ class EventoBackendTests(TestCase):
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
-        self.bca = Community.objects.get(slug="bca")
+        self.bca, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
         self.commerce = Community.objects.get(slug="commerce")
         self.mulearn = Community.objects.get(slug="mulearn")
 
@@ -3839,7 +3846,14 @@ class ImageUploadPolicyTests(TestCase):
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
-        self.bca = Community.objects.get(slug="bca")
+        self.bca, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
 
         self.admin = Profile.objects.create_superuser(
             email="upload.admin@example.com",
@@ -4345,7 +4359,14 @@ class AccountTypeSignupRBACTests(TestCase):
 
         seed_builtin_roles()
         seed_starter_communities()
-        self.bca = Community.objects.get(slug="bca")
+        self.bca, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
         self.admin_user = Profile.objects.create_superuser(
             email="acct.admin@example.com",
             password="StrongPassword123!",
@@ -4620,7 +4641,14 @@ class HierarchicalAccountProvisioningTests(TestCase):
 
         seed_builtin_roles()
         seed_starter_communities()
-        self.bca = Community.objects.get(slug="bca")
+        self.bca, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
         self.commerce = Community.objects.get(slug="commerce")
 
         self.admin = Profile.objects.create_superuser(
@@ -5463,7 +5491,14 @@ class NotificationTests(TestCase):
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
-        self.bca = Community.objects.get(slug="bca")
+        self.bca, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
 
         self.hod_bca = Profile.objects.create_user(
             email="notif.hod@example.com",
@@ -5663,7 +5698,14 @@ class CommunityUniquenessTests(TestCase):
         )
         self.assertEqual(login_res.status_code, 200, login_res.content)
         self.admin_hdr = {"HTTP_AUTHORIZATION": f"Bearer {login_res.json()['access']}"}
-        self.bca = Community.objects.get(slug="bca")
+        self.bca, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
         self.tech_club = Community.objects.create(
             name="Tech Club",
             slug="tech-club",
@@ -5799,7 +5841,14 @@ class CommunityDeletionTests(TestCase):
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
-        self.bca = Community.objects.get(slug="bca")
+        self.bca, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
         self.dept = Community.objects.create(
             name="Disposable Department",
             slug="disposable-department",
@@ -5990,7 +6039,14 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
-        self.bca = Community.objects.get(slug="bca")
+        self.bca, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
         self.commerce = Community.objects.get(slug="commerce")
         self.club = Community.objects.create(
             name="Tech Club Delete Test",
@@ -7509,3 +7565,385 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             year_of_study=1,
             roll_number="DIR001",
         )
+
+
+class EmailAndPhoneValidationTests(TestCase):
+    """Strict, consistent email and Indian mobile phone validation tests."""
+
+    def setUp(self):
+        seed_builtin_roles()
+        self.bca = Community.objects.create(
+            name="BCA",
+            slug="bca",
+            kind=CommunityKind.DEPARTMENT,
+        )
+        self.admin = Profile.objects.create_superuser(
+            email="val.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Validation Admin",
+            phone="+919847000900",
+        )
+        self.student = Profile.objects.create_user(
+            email="val.student@example.com",
+            password="StrongPassword123!",
+            full_name="Validation Student",
+            phone="+919847000901",
+            account_type="student",
+            base_role=BaseRole.STUDENT,
+            department=self.bca,
+            program_level="UG",
+            year_of_study=1,
+            roll_number="VAL001",
+        )
+        self.admin_hdr = self._auth_header("val.admin@example.com")
+
+    def _auth_header(self, email: str, password: str = "StrongPassword123!") -> dict:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return {"HTTP_AUTHORIZATION": f"Bearer {res.json()['access']}"}
+
+    def _post_account(self, payload: dict):
+        return self.client.post(
+            "/api/accounts/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **self.admin_hdr,
+        )
+
+    def _upload_csv(self, csv_text: str):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        uploaded = SimpleUploadedFile(
+            "validation-import.csv",
+            csv_text.encode("utf-8"),
+            content_type="text/csv",
+        )
+        return self.client.post(
+            "/api/accounts/bulk-import",
+            data={"file": uploaded},
+            **self.admin_hdr,
+        )
+
+    def test_validation_helpers_email_and_indian_phone(self):
+        from core.validation import (
+            is_valid_email,
+            is_valid_phone,
+            normalize_email,
+            normalize_phone,
+            validate_email_address,
+            validate_indian_phone,
+        )
+
+        self.assertEqual(normalize_email("  Alice.Test@Campus.EDU "), "alice.test@campus.edu")
+        self.assertEqual(validate_email_address("  Alice.Test@Campus.EDU "), "alice.test@campus.edu")
+
+        for valid_email in (
+            "user@campus.edu",
+            "first.last+tag@sub.campus.edu.in",
+            "a@b.co",
+        ):
+            self.assertTrue(is_valid_email(valid_email), valid_email)
+
+        for bad_email in (
+            "",
+            "   ",
+            "not-an-email",
+            "a b@campus.edu",
+            "a@b c.edu",
+            "a@@campus.edu",
+            "user@localhost",
+            "user@campus.c",
+            "a..b@campus.edu",
+            "a@campus..edu",
+            ".a@campus.edu",
+            "a.@campus.edu",
+            "a@.campus.edu",
+            "a@campus.edu.",
+            "a@-campus.edu",
+            "a@campus-.edu",
+            "a@campus.123",
+        ):
+            self.assertFalse(is_valid_email(bad_email), bad_email)
+            with self.assertRaises(ValueError, msg=bad_email):
+                validate_email_address(bad_email)
+
+        for raw, expected in (
+            ("9847000000", "+919847000000"),
+            ("6000000000", "+916000000000"),
+            ("7123456789", "+917123456789"),
+            ("8123456789", "+918123456789"),
+            ("+91 98470 00000", "+919847000000"),
+            ("(+91) 98470-00000", "+919847000000"),
+            ("919847000000", "+919847000000"),
+            ("91 98470 00000", "+919847000000"),
+            ("09847000000", "+919847000000"),
+            ("0 98470-00000", "+919847000000"),
+        ):
+            self.assertTrue(is_valid_phone(raw), raw)
+            self.assertEqual(normalize_phone(raw), expected, raw)
+            self.assertEqual(validate_indian_phone(raw), expected, raw)
+
+        for bad_phone in (
+            "",
+            "   ",
+            "98470",
+            "98470000001",
+            "5847000000",
+            "1234567890",
+            "98470abcde",
+            "+1 9847000000",
+            "+9109847000000",
+            "---",
+            "N/A",
+        ):
+            self.assertFalse(is_valid_phone(bad_phone), bad_phone)
+            with self.assertRaises(ValueError, msg=bad_phone):
+                validate_indian_phone(bad_phone)
+
+    def test_single_account_creation_normalizes_valid_and_rejects_invalid(self):
+        # Valid student and staff phone variants all normalize to +91XXXXXXXXXX
+        valid_cases = [
+            ("student", None, "9847000000", "+919847000000"),
+            ("student", None, "+91 98470 00001", "+919847000001"),
+            ("student", None, "(+91) 98470-00002", "+919847000002"),
+            ("staff", "teacher", "919847000003", "+919847000003"),
+            ("staff", "hod", "09847000004", "+919847000004"),
+        ]
+        for idx, (acct_type, desig, raw_phone, expected_phone) in enumerate(valid_cases):
+            raw_email = f"  Valid.User{idx}@Example.COM  "
+            payload = {
+                "account_type": acct_type,
+                "full_name": f"Valid User {idx}",
+                "email": raw_email,
+                "phone": raw_phone,
+                "department": "BCA",
+            }
+            if acct_type == "student":
+                payload.update(
+                    {"program_level": "UG", "year_of_study": 1, "roll_number": f"V{idx}"}
+                )
+            else:
+                payload.update({"designation": desig, "staff_id": f"VSTF-{idx}"})
+            res = self._post_account(payload)
+            self.assertEqual(res.status_code, 201, f"{raw_phone}: {res.content}")
+            body = res.json()["user"]
+            self.assertEqual(body["email"], f"valid.user{idx}@example.com")
+            self.assertEqual(body["phone"], expected_phone)
+
+        initial_count = Profile.objects.count()
+
+        # Invalid phones rejected with 422
+        for bad_phone in ("98470", "5847000000", "98470abcde", "+1 9847000000", "984700000012", ""):
+            res = self._post_account(
+                {
+                    "account_type": "student",
+                    "full_name": "Bad Phone",
+                    "email": "badphone.user@example.com",
+                    "phone": bad_phone,
+                    "department": "BCA",
+                    "program_level": "UG",
+                    "year_of_study": 1,
+                    "roll_number": "BP1",
+                }
+            )
+            self.assertEqual(res.status_code, 422, f"{bad_phone}: {res.content}")
+
+        # Invalid emails rejected with 422
+        for bad_email in (
+            "not-an-email",
+            "user@localhost",
+            "a..b@example.com",
+            ".a@example.com",
+            "a.@example.com",
+            "a b@example.com",
+            "user@domain.c",
+            "",
+        ):
+            res = self._post_account(
+                {
+                    "account_type": "student",
+                    "full_name": "Bad Email",
+                    "email": bad_email,
+                    "phone": "9847000010",
+                    "department": "BCA",
+                    "program_level": "UG",
+                    "year_of_study": 1,
+                    "roll_number": "BE1",
+                }
+            )
+            self.assertEqual(res.status_code, 422, f"{bad_email}: {res.content}")
+
+        self.assertEqual(Profile.objects.count(), initial_count)
+
+    def test_bulk_csv_import_validates_email_and_indian_phone(self):
+        csv_text = "\n".join(
+            [
+                "full_name,email,phone,account_type,designation,department,program,year,roll_number,staff_id,password",
+                "Ten Digit,CSV.TEN@Example.COM,9847011101,student,,BCA,UG,1,CT1,,",
+                "Plus 91,csv.plus91@example.com,+91 98470 11102,student,,BCA,UG,1,CT2,,",
+                "Prefix 91,csv.p91@example.com,919847011103,staff,teacher,BCA,,,,CSTF1,",
+                "Zero Lead,csv.zero@example.com,09847011104,staff,teacher,BCA,,,,CSTF2,",
+                "Bad Email,bad..email@example.com,9847011105,student,,BCA,UG,1,CT3,,",
+                "Single Label,user@localhost,9847011106,student,,BCA,UG,1,CT4,,",
+                "Bad Phone Short,csv.short@example.com,12345,student,,BCA,UG,1,CT5,,",
+                "Bad Phone Start,csv.start@example.com,5847011107,student,,BCA,UG,1,CT6,,",
+                "Bad Phone Letters,csv.alpha@example.com,98470abcde,student,,BCA,UG,1,CT7,,",
+            ]
+        )
+        res = self._upload_csv(csv_text)
+        self.assertEqual(res.status_code, 200, res.content)
+        report = res.json()
+        self.assertEqual(report["total_rows"], 9)
+        self.assertEqual(report["created_count"], 4)
+        self.assertEqual(report["failed_count"], 5)
+
+        by_row = {r["row_number"]: r for r in report["results"]}
+        for row_num in (2, 3, 4, 5):
+            self.assertEqual(by_row[row_num]["status"], "created", by_row[row_num])
+        self.assertEqual(Profile.objects.get(email="csv.ten@example.com").phone, "+919847011101")
+        self.assertEqual(Profile.objects.get(email="csv.plus91@example.com").phone, "+919847011102")
+        self.assertEqual(Profile.objects.get(email="csv.p91@example.com").phone, "+919847011103")
+        self.assertEqual(Profile.objects.get(email="csv.zero@example.com").phone, "+919847011104")
+
+        for row_num in (6, 7):
+            self.assertEqual(by_row[row_num]["status"], "failed", by_row[row_num])
+            self.assertIn("email", by_row[row_num]["reason"].lower())
+        for row_num in (8, 9, 10):
+            self.assertEqual(by_row[row_num]["status"], "failed", by_row[row_num])
+            self.assertIn("indian mobile", by_row[row_num]["reason"].lower())
+
+    def test_auth_login_and_forgot_password_reject_malformed_emails(self):
+        malformed_emails = (
+            "",
+            "plain",
+            "user@localhost",
+            "a..b@example.com",
+            ".a@example.com",
+            "a.@example.com",
+            "a b@example.com",
+            "user@domain.c",
+        )
+        for bad_email in malformed_emails:
+            login_res = self.client.post(
+                "/api/auth/login",
+                data=json.dumps({"email": bad_email, "password": "StrongPassword123!"}),
+                content_type="application/json",
+            )
+            self.assertEqual(login_res.status_code, 422, f"login {bad_email}: {login_res.content}")
+
+            forgot_res = self.client.post(
+                "/api/auth/forgot-password",
+                data=json.dumps({"email": bad_email}),
+                content_type="application/json",
+            )
+            self.assertEqual(forgot_res.status_code, 422, f"forgot {bad_email}: {forgot_res.content}")
+
+        # Valid uppercase + padded email succeeds
+        ok_login = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": "  VAL.STUDENT@EXAMPLE.COM  ", "password": "StrongPassword123!"}),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_login.status_code, 200, ok_login.content)
+
+        ok_forgot = self.client.post(
+            "/api/auth/forgot-password",
+            data=json.dumps({"email": "  VAL.STUDENT@EXAMPLE.COM  "}),
+            content_type="application/json",
+        )
+        self.assertEqual(ok_forgot.status_code, 200, ok_forgot.content)
+
+
+class Migration0016AndSeedDefaultsTests(TestCase):
+    """Verify Principal permission restoration and removal of BCA starter seed."""
+
+    def test_seed_starter_communities_excludes_bca_and_keeps_computer_science(self):
+        seed_starter_communities()
+        self.assertFalse(Community.objects.filter(slug="bca").exists())
+        cs = Community.objects.filter(slug="computer-science", kind=CommunityKind.DEPARTMENT).first()
+        self.assertIsNotNone(cs)
+        self.assertEqual(cs.name, "Computer Science")
+
+    def test_migration_0016_restores_principal_permissions_and_safely_removes_unused_bca(self):
+        import importlib
+        from django.apps import apps as django_apps
+
+        seed_builtin_roles()
+        seed_starter_communities()
+
+        principal_role = Role.objects.get(slug="principal")
+        all_true = {k: True for k in principal_role.permissions_json.keys()}
+        Role.objects.filter(pk=principal_role.pk).update(permissions_json=all_true, rank=99)
+
+        unused_bca = Community.objects.create(
+            name="BCA",
+            slug="bca",
+            kind=CommunityKind.DEPARTMENT,
+        )
+        cs = Community.objects.get(slug="computer-science")
+        teacher_role = Role.objects.get(slug="teacher")
+        holder = Profile.objects.create_user(
+            email="mig16.holder@example.com",
+            password="StrongPassword123!",
+            full_name="Mig16 Holder",
+        )
+        UserRole.objects.create(
+            user=holder,
+            role=teacher_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=unused_bca.id,
+        )
+
+        mig16 = importlib.import_module(
+            "core.migrations.0016_restore_principal_permissions_and_remove_bca"
+        )
+        mig16.restore_principal_permissions_and_remove_bca(django_apps, None)
+        mig16.restore_principal_permissions_and_remove_bca(django_apps, None)
+
+        principal_role.refresh_from_db()
+        self.assertEqual(principal_role.rank, 80)
+        enabled = {k for k, v in principal_role.permissions_json.items() if v is True}
+        disabled = {k for k, v in principal_role.permissions_json.items() if v is False}
+        self.assertEqual(len(enabled), 19)
+        self.assertEqual(len(disabled), 5)
+        self.assertEqual(
+            disabled,
+            {
+                "accounts.delete",
+                "accounts.edit",
+                "communities.manage",
+                "logs.view",
+                "users.view_department",
+            },
+        )
+        for expected_on in ("accounts.create", "roles.manage", "users.view_all"):
+            self.assertIn(expected_on, enabled)
+
+        self.assertFalse(Community.objects.filter(slug="bca").exists())
+        self.assertTrue(Community.objects.filter(pk=cs.pk, slug="computer-science").exists())
+        self.assertFalse(
+            UserRole.objects.filter(scope_type=ScopeType.COMMUNITY, scope_id=unused_bca.id).exists()
+        )
+
+        # If a BCA department IS referenced by an Event, migration 0016 must skip deleting it.
+        referenced_bca = Community.objects.create(
+            name="BCA",
+            slug="bca",
+            kind=CommunityKind.DEPARTMENT,
+        )
+        now = timezone.now()
+        Event.objects.create(
+            slug="mig16-bca-event",
+            title="Legacy BCA Event",
+            start_at=now + timedelta(days=1),
+            end_at=now + timedelta(days=1, hours=2),
+            community=referenced_bca,
+            created_by=holder,
+            status=EventStatus.DRAFT,
+        )
+        mig16.restore_principal_permissions_and_remove_bca(django_apps, None)
+        self.assertTrue(Community.objects.filter(pk=referenced_bca.pk, slug="bca").exists())

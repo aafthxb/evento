@@ -8,6 +8,7 @@ import { ArrowLeft, CheckCircle2 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { BRAND } from "@/config/brand";
 import { ApiError, authApi } from "@/lib/api";
+import { getEmailError, normalizeEmail } from "@/lib/validation";
 
 export function ResetPasswordPanel() {
   const searchParams = useSearchParams();
@@ -16,6 +17,7 @@ export function ResetPasswordPanel() {
   const hasResetParams = Boolean(uid && token);
 
   const [email, setEmail] = useState("");
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -24,12 +26,20 @@ export function ResetPasswordPanel() {
 
   const handleForgotSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const nextEmailError = getEmailError(email);
+    setEmailError(nextEmailError);
+    if (nextEmailError) {
+      setError(null);
+      setSuccessMessage(null);
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
     setSuccessMessage(null);
 
     try {
-      const res = await authApi.forgotPassword(email.trim());
+      const res = await authApi.forgotPassword(normalizeEmail(email));
       setSuccessMessage(res.detail);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -166,7 +176,7 @@ export function ResetPasswordPanel() {
           </form>
         )
       ) : (
-        <form className="flex flex-col gap-4" onSubmit={handleForgotSubmit}>
+        <form className="flex flex-col gap-4" noValidate onSubmit={handleForgotSubmit}>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="reset-email" className="font-label text-label-md text-on-surface">
               Email Address <span className="text-status-danger">*</span>
@@ -175,11 +185,30 @@ export function ResetPasswordPanel() {
               id="reset-email"
               type="email"
               required
+              autoComplete="email"
+              aria-invalid={Boolean(emailError)}
+              aria-describedby={emailError ? "reset-email-error" : undefined}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (emailError) setEmailError(null);
+              }}
               placeholder="you@example.com"
-              className="h-11 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+              className={`h-11 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:ring-1 ${
+                emailError
+                  ? "border-status-danger focus:border-status-danger focus:ring-status-danger"
+                  : "focus:border-primary focus:ring-primary"
+              }`}
             />
+            {emailError && (
+              <p
+                id="reset-email-error"
+                role="alert"
+                className="font-body text-[12px] text-status-danger"
+              >
+                {emailError}
+              </p>
+            )}
           </div>
 
           <div className="pt-2">

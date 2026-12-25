@@ -3,17 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Award,
-  CheckCircle2,
   Download,
   FileText,
   ImagePlus,
-  Mail,
   Save,
   Send,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 
+import { useToast } from "@/components/ToastProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { formatOptionalRollNumber } from "@/lib/accountSignup";
@@ -46,6 +46,7 @@ export function ODAndReportsPanel({
   event,
   readOnly = false,
 }: ODAndReportsPanelProps) {
+  const toast = useToast();
   const [subTab, setSubTab] = useState<SubTab>("od");
 
   // OD Letters State
@@ -68,14 +69,12 @@ export function ODAndReportsPanel({
   });
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
   const [reportBusy, setReportBusy] = useState(false);
-  const [reportNotice, setReportNotice] = useState<string | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
 
   // Certificate Delivery State
   const [certStatus, setCertStatus] = useState<CertificateStatusResponse | null>(null);
   const [certLoading, setCertLoading] = useState(false);
   const [certError, setCertError] = useState<string | null>(null);
-  const [certNotice, setCertNotice] = useState<string | null>(null);
   const [batchSize, setBatchSize] = useState<10 | 15 | 20>(15);
   const [sendingBatch, setSendingBatch] = useState(false);
 
@@ -146,14 +145,13 @@ export function ODAndReportsPanel({
   const handleSaveReport = async () => {
     setReportBusy(true);
     setReportError(null);
-    setReportNotice(null);
     try {
       const saved = await eventReportsApi.save(event.id, {
         answers_json: answers,
         photo_urls: photoUrls,
       });
       setReportData(saved);
-      setReportNotice("Post-event report saved.");
+      toast.success("Post-event report saved.");
     } catch (err) {
       setReportError(err instanceof ApiError ? err.message : "Could not save report.");
     } finally {
@@ -170,7 +168,6 @@ export function ODAndReportsPanel({
     }
     setReportBusy(true);
     setReportError(null);
-    setReportNotice(null);
     try {
       const uploadedUrls: string[] = [];
       const errors: string[] = [];
@@ -191,7 +188,7 @@ export function ODAndReportsPanel({
       if (uploadedUrls.length > 0) {
         const next = [...photoUrls, ...uploadedUrls].slice(0, 6);
         setPhotoUrls(next);
-        setReportNotice(`${uploadedUrls.length} compressed photo(s) uploaded. Remember to save.`);
+        toast.success(`${uploadedUrls.length} compressed photo(s) uploaded. Remember to save.`);
       }
       if (errors.length > 0) {
         setReportError(errors.join(" "));
@@ -216,7 +213,7 @@ export function ODAndReportsPanel({
         setReportData(saved);
       }
       await eventReportsApi.downloadPdf(event.id, event.slug);
-      setReportNotice("Post-event report PDF downloaded.");
+      toast.success("Post-event report PDF downloaded.");
     } catch (err) {
       setReportError(err instanceof ApiError ? err.message : "Failed to export report PDF.");
     } finally {
@@ -227,10 +224,9 @@ export function ODAndReportsPanel({
   const handleSendCertBatch = async () => {
     setSendingBatch(true);
     setCertError(null);
-    setCertNotice(null);
     try {
       const res = await certificatesApi.sendBatch(event.id, { batch_size: batchSize });
-      setCertNotice(
+      toast.success(
         res.processed_count === 0
           ? "No pending eligible certificates left to send."
           : `Sent ${res.sent_count} of ${res.processed_count} certificate email(s). ${res.remaining_count} remaining.`
@@ -455,14 +451,19 @@ export function ODAndReportsPanel({
           </section>
 
           {reportError && (
-            <div className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm">
-              {reportError}
-            </div>
-          )}
-          {reportNotice && (
-            <div className="px-4 py-3 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm inline-flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{reportNotice}</span>
+            <div
+              role="alert"
+              className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
+            >
+              <span className="min-w-0">{reportError}</span>
+              <button
+                type="button"
+                aria-label="Dismiss report error"
+                onClick={() => setReportError(null)}
+                className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
             </div>
           )}
 
@@ -795,14 +796,19 @@ export function ODAndReportsPanel({
             </div>
 
             {certError && (
-              <div className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm">
-                {certError}
-              </div>
-            )}
-            {certNotice && (
-              <div className="px-4 py-3 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm inline-flex items-center gap-2">
-                <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{certNotice}</span>
+              <div
+                role="alert"
+                className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
+              >
+                <span className="min-w-0">{certError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss certificate error"
+                  onClick={() => setCertError(null)}
+                  className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               </div>
             )}
 

@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { MailPlus, Trash2, UserCheck, Clock } from "lucide-react";
+import { MailPlus, Trash2, UserCheck, Clock, X } from "lucide-react";
 
+import { useToast } from "@/components/ToastProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
   ApiError,
@@ -24,13 +25,13 @@ interface CollaboratorsPanelProps {
 }
 
 export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelProps) {
+  const toast = useToast();
   const [items, setItems] = useState<EventCollaborator[]>([]);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<CollaboratorRole>("editor");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -54,11 +55,10 @@ export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelPro
     e.preventDefault();
     setSubmitting(true);
     setError(null);
-    setNotice(null);
     try {
       const created = await eventsApi.inviteCollaborator(eventId, email.trim(), role);
       setEmail("");
-      setNotice(
+      toast.success(
         created.is_pending
           ? `Invite saved for ${created.email} (links automatically when their account is created).`
           : `Added ${created.user_name || created.email} as ${created.event_role}.`
@@ -73,10 +73,9 @@ export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelPro
 
   const handleRemove = async (collab: EventCollaborator) => {
     setError(null);
-    setNotice(null);
     try {
       await eventsApi.removeCollaborator(eventId, collab.id);
-      setNotice(`Removed ${collab.email} from this event.`);
+      toast.success(`Removed ${collab.email} from this event.`);
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to remove collaborator.");
@@ -154,17 +153,17 @@ export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelPro
       {error && (
         <div
           role="alert"
-          className="px-4 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+          className="px-4 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
         >
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div
-          role="status"
-          className="px-4 py-2.5 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm"
-        >
-          {notice}
+          <span className="min-w-0">{error}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setError(null)}
+            className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
         </div>
       )}
 

@@ -14,8 +14,10 @@ import {
   Mail,
   Save,
   Upload,
+  X,
 } from "lucide-react";
 
+import { useToast } from "@/components/ToastProvider";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { BRAND } from "@/config/brand";
 import {
@@ -135,6 +137,7 @@ export function TemplateBuilderPanel({
   eventDateLabel,
   readOnly = false,
 }: TemplateBuilderPanelProps) {
+  const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -152,7 +155,6 @@ export function TemplateBuilderPanel({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState<{
     ticket: string;
@@ -249,7 +251,6 @@ export function TemplateBuilderPanel({
   const isDirty = isTicketDirty || isCertDirty;
 
   const updateActiveConfig = (updater: (cfg: TemplateConfig) => TemplateConfig) => {
-    setNotice(null);
     setData((prev) => {
       if (!prev) return prev;
       if (kind === "ticket") {
@@ -500,7 +501,6 @@ export function TemplateBuilderPanel({
     if (!data) return;
     setSaving(true);
     setError(null);
-    setNotice(null);
     try {
       const updated = await templatesApi.update(eventId, {
         ticket_template_url: data.ticket_template_url,
@@ -513,7 +513,7 @@ export function TemplateBuilderPanel({
         ticket: JSON.stringify(updated.ticket_config_json),
         cert: JSON.stringify(updated.cert_config_json),
       });
-      setNotice("Template layout saved.");
+      toast.success("Template layout saved.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save template.");
     } finally {
@@ -524,7 +524,6 @@ export function TemplateBuilderPanel({
   const handleUploadBg = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
-    setNotice(null);
     const prepared = await prepareImageForUpload(file, {
       kind: "general",
       maxDimension: 2000,
@@ -544,7 +543,7 @@ export function TemplateBuilderPanel({
             : { ...prev, cert_template_url: res.url }
           : prev
       );
-      setNotice(`Background uploaded (${res.storage_backend}).`);
+      toast.success(`Background uploaded (${res.storage_backend}).`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to upload background.");
     } finally {
@@ -565,7 +564,7 @@ export function TemplateBuilderPanel({
         eventId,
         kind === "ticket" ? { ticket_template_url: null } : { cert_template_url: null }
       );
-      setNotice("Background artwork removed.");
+      toast.success("Background artwork removed.");
     } catch {
       // ignore local fallback
     }
@@ -573,13 +572,12 @@ export function TemplateBuilderPanel({
 
   const handleSendTestEmail = async () => {
     setError(null);
-    setNotice(null);
     try {
       const res = await templatesApi.preview(eventId, {
         kind,
         send_test_email: true,
       });
-      setNotice(res.email_detail || "Test email preview triggered.");
+      toast.success(res.email_detail || "Test email preview triggered.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to send test email.");
     }
@@ -722,17 +720,17 @@ export function TemplateBuilderPanel({
       {error && (
         <div
           role="alert"
-          className="px-4 py-2 rounded bg-status-danger-bg text-status-danger font-body text-body-sm"
+          className="px-4 py-2 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
         >
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div
-          role="status"
-          className="px-4 py-2 rounded bg-status-live-bg text-status-live font-body text-body-sm"
-        >
-          {notice}
+          <span className="min-w-0">{error}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setError(null)}
+            className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
         </div>
       )}
 

@@ -43,6 +43,7 @@ export const CACHE_KEYS = {
     return `/events/managed${suffix}`;
   },
   eligibleCommunities: () => "/events/eligible-communities",
+  notifications: () => "/notifications",
 };
 
 export interface UserRoleInfo {
@@ -259,7 +260,9 @@ function extractErrorMessage(data: unknown, fallback: string): string {
   if (typeof record.detail === "string") return record.detail;
   if (Array.isArray(record.detail) && record.detail.length > 0) {
     const first = record.detail[0] as Record<string, unknown>;
-    if (typeof first?.msg === "string") return first.msg;
+    if (typeof first?.msg === "string") {
+      return first.msg.replace(/^Value error,\s*/i, "");
+    }
   }
   return fallback;
 }

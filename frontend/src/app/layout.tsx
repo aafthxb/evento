@@ -5,6 +5,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { AuthProvider } from "@/components/AuthProvider";
 import { MobileTabBar } from "@/components/MobileTabBar";
 import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
+import { ToastProvider } from "@/components/ToastProvider";
 import { BRAND } from "@/config/brand";
 import "./globals.css";
 
@@ -66,9 +67,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <body className="font-body text-on-surface antialiased">
         <AuthProvider>
-          {children}
-          <MobileTabBar />
-          <PwaInstallPrompt />
+          <ToastProvider>
+            {children}
+            <MobileTabBar />
+            <PwaInstallPrompt />
+          </ToastProvider>
         </AuthProvider>
       </body>
     </html>

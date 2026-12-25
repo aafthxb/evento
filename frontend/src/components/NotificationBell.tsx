@@ -11,22 +11,26 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
-  Loader2,
   RefreshCw,
   X,
   XCircle,
 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
+import { useToast } from "@/components/ToastProvider";
 import {
   ApiError,
   AUTH_CLEARED_EVENT,
+  CACHE_KEYS,
   getAccessToken,
   notificationsApi,
   type EventSummary,
   type NotificationItem,
   type NotificationKind,
+  type NotificationListResponse,
 } from "@/lib/api";
+import { emitDataSync, useDataSync } from "@/lib/dataSync";
+import { readMemoryCache, writeMemoryCache } from "@/lib/memoryCache";
 import {
   formatExactDateTime,
   formatRelativeTime,
@@ -52,6 +56,7 @@ const INITIAL_STATE: NotificationStoreState = {
 };
 
 let storeState: NotificationStoreState = { ...INITIAL_STATE };
+let storeRevision = 0;
 let inFlightFetch: Promise<void> | null = null;
 let authListenerAttached = false;
 const listeners = new Set<() => void>();
@@ -62,7 +67,33 @@ function emitStore() {
   }
 }
 
+function syncNotificationCache(items: NotificationItem[], unreadCount: number) {
+  writeMemoryCache<NotificationListResponse>(CACHE_KEYS.notifications(), {
+    items,
+    unread_count: unreadCount,
+  });
+}
+
+function hydrateFromMemoryCache(): boolean {
+  if (storeState.hasLoaded) return true;
+  const cached = readMemoryCache<NotificationListResponse>(
+    CACHE_KEYS.notifications()
+  );
+  if (!cached) return false;
+  storeState = {
+    items: cached.data.items,
+    unreadCount: cached.data.unread_count,
+    loading: false,
+    refreshing: false,
+    hasLoaded: true,
+    error: null,
+  };
+  emitStore();
+  return true;
+}
+
 function resetStore() {
+  storeRevision++;
   storeState = { ...INITIAL_STATE };
   inFlightFetch = null;
   emitStore();
@@ -83,6 +114,9 @@ export function refreshNotifications(options?: { force?: boolean }): Promise<voi
     return inFlightFetch;
   }
 
+  hydrateFromMemoryCache();
+  const fetchRevision = storeRevision;
+
   storeState = {
     ...storeState,
     loading: !storeState.hasLoaded,
@@ -94,7 +128,7 @@ export function refreshNotifications(options?: { force?: boolean }): Promise<voi
   const request = notificationsApi
     .list(20)
     .then((res) => {
-      if (inFlightFetch !== request) return;
+      if (inFlightFetch !== request || storeRevision !== fetchRevision) return;
       if (!getAccessToken()) {
         resetStore();
         return;
@@ -107,10 +141,11 @@ export function refreshNotifications(options?: { force?: boolean }): Promise<voi
         hasLoaded: true,
         error: null,
       };
+      syncNotificationCache(res.items, res.unread_count);
       emitStore();
     })
     .catch((err) => {
-      if (inFlightFetch !== request) return;
+      if (inFlightFetch !== request || storeRevision !== fetchRevision) return;
       if (err instanceof ApiError && err.status === 401) {
         resetStore();
         return;
@@ -178,12 +213,22 @@ export function NotificationBell({
 }: NotificationBellProps) {
   const router = useRouter();
   const { user, authLoading } = useAuth();
+  const toast = useToast();
   const [snapshot, setSnapshot] = useState<NotificationStoreState>(storeState);
   const [open, setOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
-  const [markingAll, setMarkingAll] = useState(false);
   const triggerWrapRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+
+  useDataSync(
+    "notifications",
+    (event) => {
+      if (event.fromBroadcast && getAccessToken()) {
+        void refreshNotifications({ force: true });
+      }
+    },
+    { enabled: Boolean(user) }
+  );
 
   useEffect(() => {
     ensureAuthListener();
@@ -212,6 +257,7 @@ export function NotificationBell({
       return;
     }
     if (!storeState.hasLoaded && !inFlightFetch) {
+      hydrateFromMemoryCache();
       void refreshNotifications();
     }
   }, [authLoading, user]);
@@ -267,62 +313,111 @@ export function NotificationBell({
     });
   }, []);
 
-  const handleMarkAllRead = useCallback(async () => {
-    if (markingAll || storeState.unreadCount === 0) return;
-    setMarkingAll(true);
+  const handleMarkAllRead = useCallback(() => {
+    if (storeState.unreadCount === 0) return;
     const prevState = storeState;
+    const mutationRevision = ++storeRevision;
+    inFlightFetch = null;
+
+    const nextItems = storeState.items.map((item) => ({
+      ...item,
+      is_read: true,
+    }));
     storeState = {
       ...storeState,
-      items: storeState.items.map((item) => ({ ...item, is_read: true })),
+      items: nextItems,
       unreadCount: 0,
       error: null,
     };
+    syncNotificationCache(nextItems, 0);
     emitStore();
-    try {
-      await notificationsApi.markAllRead();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        resetStore();
-        return;
-      }
-      storeState = {
-        ...prevState,
-        error:
+
+    void notificationsApi
+      .markAllRead()
+      .then(() => {
+        emitDataSync("notifications", {
+          source: "NotificationBell",
+          action: "update",
+        });
+      })
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          resetStore();
+          return;
+        }
+        const message =
           err instanceof ApiError && err.message.trim()
             ? err.message.trim()
-            : "Could not mark notifications as read.",
-      };
-      emitStore();
-    } finally {
-      setMarkingAll(false);
-    }
-  }, [markingAll]);
-
-  const handleNotificationClick = useCallback(
-    async (item: NotificationItem) => {
-      if (!item.is_read) {
-        const prevState = storeState;
-        storeState = {
-          ...storeState,
-          items: storeState.items.map((n) =>
-            n.id === item.id ? { ...n, is_read: true } : n
-          ),
-          unreadCount: Math.max(0, storeState.unreadCount - 1),
-        };
-        emitStore();
-        try {
-          await notificationsApi.markRead(item.id);
-        } catch {
-          storeState = prevState;
+            : "Could not mark notifications as read.";
+        if (storeRevision === mutationRevision) {
+          storeState = {
+            ...prevState,
+            error: message,
+          };
+          syncNotificationCache(prevState.items, prevState.unreadCount);
           emitStore();
         }
+        toast.error(message);
+      });
+  }, [toast]);
+
+  const handleNotificationClick = useCallback(
+    (item: NotificationItem) => {
+      if (!item.is_read) {
+        const prevState = storeState;
+        const mutationRevision = ++storeRevision;
+        inFlightFetch = null;
+
+        const nextItems = storeState.items.map((n) =>
+          n.id === item.id ? { ...n, is_read: true } : n
+        );
+        const nextUnread = Math.max(0, storeState.unreadCount - 1);
+        storeState = {
+          ...storeState,
+          items: nextItems,
+          unreadCount: nextUnread,
+        };
+        syncNotificationCache(nextItems, nextUnread);
+        emitStore();
+
+        void notificationsApi
+          .markRead(item.id)
+          .then(() => {
+            emitDataSync("notifications", {
+              source: "NotificationBell",
+              action: "update",
+            });
+          })
+          .catch((err) => {
+            if (err instanceof ApiError && err.status === 401) {
+              resetStore();
+              return;
+            }
+            if (storeRevision === mutationRevision) {
+              storeState = prevState;
+              syncNotificationCache(prevState.items, prevState.unreadCount);
+            } else {
+              const revertedItems = storeState.items.map((n) =>
+                n.id === item.id ? { ...n, is_read: false } : n
+              );
+              const revertedUnread = storeState.unreadCount + 1;
+              storeState = {
+                ...storeState,
+                items: revertedItems,
+                unreadCount: revertedUnread,
+              };
+              syncNotificationCache(revertedItems, revertedUnread);
+            }
+            emitStore();
+            toast.error("Could not mark notification as read.");
+          });
       }
       setOpen(false);
       if (item.link && item.link.startsWith("/")) {
         router.push(item.link);
       }
     },
-    [router]
+    [router, toast]
   );
 
   const hasContent = snapshot.items.length > 0 || pendingApprovals.length > 0;
@@ -353,15 +448,11 @@ export function NotificationBell({
           {user && (
             <button
               type="button"
-              disabled={markingAll || snapshot.unreadCount === 0}
-              onClick={() => void handleMarkAllRead()}
+              disabled={snapshot.unreadCount === 0}
+              onClick={handleMarkAllRead}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-semibold text-primary hover:bg-primary-container/70 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors whitespace-nowrap"
             >
-              {markingAll ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-              ) : (
-                <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
+              <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>Mark all read</span>
             </button>
           )}
@@ -528,7 +619,7 @@ export function NotificationBell({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => void handleNotificationClick(item)}
+                  onClick={() => handleNotificationClick(item)}
                   className={`w-full text-left flex items-start gap-3 px-4 py-3 transition-colors ${
                     item.is_read
                       ? "hover:bg-white/55"

@@ -8,7 +8,8 @@ export type DataSyncTopic =
   | "communities"
   | "auth"
   | "events"
-  | "registrations";
+  | "registrations"
+  | "notifications";
 
 export type DataSyncAction =
   | "create"
@@ -90,6 +91,7 @@ function invalidateCachesForTopic(topic: DataSyncTopic): void {
       invalidateMemoryCache("/certificates/me");
       break;
     case "roles":
+    case "notifications":
       break;
   }
 }

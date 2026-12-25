@@ -23,6 +23,7 @@ import {
 
 import { AdminModal } from "@/components/AdminModal";
 import { useAuth } from "@/components/AuthProvider";
+import { useToast } from "@/components/ToastProvider";
 import {
   UserDetailDrawer,
   formatAccountTypeLabel,
@@ -236,6 +237,7 @@ function UserRowAvatar({
 export function RolesManager() {
   const router = useRouter();
   const { user, authLoading } = useAuth();
+  const toast = useToast();
   const canManageRolesPerm = canManageRoles(user);
   const viewsAllUsers = Boolean(user?.permissions.includes("users.view_all"));
   const hasRoleAccess = canViewUserDirectory(user);
@@ -258,9 +260,7 @@ export function RolesManager() {
   const hasLoadedRolesRef = useRef(false);
   const assignmentsReqSeqRef = useRef(0);
   const [roleError, setRoleError] = useState<string | null>(null);
-  const [roleNotice, setRoleNotice] = useState<string | null>(null);
   const [userError, setUserError] = useState<string | null>(null);
-  const [userNotice, setUserNotice] = useState<string | null>(null);
 
   // Create / Edit Role modal
   const [roleModalOpen, setRoleModalOpen] = useState(false);
@@ -1496,7 +1496,6 @@ export function RolesManager() {
     e.preventDefault();
     setSavingRole(true);
     setRoleError(null);
-    setRoleNotice(null);
     try {
       let savedRoleId: string | undefined;
       if (editingRole) {
@@ -1507,7 +1506,7 @@ export function RolesManager() {
           permissions_json: rolePermissions,
         });
         savedRoleId = updated.id;
-        setRoleNotice(`Updated role ${roleName.trim()}.`);
+        toast.success(`Updated role ${roleName.trim()}.`);
       } else {
         const created = await rolesApi.create({
           name: roleName.trim(),
@@ -1516,7 +1515,7 @@ export function RolesManager() {
           permissions_json: rolePermissions,
         });
         savedRoleId = created.id;
-        setRoleNotice(`Created role ${roleName.trim()}.`);
+        toast.success(`Created role ${roleName.trim()}.`);
       }
       setRoleModalOpen(false);
       emitDataSync(["roles", "auth"], {
@@ -1534,10 +1533,9 @@ export function RolesManager() {
 
   const handleDeleteRole = async (role: Role) => {
     setRoleError(null);
-    setRoleNotice(null);
     try {
       await rolesApi.delete(role.id);
-      setRoleNotice(`Deleted role ${role.name}.`);
+      toast.success(`Deleted role ${role.name}.`);
       emitDataSync(["roles", "users", "auth"], {
         source: "RolesManager",
         action: "delete",
@@ -1556,7 +1554,6 @@ export function RolesManager() {
     if (effectiveAssignScopeType === "community" && !assignCommunityId) return;
     setSavingAssign(true);
     setUserError(null);
-    setUserNotice(null);
     const scopePayload = {
       role_id: assignRoleId,
       scope_type: effectiveAssignScopeType,
@@ -1574,7 +1571,7 @@ export function RolesManager() {
           user_ids: selectedAddableUserIds,
           ...scopePayload,
         });
-        setUserNotice(res.detail);
+        toast.success(res.detail);
         if (res.failed_count > 0) {
           const firstFail = res.results.find((r) => r.status === "failed");
           if (firstFail?.reason) {
@@ -1605,7 +1602,7 @@ export function RolesManager() {
           );
           return exists ? withoutPlaceholder : [created, ...withoutPlaceholder];
         });
-        setUserNotice(
+        toast.success(
           `Added ${created.role_name || "role"} to ${assignTargetUser.fullName}.`
         );
         setAssignModalOpen(false);
@@ -1632,7 +1629,7 @@ export function RolesManager() {
           );
           return exists ? withoutPlaceholder : [created, ...withoutPlaceholder];
         });
-        setUserNotice(`Assigned role to ${assignUserEmail.trim()}.`);
+        toast.success(`Assigned role to ${assignUserEmail.trim()}.`);
         setAssignModalOpen(false);
         emitDataSync(["roles", "users", "auth"], {
           source: "RolesManager",
@@ -1655,7 +1652,6 @@ export function RolesManager() {
     if (!assignment.id) return;
     setRevokingAssignmentId(assignment.id);
     setUserError(null);
-    setUserNotice(null);
     try {
       await rolesApi.revoke(assignment.id);
       assignmentsReqSeqRef.current += 1;
@@ -1681,7 +1677,7 @@ export function RolesManager() {
         }
         return prev.filter((item) => item.id !== assignment.id);
       });
-      setUserNotice(
+      toast.success(
         `Removed ${assignment.role_name || "role"} from ${assignment.user_full_name}.`
       );
       emitDataSync(["roles", "users", "auth"], {
@@ -1706,11 +1702,10 @@ export function RolesManager() {
     if (!deleteUserTarget) return;
     setDeletingAccount(true);
     setUserError(null);
-    setUserNotice(null);
     try {
       const target = deleteUserTarget;
       const res = await accountsApi.delete(target.userId);
-      setUserNotice(res.detail || `Deleted account ${target.fullName}.`);
+      toast.success(res.detail || `Deleted account ${target.fullName}.`);
       setDeleteUserTarget(null);
       if (inspectedUserId === target.userId) {
         setInspectedUserId(null);
@@ -1743,7 +1738,6 @@ export function RolesManager() {
     if (selectedModifiableAssignmentIds.length === 0) return;
     setBulkBusy(true);
     setUserError(null);
-    setUserNotice(null);
     try {
       const affectedUserIds = Array.from(
         new Set(
@@ -1756,7 +1750,7 @@ export function RolesManager() {
         action: "unassign",
         assignment_ids: selectedModifiableAssignmentIds,
       });
-      setUserNotice(res.detail);
+      toast.success(res.detail);
       if (res.failed_count > 0) {
         const firstFail = res.results.find((r) => r.status === "failed");
         if (firstFail?.reason) setUserError(`${res.failed_count} failed: ${firstFail.reason}`);
@@ -1781,14 +1775,13 @@ export function RolesManager() {
     if (selectedDeletableUsers.length === 0) return;
     setBulkBusy(true);
     setUserError(null);
-    setUserNotice(null);
     try {
       const deletedUserIds = new Set(selectedDeletableUsers.map((u) => u.userId));
       const res = await rolesApi.bulkAction({
         action: "delete_accounts",
         user_ids: Array.from(deletedUserIds),
       });
-      setUserNotice(res.detail);
+      toast.success(res.detail);
       if (res.failed_count > 0) {
         const firstFail = res.results.find((r) => r.status === "failed");
         if (firstFail?.reason) setUserError(`${res.failed_count} failed: ${firstFail.reason}`);
@@ -1910,40 +1903,22 @@ export function RolesManager() {
             </div>
           </div>
 
-          {(roleError || roleNotice) && (
+          {roleError && (
             <div className="px-5 py-3 border-b border-border-subtle flex flex-col gap-2 bg-surface/40">
-              {roleError && (
-                <div
-                  role="alert"
-                  className="px-4 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
+              <div
+                role="alert"
+                className="px-4 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
+              >
+                <span className="min-w-0">{roleError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss role error"
+                  onClick={() => setRoleError(null)}
+                  className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
                 >
-                  <span className="min-w-0">{roleError}</span>
-                  <button
-                    type="button"
-                    aria-label="Dismiss role error"
-                    onClick={() => setRoleError(null)}
-                    className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-              {roleNotice && (
-                <div
-                  role="status"
-                  className="px-4 py-2.5 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm flex items-start justify-between gap-2"
-                >
-                  <span className="min-w-0">{roleNotice}</span>
-                  <button
-                    type="button"
-                    aria-label="Dismiss role notice"
-                    onClick={() => setRoleNotice(null)}
-                    className="p-0.5 rounded hover:bg-status-live/10 shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -2196,40 +2171,22 @@ export function RolesManager() {
             </div>
           </div>
 
-          {(userError || userNotice) && (
+          {userError && (
             <div className="px-5 py-3 border-b border-border-subtle flex flex-col gap-2 bg-surface/40">
-              {userError && (
-                <div
-                  role="alert"
-                  className="px-4 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
+              <div
+                role="alert"
+                className="px-4 py-2.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
+              >
+                <span className="min-w-0">{userError}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss user error"
+                  onClick={() => setUserError(null)}
+                  className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
                 >
-                  <span className="min-w-0">{userError}</span>
-                  <button
-                    type="button"
-                    aria-label="Dismiss user error"
-                    onClick={() => setUserError(null)}
-                    className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-              {userNotice && (
-                <div
-                  role="status"
-                  className="px-4 py-2.5 rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm flex items-start justify-between gap-2"
-                >
-                  <span className="min-w-0">{userNotice}</span>
-                  <button
-                    type="button"
-                    aria-label="Dismiss user notice"
-                    onClick={() => setUserNotice(null)}
-                    className="p-0.5 rounded hover:bg-status-live/10 shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -3031,10 +2988,8 @@ export function RolesManager() {
           assignModalOpen
         }
         feedbackError={userError}
-        feedbackNotice={userNotice}
         onDismissFeedback={() => {
           setUserError(null);
-          setUserNotice(null);
         }}
         onClose={() => setInspectedUserId(null)}
         onAddRole={openAddRoleForUserModal}

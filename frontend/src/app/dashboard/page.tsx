@@ -29,6 +29,7 @@ import { DashboardPendingApprovals } from "@/components/DashboardPendingApproval
 import { MobileHeader } from "@/components/MobileHeader";
 import { NotificationBell, refreshNotifications } from "@/components/NotificationBell";
 import { DashboardContentSkeleton } from "@/components/PageSkeletons";
+import { useToast } from "@/components/ToastProvider";
 import {
   ApiError,
   CACHE_KEYS,
@@ -40,11 +41,13 @@ import {
   type MyCertificateItem,
   type StudentRegistration,
 } from "@/lib/api";
-import { invalidateMemoryCache, readMemoryCache } from "@/lib/memoryCache";
+import { emitDataSync } from "@/lib/dataSync";
+import { invalidateMemoryCache, readMemoryCache, writeMemoryCache } from "@/lib/memoryCache";
 import { deferDuringTabGlide } from "@/lib/navTransition";
 
 export default function DashboardPage() {
   const { user: profile, authLoading } = useAuth();
+  const toast = useToast();
   const [tickets, setTickets] = useState<StudentRegistration[]>(
     () => readMemoryCache<StudentRegistration[]>(CACHE_KEYS.myTickets())?.data ?? []
   );
@@ -66,7 +69,9 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
-  const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
+  const [exitingApprovalIds, setExitingApprovalIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const [qrPass, setQrPass] = useState<StudentRegistration | null>(null);
 
   useEffect(() => {
@@ -202,12 +207,6 @@ export default function DashboardPage() {
     [managedEvents]
   );
 
-  useEffect(() => {
-    if (!approvalNotice) return;
-    const t = setTimeout(() => setApprovalNotice(null), 4000);
-    return () => clearTimeout(t);
-  }, [approvalNotice]);
-
   const pendingApprovals = useMemo(
     () =>
       !authLoading && profile?.id
@@ -218,6 +217,11 @@ export default function DashboardPage() {
     [authLoading, profile?.id, managedEvents]
   );
 
+  const activePendingApprovals = useMemo(
+    () => pendingApprovals.filter((e) => !exitingApprovalIds.has(e.id)),
+    [pendingApprovals, exitingApprovalIds]
+  );
+
   const handleApprovalDecision = async (
     event: EventSummary,
     action: "approve" | "reject",
@@ -225,41 +229,75 @@ export default function DashboardPage() {
   ) => {
     setApprovalBusyId(event.id);
     setApprovalError(null);
-    setApprovalNotice(null);
     try {
       const updated = await eventsApi.transitionStatus(event.id, action, notes);
-      invalidateMemoryCache("/events");
-      setManagedEvents((prev) =>
-        prev.map((item) =>
-          item.id === event.id
-            ? {
-                ...item,
-                status: updated.status,
-                can_approve: updated.can_approve,
-              }
-            : item
-        )
-      );
-      setApprovalNotice(
-        action === "approve"
-          ? `Approved and published "${event.title}".`
-          : `Rejected "${event.title}".`
-      );
-      const refreshed = await eventsApi
-        .listManaged(undefined, { force: true })
-        .catch(() => null);
-      if (refreshed) {
-        startTransition(() => {
-          setManagedEvents(refreshed);
-        });
+      if (action === "approve") {
+        toast.success(`"${event.title}" approved and is now live`);
+      } else {
+        toast.warning(`"${event.title}" rejected`);
       }
+
+      const nextManaged = managedEvents.map((item) =>
+        item.id === event.id
+          ? {
+              ...item,
+              status: updated.status,
+              can_approve: updated.can_approve,
+            }
+          : item
+      );
+      invalidateMemoryCache("/events");
+      writeMemoryCache(CACHE_KEYS.managedEvents(), nextManaged);
+      emitDataSync("events", {
+        source: "DashboardPage",
+        action: "update",
+        eventId: event.id,
+      });
+
+      setExitingApprovalIds((prev) => {
+        const next = new Set(prev);
+        next.add(event.id);
+        return next;
+      });
+
+      window.setTimeout(() => {
+        startTransition(() => {
+          setManagedEvents((prev) =>
+            prev.map((item) =>
+              item.id === event.id
+                ? {
+                    ...item,
+                    status: updated.status,
+                    can_approve: updated.can_approve,
+                  }
+                : item
+            )
+          );
+          setExitingApprovalIds((prev) => {
+            if (!prev.has(event.id)) return prev;
+            const next = new Set(prev);
+            next.delete(event.id);
+            return next;
+          });
+        });
+      }, 180);
+
+      void eventsApi
+        .listManaged(undefined, { force: true })
+        .then((refreshed) => {
+          startTransition(() => {
+            setManagedEvents(refreshed);
+          });
+        })
+        .catch(() => null);
       void refreshNotifications({ force: true });
     } catch (err) {
-      setApprovalError(
+      const message =
         err instanceof ApiError
           ? err.message
-          : `Could not ${action} "${event.title}".`
-      );
+          : `Could not ${action} "${event.title}".`;
+      setApprovalError(message);
+      toast.error(message);
     } finally {
       setApprovalBusyId(null);
     }
@@ -274,7 +312,7 @@ export default function DashboardPage() {
           leading={<BrandMark showLocation={false} href="/dashboard" />}
           rightAction={
             !signedOut ? (
-              <NotificationBell pendingApprovals={pendingApprovals} />
+              <NotificationBell pendingApprovals={activePendingApprovals} />
             ) : undefined
           }
         />
@@ -302,7 +340,7 @@ export default function DashboardPage() {
             </div>
             {!signedOut && (
               <div className="shrink-0 pt-0.5">
-                <NotificationBell pendingApprovals={pendingApprovals} />
+                <NotificationBell pendingApprovals={activePendingApprovals} />
               </div>
             )}
           </header>
@@ -455,21 +493,12 @@ export default function DashboardPage() {
               </Link>
             </section>
 
-            {approvalNotice && (
-              <div
-                role="status"
-                className="px-4 py-2.5 rounded-[14px] md:rounded bg-status-live-bg border border-status-live/20 text-status-live font-label text-label-sm flex items-center gap-2"
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{approvalNotice}</span>
-              </div>
-            )}
-
             {!authLoading && Boolean(profile?.id) && pendingApprovals.length > 0 && (
               <DashboardPendingApprovals
                 events={pendingApprovals}
                 onDecision={handleApprovalDecision}
                 busyEventId={approvalBusyId}
+                exitingEventIds={exitingApprovalIds}
                 error={approvalError}
               />
             )}

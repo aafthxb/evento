@@ -39,6 +39,7 @@ interface DashboardPendingApprovalsProps {
     notes?: string
   ) => Promise<void>;
   busyEventId: string | null;
+  exitingEventIds?: ReadonlySet<string>;
   error: string | null;
 }
 
@@ -46,6 +47,7 @@ export function DashboardPendingApprovals({
   events,
   onDecision,
   busyEventId,
+  exitingEventIds,
   error,
 }: DashboardPendingApprovalsProps) {
   const [rejectingId, setRejectingId] = useState<string | null>(null);
@@ -63,8 +65,11 @@ export function DashboardPendingApprovals({
     return null;
   }
 
+  const activeCount = approvablePending.filter(
+    (e) => !exitingEventIds?.has(e.id)
+  ).length;
   const visibleEvents = approvablePending.slice(0, MAX_DASHBOARD_APPROVALS);
-  const remainingCount = approvablePending.length - visibleEvents.length;
+  const remainingCount = Math.max(0, activeCount - visibleEvents.filter((e) => !exitingEventIds?.has(e.id)).length);
 
   const openRejectPrompt = (eventId: string) => {
     setRejectingId(eventId);
@@ -111,7 +116,7 @@ export function DashboardPendingApprovals({
           Pending Approvals
         </h2>
         <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 font-label text-[11px] font-semibold tabular-nums shrink-0">
-          {approvablePending.length}
+          {activeCount}
         </span>
       </div>
 
@@ -126,9 +131,11 @@ export function DashboardPendingApprovals({
 
       <div className="flex flex-col gap-3 md:gap-2.5">
         {visibleEvents.map((ev) => {
+          const isExiting = Boolean(exitingEventIds?.has(ev.id));
           const isBusy = busyEventId === ev.id || pendingAction?.eventId === ev.id;
+          const isLocked = isBusy || isExiting;
           const isApproving =
-            isBusy && (pendingAction?.action === "approve" || rejectingId !== ev.id);
+            isBusy && pendingAction?.action === "approve";
           const isRejectingBusy =
             isBusy && pendingAction?.action === "reject";
           const isRejecting = rejectingId === ev.id;
@@ -139,7 +146,10 @@ export function DashboardPendingApprovals({
           return (
             <div
               key={ev.id}
-              className="group relative rounded-[16px] md:rounded glass-input p-4 md:p-3.5 flex flex-col gap-3 md:gap-2.5 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all duration-200"
+              aria-hidden={isExiting || undefined}
+              className={`group relative rounded-[16px] md:rounded glass-input p-4 md:p-3.5 flex flex-col gap-3 md:gap-2.5 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all duration-200 ${
+                isExiting ? "opacity-0 scale-[0.98] -translate-y-1 pointer-events-none" : ""
+              }`}
             >
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 md:gap-2.5">
                 <div className="flex flex-col gap-1.5 md:gap-1 min-w-0">
@@ -215,7 +225,7 @@ export function DashboardPendingApprovals({
                 >
                   <button
                     type="button"
-                    disabled={isBusy}
+                    disabled={isLocked}
                     onClick={(e) => {
                       e.stopPropagation();
                       void runDecision(ev, "approve");
@@ -231,7 +241,7 @@ export function DashboardPendingApprovals({
                   </button>
                   <button
                     type="button"
-                    disabled={isBusy}
+                    disabled={isLocked}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (isRejecting) {
@@ -251,8 +261,15 @@ export function DashboardPendingApprovals({
                   </button>
                   <Link
                     href={`/manage/${ev.slug}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="btn-glass-secondary w-fit inline-flex items-center justify-center min-h-[34px] md:min-h-[36px] px-2.5 md:px-3 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-medium whitespace-nowrap"
+                    aria-disabled={isLocked || undefined}
+                    tabIndex={isLocked ? -1 : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isLocked) e.preventDefault();
+                    }}
+                    className={`btn-glass-secondary w-fit inline-flex items-center justify-center min-h-[34px] md:min-h-[36px] px-2.5 md:px-3 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-medium whitespace-nowrap ${
+                      isLocked ? "pointer-events-none opacity-60" : ""
+                    }`}
                   >
                     Review
                   </Link>
@@ -266,12 +283,13 @@ export function DashboardPendingApprovals({
                 >
                   <input
                     type="text"
+                    disabled={isLocked}
                     value={rejectNotes}
                     onChange={(e) => setRejectNotes(e.target.value)}
                     onClick={(e) => e.stopPropagation()}
                     placeholder="Reason for rejection (optional)"
                     aria-label={`Rejection reason for ${ev.title}`}
-                    className="flex-1 min-w-0 min-h-[36px] px-3 rounded bg-white border border-border-subtle font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="flex-1 min-w-0 min-h-[36px] px-3 rounded bg-white border border-border-subtle font-body text-body-sm text-on-surface disabled:opacity-60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                   />
                   <div
                     className="flex flex-wrap items-center gap-2 w-fit max-w-full shrink-0"
@@ -279,7 +297,7 @@ export function DashboardPendingApprovals({
                   >
                     <button
                       type="button"
-                      disabled={isBusy}
+                      disabled={isLocked}
                       onClick={(e) => {
                         e.stopPropagation();
                         void confirmReject(ev);
@@ -287,13 +305,13 @@ export function DashboardPendingApprovals({
                       className="btn-glass-danger-solid w-fit inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 md:px-3.5 py-1.5 rounded-xl md:rounded font-label text-xs md:text-label-sm font-semibold whitespace-nowrap"
                     >
                       {isRejectingBusy && (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
                       )}
                       <span>{isRejectingBusy ? "Rejecting..." : "Confirm Reject"}</span>
                     </button>
                     <button
                       type="button"
-                      disabled={isBusy}
+                      disabled={isLocked}
                       onClick={(e) => {
                         e.stopPropagation();
                         cancelReject();
@@ -316,7 +334,7 @@ export function DashboardPendingApprovals({
             href="/manage?status=pending_approval"
             className="inline-flex items-center gap-1 font-label text-[12px] md:text-label-sm text-primary hover:underline"
           >
-            <span>View all {approvablePending.length} pending in Manage Events</span>
+            <span>View all {activeCount} pending in Manage Events</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
         </div>

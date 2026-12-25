@@ -35,6 +35,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
 import { MobileHeader } from "@/components/MobileHeader";
+import { useToast } from "@/components/ToastProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
@@ -148,6 +149,7 @@ export function ProfileSkeleton() {
 export function ProfileView() {
   const router = useRouter();
   const { user, authLoading, setUser, refreshUser, logout } = useAuth();
+  const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [departments, setDepartments] = useState<DepartmentOption[]>([
@@ -177,7 +179,6 @@ export function ProfileView() {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const yearOptions = useMemo(() => YEAR_OPTIONS_BY_LEVEL[programLevel], [programLevel]);
   const showCommunitiesAdmin = canManageCommunities(user);
@@ -374,7 +375,6 @@ export function ProfileView() {
     if (!file) return;
 
     setError(null);
-    setSuccessMessage(null);
 
     const prepared = await prepareImageForUpload(file, {
       kind: "avatar",
@@ -426,7 +426,7 @@ export function ProfileView() {
             baseRole: updated.base_role,
           },
         });
-        setSuccessMessage("Profile photo updated.");
+        toast.success("Profile photo updated.");
       } catch (err) {
         setPhotoPreview(user.avatar_url || null);
         setError(
@@ -473,7 +473,6 @@ export function ProfileView() {
     }
     setSubmitting(true);
     setError(null);
-    setSuccessMessage(null);
 
     try {
       const updated = await authApi.updateMe(
@@ -519,7 +518,7 @@ export function ProfileView() {
           baseRole: updated.base_role,
         },
       });
-      setSuccessMessage("Profile updated.");
+      toast.success("Profile updated.");
       setIsEditing(false);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -798,7 +797,6 @@ export function ProfileView() {
                 type="button"
                 onClick={() => {
                   setError(null);
-                  setSuccessMessage(null);
                   setIsEditing(true);
                 }}
                 className="btn-glass-tint shrink-0 min-h-[38px] md:h-9 px-3.5 rounded-xl md:rounded-full text-[12.5px] md:text-label-sm font-semibold inline-flex items-center gap-1.5"
@@ -812,18 +810,17 @@ export function ProfileView() {
           {error && (
             <div
               role="alert"
-              className="mt-2 md:mt-4 px-3.5 py-2.5 rounded-xl md:rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm"
+              className="mt-2 md:mt-4 px-3.5 py-2.5 rounded-xl md:rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
             >
-              {error}
-            </div>
-          )}
-          {successMessage && (
-            <div
-              role="status"
-              className="mt-2 md:mt-4 px-3.5 py-2.5 rounded-xl md:rounded bg-status-live-bg border border-status-live/20 text-status-live font-body text-body-sm flex items-center gap-2"
-            >
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{successMessage}</span>
+              <span className="min-w-0">{error}</span>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={() => setError(null)}
+                className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
             </div>
           )}
 

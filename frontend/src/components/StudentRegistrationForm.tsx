@@ -9,6 +9,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { BRAND } from "@/config/brand";
 import { ApiError, authApi } from "@/lib/api";
+import { getEmailError, normalizeEmail } from "@/lib/validation";
 
 export function AuthCardSkeleton() {
   return (
@@ -65,16 +66,28 @@ export function StudentRegistrationForm() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const nextEmailError = getEmailError(email);
+    setEmailError(nextEmailError);
+    if (nextEmailError) {
+      setError(null);
+      return;
+    }
+    if (!password) {
+      setError("Password is required.");
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
     try {
-      const res = await authApi.login({ email: email.trim(), password });
+      const res = await authApi.login({ email: normalizeEmail(email), password });
       setUser(res.user);
       router.push(nextPath);
       router.refresh();
@@ -122,7 +135,7 @@ export function StudentRegistrationForm() {
         )}
 
         {/* Sign In Form */}
-        <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+        <form className="flex flex-col gap-4" noValidate onSubmit={handleSubmit}>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="email-address" className="font-label text-label-md text-on-surface">
               Email Address <span className="text-status-danger">*</span>
@@ -132,11 +145,29 @@ export function StudentRegistrationForm() {
               type="email"
               required
               autoComplete="email"
+              aria-invalid={Boolean(emailError)}
+              aria-describedby={emailError ? "login-email-error" : undefined}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (emailError) setEmailError(null);
+              }}
               placeholder="you@example.com"
-              className="h-11 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+              className={`h-11 px-3 rounded glass-input font-body text-body-sm text-on-surface focus:outline-none focus:ring-1 ${
+                emailError
+                  ? "border-status-danger focus:border-status-danger focus:ring-status-danger"
+                  : "focus:border-primary focus:ring-primary"
+              }`}
             />
+            {emailError && (
+              <p
+                id="login-email-error"
+                role="alert"
+                className="font-body text-[12px] text-status-danger"
+              >
+                {emailError}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5">

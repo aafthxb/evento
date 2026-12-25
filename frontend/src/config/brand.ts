@@ -81,10 +81,9 @@ export const YEAR_OPTIONS_BY_LEVEL: Record<ProgramLevel, readonly { value: numbe
 };
 
 export const FALLBACK_DEPARTMENTS: readonly { name: string; slug: string }[] = [
-  { name: "BCA", slug: "bca" },
+  { name: "Computer Science", slug: "computer-science" },
   { name: "Commerce", slug: "commerce" },
   { name: "English", slug: "english" },
-  { name: "Computer Science", slug: "computer-science" },
   { name: "Physics", slug: "physics" },
 ];
 
