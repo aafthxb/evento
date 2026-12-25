@@ -12,6 +12,8 @@ import {
   RefreshCw,
   Search,
   UserCheck,
+  Volume2,
+  VolumeX,
   XCircle,
 } from "lucide-react";
 
@@ -33,23 +35,101 @@ interface QRScannerPanelProps {
   readOnly?: boolean;
 }
 
+type FeedbackTone = "success" | "warning" | "error";
+
 interface FeedbackState {
-  tone: "success" | "warning" | "error";
+  tone: FeedbackTone;
   title: string;
   detail: string;
   meta?: string;
 }
 
+interface RecentCheckInItem extends AttendanceScanResponse {
+  recordedAt: string;
+}
+
+const SCAN_COOLDOWN_MS = 2000;
+const FLASH_DURATION_MS = 650;
+const MAX_RECENT_SCANS = 8;
+const MUTE_STORAGE_KEY = "evento:qr-scanner-muted";
+
 function formatTime(iso: string | null): string {
   if (!iso) return "—";
   try {
-    return new Date(iso).toLocaleTimeString("en-IN", {
-      hour: "numeric",
-      minute: "2-digit",
-    });
+    return new Date(iso)
+      .toLocaleTimeString("en-IN", {
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+      })
+      .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
   } catch {
     return iso;
   }
+}
+
+function getScanRecordedAt(res: AttendanceScanResponse): string {
+  if (res.recorded_session === "afternoon" && res.afternoon_scanned_at) {
+    return res.afternoon_scanned_at;
+  }
+  if (res.morning_scanned_at) {
+    return res.morning_scanned_at;
+  }
+  if (res.afternoon_scanned_at) {
+    return res.afternoon_scanned_at;
+  }
+  return new Date().toISOString();
+}
+
+function getCheckInDedupKey(res: AttendanceScanResponse): string {
+  return `${res.registration_id}:${res.recorded_session}`;
+}
+
+function triggerHaptic(tone: FeedbackTone): void {
+  if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") {
+    return;
+  }
+  try {
+    if (tone === "success") {
+      navigator.vibrate([80]);
+    } else if (tone === "warning") {
+      navigator.vibrate([60, 40, 60]);
+    } else {
+      navigator.vibrate([180]);
+    }
+  } catch {
+    // ignore unsupported vibrate calls
+  }
+}
+
+function scheduleTone(
+  ctx: AudioContext,
+  options: {
+    freq: number;
+    endFreq?: number;
+    startOffset?: number;
+    duration: number;
+    type?: OscillatorType;
+    volume?: number;
+  }
+): void {
+  const start = ctx.currentTime + (options.startOffset ?? 0);
+  const stop = start + options.duration;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = options.type ?? "sine";
+  osc.frequency.setValueAtTime(options.freq, start);
+  if (options.endFreq && options.endFreq !== options.freq) {
+    osc.frequency.exponentialRampToValueAtTime(options.endFreq, stop);
+  }
+  const peak = options.volume ?? 0.16;
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.linearRampToValueAtTime(peak, start + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, stop);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(stop + 0.02);
 }
 
 export function QRScannerPanel({
@@ -62,6 +142,8 @@ export function QRScannerPanel({
   const scannerRef = useRef<any>(null);
   const lastScanRef = useRef<{ token: string; at: number }>({ token: "", at: 0 });
   const busyScanRef = useRef(false);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [roster, setRoster] = useState<AttendanceRosterResponse | null>(null);
   const [loadingRoster, setLoadingRoster] = useState(true);
@@ -78,12 +160,135 @@ export function QRScannerPanel({
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [togglingMode, setTogglingMode] = useState(false);
+  const [soundMuted, setSoundMuted] = useState(false);
+  const [flashTone, setFlashTone] = useState<FeedbackTone | null>(null);
 
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
-  const [recentScans, setRecentScans] = useState<AttendanceScanResponse[]>([]);
+  const [recentScans, setRecentScans] = useState<RecentCheckInItem[]>([]);
 
   const ticketFilterRef = useRef(ticketFilter);
   const sessionModeRef = useRef(sessionMode);
+  const soundMutedRef = useRef(soundMuted);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(MUTE_STORAGE_KEY);
+      if (saved === "true") {
+        setSoundMuted(true);
+        soundMutedRef.current = true;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    soundMutedRef.current = soundMuted;
+  }, [soundMuted]);
+
+  const getOrCreateAudioContext = useCallback((): AudioContext | null => {
+    if (typeof window === "undefined") return null;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+      try {
+        audioCtxRef.current = new AudioCtx();
+      } catch {
+        return null;
+      }
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const unlockAudio = useCallback(() => {
+    const ctx = getOrCreateAudioContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => undefined);
+    }
+  }, [getOrCreateAudioContext]);
+
+  const playScanSound = useCallback(
+    (tone: FeedbackTone) => {
+      if (soundMutedRef.current) return;
+      const ctx = getOrCreateAudioContext();
+      if (!ctx) return;
+      const emit = () => {
+        try {
+          if (tone === "success") {
+            // Crisp high single beep (~1040 Hz, ~120 ms)
+            scheduleTone(ctx, {
+              freq: 1040,
+              duration: 0.12,
+              type: "triangle",
+              volume: 0.18,
+            });
+          } else if (tone === "warning") {
+            // Double low tone (~370 Hz)
+            scheduleTone(ctx, {
+              freq: 370,
+              startOffset: 0,
+              duration: 0.085,
+              type: "triangle",
+              volume: 0.18,
+            });
+            scheduleTone(ctx, {
+              freq: 370,
+              startOffset: 0.14,
+              duration: 0.095,
+              type: "triangle",
+              volume: 0.18,
+            });
+          } else {
+            // Short lower descending buzz
+            scheduleTone(ctx, {
+              freq: 310,
+              endFreq: 165,
+              duration: 0.22,
+              type: "sawtooth",
+              volume: 0.1,
+            });
+          }
+        } catch {
+          // ignore Web Audio errors
+        }
+      };
+      if (ctx.state === "suspended") {
+        ctx.resume().then(emit).catch(() => undefined);
+      } else {
+        emit();
+      }
+    },
+    [getOrCreateAudioContext]
+  );
+
+  const triggerScanFlash = useCallback((tone: FeedbackTone) => {
+    if (flashTimerRef.current) {
+      clearTimeout(flashTimerRef.current);
+    }
+    setFlashTone(tone);
+    flashTimerRef.current = setTimeout(() => {
+      setFlashTone(null);
+      flashTimerRef.current = null;
+    }, FLASH_DURATION_MS);
+  }, []);
+
+  const toggleMute = () => {
+    const next = !soundMuted;
+    setSoundMuted(next);
+    soundMutedRef.current = next;
+    if (!next) {
+      unlockAudio();
+    }
+    try {
+      window.localStorage.setItem(MUTE_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
   useEffect(() => {
     ticketFilterRef.current = ticketFilter;
   }, [ticketFilter]);
@@ -139,7 +344,12 @@ export function QRScannerPanel({
           source,
         });
 
-        const tone: FeedbackState["tone"] = res.already_scanned
+        const isDuplicate =
+          res.already_scanned ||
+          res.outcome === "already_attended" ||
+          res.outcome === "already_scanned_session";
+
+        const tone: FeedbackTone = isDuplicate
           ? "warning"
           : res.outcome === "partial"
             ? "warning"
@@ -147,31 +357,47 @@ export function QRScannerPanel({
 
         setFeedback({
           tone,
-          title:
-            res.outcome === "attended"
+          title: isDuplicate
+            ? "Already Scanned"
+            : res.outcome === "attended"
               ? "Attendance Verified"
-              : res.outcome === "partial"
-                ? "Partial Attendance Recorded"
-                : "Already Scanned",
+              : "Partial Attendance Recorded",
           detail: res.message,
           meta: [res.student_academic_label, res.ticket_name || "General Entry", res.qr_token]
             .filter(Boolean)
             .join(" · "),
         });
 
-        setRecentScans((prev) => [res, ...prev.slice(0, 7)]);
-        await loadRoster();
+        playScanSound(tone);
+        triggerHaptic(tone);
+        triggerScanFlash(tone);
+
+        if (!isDuplicate) {
+          const item: RecentCheckInItem = {
+            ...res,
+            recordedAt: getScanRecordedAt(res),
+          };
+          const dedupKey = getCheckInDedupKey(res);
+          setRecentScans((prev) => {
+            const filtered = prev.filter((s) => getCheckInDedupKey(s) !== dedupKey);
+            return [item, ...filtered].slice(0, MAX_RECENT_SCANS);
+          });
+          await loadRoster();
+        }
       } catch (err) {
         setFeedback({
           tone: "error",
           title: "Scan Rejected",
           detail: err instanceof ApiError ? err.message : "Could not process check-in.",
         });
+        playScanSound("error");
+        triggerHaptic("error");
+        triggerScanFlash("error");
       } finally {
         busyScanRef.current = false;
       }
     },
-    [event.id, event.attendance_mode, loadRoster]
+    [event.id, event.attendance_mode, loadRoster, playScanSound, triggerScanFlash]
   );
 
   const stopCamera = useCallback(async () => {
@@ -199,10 +425,17 @@ export function QRScannerPanel({
   useEffect(() => {
     return () => {
       stopCamera();
+      if (flashTimerRef.current) {
+        clearTimeout(flashTimerRef.current);
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+        audioCtxRef.current.close().catch(() => undefined);
+      }
     };
   }, [stopCamera]);
 
   const startCamera = async () => {
+    unlockAudio();
     setCameraBusy(true);
     setCameraError(null);
     try {
@@ -219,12 +452,14 @@ export function QRScannerPanel({
           const now = Date.now();
           if (
             lastScanRef.current.token === clean &&
-            now - lastScanRef.current.at < 2500
+            now - lastScanRef.current.at < SCAN_COOLDOWN_MS
           ) {
             return;
           }
           lastScanRef.current = { token: clean, at: now };
-          handleScanResult({ qr_token: clean }, "qr");
+          handleScanResult({ qr_token: clean }, "qr").finally(() => {
+            lastScanRef.current = { token: clean, at: Date.now() };
+          });
         },
         () => {
           // ignore per-frame decode misses
@@ -271,6 +506,7 @@ export function QRScannerPanel({
 
   const handleTokenSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    unlockAudio();
     const cleaned = manualToken.trim();
     if (!cleaned) return;
     handleScanResult({ qr_token: cleaned }, "manual");
@@ -390,7 +626,10 @@ export function QRScannerPanel({
 
       {/* Scanner + Feedback Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section className="lg:col-span-6 glass-panel rounded-md p-5 flex flex-col gap-4">
+        <section
+          className="lg:col-span-6 glass-panel rounded-md p-5 flex flex-col gap-4"
+          onPointerDown={unlockAudio}
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <QrCode className="w-5 h-5 text-primary" aria-hidden="true" />
@@ -398,33 +637,100 @@ export function QRScannerPanel({
                 Camera QR Scanner
               </h2>
             </div>
-            {!readOnly &&
-              (cameraActive ? (
-                <button
-                  type="button"
-                  onClick={stopCamera}
-                  className="btn-glass-danger min-h-[40px] md:min-h-[38px] px-3.5 py-1.5 rounded-xl md:rounded font-label text-label-sm font-semibold inline-flex items-center gap-1.5"
-                >
-                  <CameraOff className="w-4 h-4" aria-hidden="true" />
-                  <span>Stop Camera</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={cameraBusy}
-                  onClick={startCamera}
-                  className="btn-glass-primary min-h-[40px] md:min-h-[38px] px-3.5 py-1.5 rounded-xl md:rounded font-label text-label-sm font-semibold inline-flex items-center gap-1.5"
-                >
-                  <Camera className="w-4 h-4" aria-hidden="true" />
-                  <span>{cameraBusy ? "Starting..." : "Start Rear Camera"}</span>
-                </button>
-              ))}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={soundMuted ? "Unmute scan sound" : "Mute scan sound"}
+                aria-pressed={soundMuted}
+                title={soundMuted ? "Scan sound muted (tap to unmute)" : "Mute scan sound"}
+                className="btn-glass-secondary h-10 w-10 md:h-[38px] md:w-[38px] rounded-xl md:rounded inline-flex items-center justify-center shrink-0"
+              >
+                {soundMuted ? (
+                  <VolumeX className="w-4 h-4 text-on-surface-muted" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-primary" aria-hidden="true" />
+                )}
+              </button>
+              {!readOnly &&
+                (cameraActive ? (
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="btn-glass-danger min-h-[40px] md:min-h-[38px] px-3.5 py-1.5 rounded-xl md:rounded font-label text-label-sm font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <CameraOff className="w-4 h-4" aria-hidden="true" />
+                    <span>Stop Camera</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={cameraBusy}
+                    onClick={startCamera}
+                    className="btn-glass-primary min-h-[40px] md:min-h-[38px] px-3.5 py-1.5 rounded-xl md:rounded font-label text-label-sm font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Camera className="w-4 h-4" aria-hidden="true" />
+                    <span>{cameraBusy ? "Starting..." : "Start Rear Camera"}</span>
+                  </button>
+                ))}
+            </div>
           </div>
 
           <div
-            className="relative rounded-md overflow-hidden border border-border-subtle bg-slate-950/90 min-h-[250px] flex items-center justify-center"
+            className={`relative rounded-md overflow-hidden border-2 bg-slate-950/90 min-h-[250px] flex items-center justify-center transition-all duration-200 ${
+              flashTone === "success"
+                ? "border-emerald-400 ring-2 ring-emerald-400/50 shadow-[0_0_24px_rgba(52,211,153,0.45)]"
+                : flashTone === "warning"
+                  ? "border-amber-400 ring-2 ring-amber-400/50 shadow-[0_0_24px_rgba(251,191,36,0.45)]"
+                  : flashTone === "error"
+                    ? "border-rose-500 ring-2 ring-rose-500/50 shadow-[0_0_24px_rgba(244,63,94,0.45)]"
+                    : "border-border-subtle"
+            }`}
           >
             <div id={scannerRegionId} className="w-full" />
+            {cameraActive && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+              >
+                <div className="relative w-[230px] h-[230px] max-w-[78%] max-h-[84%]">
+                  {/* Animated horizontal laser scan line */}
+                  <div
+                    className={`qr-scan-line absolute left-2 right-2 h-[2px] rounded-full ${
+                      flashTone === "success"
+                        ? "bg-emerald-400 shadow-[0_0_12px_2px_rgba(52,211,153,0.85)]"
+                        : flashTone === "warning"
+                          ? "bg-amber-400 shadow-[0_0_12px_2px_rgba(251,191,36,0.85)]"
+                          : flashTone === "error"
+                            ? "bg-rose-500 shadow-[0_0_12px_2px_rgba(244,63,94,0.85)]"
+                            : "bg-sky-400 shadow-[0_0_12px_2px_rgba(56,189,248,0.85)]"
+                    }`}
+                  />
+                  {/* Corner brackets */}
+                  {(
+                    [
+                      "top-0 left-0 border-t-[3px] border-l-[3px] rounded-tl-md",
+                      "top-0 right-0 border-t-[3px] border-r-[3px] rounded-tr-md",
+                      "bottom-0 left-0 border-b-[3px] border-l-[3px] rounded-bl-md",
+                      "bottom-0 right-0 border-b-[3px] border-r-[3px] rounded-br-md",
+                    ] as const
+                  ).map((pos) => (
+                    <span
+                      key={pos}
+                      className={`qr-corner-bracket absolute w-6 h-6 transition-colors duration-200 ${pos} ${
+                        flashTone === "success"
+                          ? "border-emerald-400"
+                          : flashTone === "warning"
+                            ? "border-amber-400"
+                            : flashTone === "error"
+                              ? "border-rose-500"
+                              : "border-sky-300"
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
             {!cameraActive && (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-white/80 gap-2 pointer-events-none">
                 <QrCode className="w-10 h-10 text-blue-300" aria-hidden="true" />
@@ -516,13 +822,13 @@ export function QRScannerPanel({
             </h3>
             {recentScans.length === 0 ? (
               <p className="font-body text-body-sm text-on-surface-muted">
-                No scans recorded in this session yet.
+                No check-ins recorded in this session yet.
               </p>
             ) : (
               <ul className="divide-y divide-border-footer">
-                {recentScans.map((scan, idx) => (
+                {recentScans.map((scan) => (
                   <li
-                    key={`${scan.registration_id}-${idx}`}
+                    key={getCheckInDedupKey(scan)}
                     className="py-2.5 flex items-center justify-between gap-2 text-body-sm"
                   >
                     <div className="min-w-0">
@@ -534,15 +840,30 @@ export function QRScannerPanel({
                         {scan.student_academic_label || scan.student_email}
                       </div>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-sm font-label text-label-sm capitalize shrink-0 ${
-                        scan.status === "attended"
-                          ? "bg-status-live-bg text-status-live"
-                          : "bg-status-warning-bg text-status-warning"
-                      }`}
-                    >
-                      {scan.status}
-                    </span>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5">
+                        {isDual && scan.recorded_session !== "single" && (
+                          <span className="px-1.5 py-0.5 rounded-sm bg-primary-container text-primary font-label text-[10px] font-semibold uppercase">
+                            {scan.recorded_session === "morning" ? "AM" : "PM"}
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-sm font-label text-label-sm capitalize ${
+                            scan.status === "attended"
+                              ? "bg-status-live-bg text-status-live"
+                              : "bg-status-warning-bg text-status-warning"
+                          }`}
+                        >
+                          {scan.status}
+                        </span>
+                      </div>
+                      <time
+                        dateTime={scan.recordedAt}
+                        className="font-mono text-[11px] text-on-surface-muted tabular-nums"
+                      >
+                        {formatTime(scan.recordedAt)}
+                      </time>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -669,12 +990,13 @@ export function QRScannerPanel({
                           <button
                             type="button"
                             disabled={Boolean(entry.morning_scanned_at)}
-                            onClick={() =>
+                            onClick={() => {
+                              unlockAudio();
                               handleScanResult(
                                 { registration_id: entry.registration_id, session: "morning" },
                                 "manual"
-                              )
-                            }
+                              );
+                            }}
                             className="btn-glass-tint min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-xl md:rounded font-label text-[12px] font-semibold"
                           >
                             {entry.morning_scanned_at ? "AM ✓" : "Mark AM"}
@@ -682,12 +1004,13 @@ export function QRScannerPanel({
                           <button
                             type="button"
                             disabled={Boolean(entry.afternoon_scanned_at)}
-                            onClick={() =>
+                            onClick={() => {
+                              unlockAudio();
                               handleScanResult(
                                 { registration_id: entry.registration_id, session: "afternoon" },
                                 "manual"
-                              )
-                            }
+                              );
+                            }}
                             className="btn-glass-tint min-h-[36px] md:min-h-[30px] px-2.5 py-1 rounded-xl md:rounded font-label text-[12px] font-semibold"
                           >
                             {entry.afternoon_scanned_at ? "PM ✓" : "Mark PM"}
@@ -697,12 +1020,13 @@ export function QRScannerPanel({
                         <button
                           type="button"
                           disabled={entry.status === "attended"}
-                          onClick={() =>
+                          onClick={() => {
+                            unlockAudio();
                             handleScanResult(
                               { registration_id: entry.registration_id },
                               "manual"
-                            )
-                          }
+                            );
+                          }}
                           className={`min-h-[36px] md:min-h-[30px] px-3 py-1 rounded-xl md:rounded font-label text-[12px] font-semibold ${
                             entry.status === "attended"
                               ? "btn-glass-secondary"

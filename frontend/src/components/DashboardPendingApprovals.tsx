@@ -203,7 +203,7 @@ export function DashboardPendingApprovals({
                     >
                       <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
                       <time dateTime={submittedTs} className="truncate">
-                        {submissionInfo.text}
+                        {submissionInfo.text.replace(/^Requested\s+/, "")}
                       </time>
                     </div>
                   )}

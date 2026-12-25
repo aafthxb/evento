@@ -682,3 +682,57 @@
   pointer-events: none;
   height: 0;
 }
+
+/* QR Scanner laser line & corner bracket pulse */
+@keyframes qr-scan-sweep {
+  0% {
+    top: 12%;
+    opacity: 0.45;
+  }
+  12% {
+    opacity: 1;
+  }
+  50% {
+    top: 86%;
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    top: 12%;
+    opacity: 0.45;
+  }
+}
+
+@keyframes qr-corner-pulse {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+.qr-scan-line {
+  animation: qr-scan-sweep 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: top, opacity;
+}
+
+.qr-corner-bracket {
+  animation: qr-corner-pulse 1.9s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qr-scan-line,
+  .qr-corner-bracket {
+    animation: none;
+  }
+  .qr-scan-line {
+    top: 50%;
+  }
+}
