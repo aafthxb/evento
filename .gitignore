@@ -27,3 +27,6 @@ backend/db.sqlite3
 # OS & Editor
 .DS_Store
 Thumbs.db
+
+# Service worker
+sw.js
