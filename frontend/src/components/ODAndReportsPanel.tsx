@@ -40,12 +40,22 @@ type SubTab = "od" | "report" | "certificates";
 interface ODAndReportsPanelProps {
   event: EventDetail;
   readOnly?: boolean;
+  canGenerateOd?: boolean;
+  canCreateReport?: boolean;
+  canManageCertificates?: boolean;
 }
 
 export function ODAndReportsPanel({
   event,
   readOnly = false,
+  canGenerateOd,
+  canCreateReport,
+  canManageCertificates,
 }: ODAndReportsPanelProps) {
+  const allowGenerateOd = canGenerateOd ?? (!readOnly && Boolean(event.can_generate_od));
+  const allowCreateReport = canCreateReport ?? (!readOnly && Boolean(event.can_create_report));
+  const allowManageCertificates =
+    canManageCertificates ?? (!readOnly && Boolean(event.can_manage_certificates));
   const toast = useToast();
   const [subTab, setSubTab] = useState<SubTab>("od");
 
@@ -301,7 +311,7 @@ export function ODAndReportsPanel({
                 Grouped automatically by Department, Program Level (UG/PG), and Year of Study for verified attendees only.
               </p>
             </div>
-            {!readOnly && event.can_generate_od && (
+            {allowGenerateOd && (
             <button
               type="button"
               disabled={!odData || odData.total_attendees === 0 || downloadingKey === "__all__"}
@@ -362,7 +372,7 @@ export function ODAndReportsPanel({
                         {dept.cohorts.map((c) => c.cohort_label).join(", ")}
                       </p>
                     </div>
-                    {!readOnly && event.can_generate_od && (
+                    {allowGenerateOd && (
                     <button
                       type="button"
                       disabled={downloadingKey === dept.department_name}
@@ -476,7 +486,7 @@ export function ODAndReportsPanel({
                   </label>
                   <textarea
                     rows={4}
-                    disabled={readOnly || !event.can_create_report}
+                    disabled={!allowCreateReport}
                     value={answers.objectives || ""}
                     onChange={(e) => setAnswers((p) => ({ ...p, objectives: e.target.value }))}
                     placeholder="What were the core academic or community goals of this event?"
@@ -490,7 +500,7 @@ export function ODAndReportsPanel({
                     </label>
                     <input
                       type="text"
-                      disabled={readOnly || !event.can_create_report}
+                      disabled={!allowCreateReport}
                       value={answers.resource_person || ""}
                       onChange={(e) => setAnswers((p) => ({ ...p, resource_person: e.target.value }))}
                       placeholder="e.g., Dr. Ananya Nair"
@@ -503,7 +513,7 @@ export function ODAndReportsPanel({
                     </label>
                     <input
                       type="text"
-                      disabled={readOnly || !event.can_create_report}
+                      disabled={!allowCreateReport}
                       value={answers.resource_person_designation || ""}
                       onChange={(e) =>
                         setAnswers((p) => ({ ...p, resource_person_designation: e.target.value }))
@@ -524,7 +534,7 @@ export function ODAndReportsPanel({
                   </label>
                   <textarea
                     rows={5}
-                    disabled={readOnly || !event.can_create_report}
+                    disabled={!allowCreateReport}
                     value={answers.session_summary || ""}
                     onChange={(e) => setAnswers((p) => ({ ...p, session_summary: e.target.value }))}
                     placeholder="Summarize the agenda, keynote highlights, workshops, or competitions held."
@@ -537,7 +547,7 @@ export function ODAndReportsPanel({
                   </label>
                   <textarea
                     rows={3}
-                    disabled={readOnly || !event.can_create_report}
+                    disabled={!allowCreateReport}
                     value={answers.outcomes || ""}
                     onChange={(e) => setAnswers((p) => ({ ...p, outcomes: e.target.value }))}
                     placeholder="Skills gained, winners, student feedback, or deliverables."
@@ -550,7 +560,7 @@ export function ODAndReportsPanel({
                   </label>
                   <textarea
                     rows={2}
-                    disabled={readOnly || !event.can_create_report}
+                    disabled={!allowCreateReport}
                     value={answers.follow_up_notes || ""}
                     onChange={(e) => setAnswers((p) => ({ ...p, follow_up_notes: e.target.value }))}
                     placeholder="Action items for future editions or department archives."
@@ -571,7 +581,7 @@ export function ODAndReportsPanel({
                       Upload 2–6 photos ({ALLOWED_IMAGE_FORMAT_LABEL} · max {GENERAL_IMAGE_MAX_LABEL} each, auto-compressed).
                     </p>
                   </div>
-                  {!readOnly && event.can_create_report && (
+                  {allowCreateReport && (
                     <>
                       <input
                         ref={photoInputRef}
@@ -611,7 +621,7 @@ export function ODAndReportsPanel({
                           alt={`Report photo ${idx + 1}`}
                           className="w-full h-40 object-cover"
                         />
-                        {!readOnly && event.can_create_report && (
+                        {allowCreateReport && (
                           <button
                             type="button"
                             aria-label={`Remove photo ${idx + 1}`}
@@ -722,7 +732,7 @@ export function ODAndReportsPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {!readOnly && event.can_create_report && (
+                {allowCreateReport && (
                   <>
                     <button
                       type="button"
@@ -766,7 +776,7 @@ export function ODAndReportsPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={batchSize}
-                  disabled={readOnly || !event.can_manage_certificates}
+                  disabled={!allowManageCertificates}
                   onChange={(e) => setBatchSize(Number(e.target.value) as 10 | 15 | 20)}
                   aria-label="Certificate email batch size"
                   className="h-10 px-3 rounded glass-input font-label text-label-sm text-on-surface disabled:opacity-60"
@@ -775,7 +785,7 @@ export function ODAndReportsPanel({
                   <option value={15}>15 per batch</option>
                   <option value={20}>20 per batch</option>
                 </select>
-                {!readOnly && event.can_manage_certificates && (
+                {allowManageCertificates && (
                 <button
                   type="button"
                   disabled={

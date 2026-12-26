@@ -135,7 +135,7 @@ export function CollaboratorsPanel({ eventId, canManage }: CollaboratorsPanelPro
           </form>
         ) : (
           <p className="font-body text-body-sm text-on-surface-muted">
-            Only the event creator, approver, HOD/Coordinator, or Admin can invite or remove
+            Only the event approver, HOD/Coordinator, Principal, or Admin can invite or remove
             collaborators.
           </p>
         )}

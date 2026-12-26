@@ -102,6 +102,12 @@ def get_attendance_roster(
             | Q(qr_token__icontains=term)
         )
 
+    can_scan_or_manage = (
+        has_event_permission(user, event, "attendance.scan")
+        or has_event_permission(user, event, "event.edit")
+        or has_event_permission(user, event, "registration.approve")
+        or has_event_permission(user, event, "payment.verify")
+    )
     entries = [
         AttendanceEntryOut(
             registration_id=r.id,
@@ -116,7 +122,7 @@ def get_attendance_roster(
             year_of_study=r.student.year_of_study,
             ticket_id=r.ticket_id,
             ticket_name=r.ticket.name if r.ticket_id else None,
-            qr_token=r.qr_token,
+            qr_token=(r.qr_token if can_scan_or_manage else None),
             status=r.status,
             morning_scanned_at=r.morning_scanned_at,
             afternoon_scanned_at=r.afternoon_scanned_at,
@@ -418,5 +424,16 @@ def send_event_certificate_batch(request, event_id: UUID, payload: CertificateBa
         event,
         batch_size=payload.batch_size,
         resend_already_sent=payload.resend_already_sent,
+    )
+    log_activity(
+        actor=request.auth,
+        action="certificate.send_batch",
+        target_type="event",
+        target_id=event.id,
+        target_label=event.title,
+        metadata={
+            "batch_size": payload.batch_size,
+            "sent_count": result.get("sent_count", 0),
+        },
     )
     return CertificateBatchOut(**result)

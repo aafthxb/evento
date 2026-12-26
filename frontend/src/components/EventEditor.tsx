@@ -1061,14 +1061,16 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
       <div className="sticky bottom-16 md:bottom-0 z-20 glass-panel rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <span className="font-body text-body-sm text-on-surface-secondary">{saveStatus}</span>
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            disabled={saving !== null}
-            onClick={() => handleSave("draft")}
-            className="min-h-[40px] px-4 py-2 rounded glass-input text-on-surface-secondary hover:text-on-surface font-label text-label-md disabled:opacity-60"
-          >
-            {saving === "draft" ? "Saving..." : "Save Draft"}
-          </button>
+          {isDraftOrRejected && (
+            <button
+              type="button"
+              disabled={saving !== null}
+              onClick={() => handleSave("draft")}
+              className="min-h-[40px] px-4 py-2 rounded glass-input text-on-surface-secondary hover:text-on-surface font-label text-label-md disabled:opacity-60"
+            >
+              {saving === "draft" ? "Saving..." : "Save Draft"}
+            </button>
+          )}
           <button
             type="button"
             disabled={saving !== null}

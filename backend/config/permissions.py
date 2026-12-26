@@ -947,7 +947,6 @@ def has_global_event_view_manage_access(user) -> bool:
         BaseRole.ADMIN,
         "super_admin",
         BaseRole.PRINCIPAL,
-        BaseRole.TEACHER,
     ):
         return True
     for assignment in UserRole.objects.filter(user=user).select_related("role"):
@@ -956,9 +955,7 @@ def has_global_event_view_manage_access(user) -> bool:
             return True
         if slug == "principal" and assignment.scope_type == ScopeType.GLOBAL:
             return True
-        if slug == "teacher":
-            return True
-        if slug == "hod":
+        if slug in ("hod", "teacher"):
             continue
         if (
             assignment.scope_type == ScopeType.GLOBAL
@@ -966,6 +963,28 @@ def has_global_event_view_manage_access(user) -> bool:
         ):
             return True
     return False
+
+
+_SCOPED_MANAGE_PERMISSIONS: frozenset[str] = (
+    _EVENT_PERMISSIONS - {"event.create_proposal"}
+)
+
+
+def get_scoped_manage_community_ids(user) -> set[UUID]:
+    """Return community UUIDs where `user` holds a scoped role with event management permissions beyond proposals."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return set()
+    community_ids: set[UUID] = set()
+    for assignment in UserRole.objects.filter(
+        user=user,
+        scope_type=ScopeType.COMMUNITY,
+        scope_id__isnull=False,
+    ).select_related("role"):
+        if assignment.role.slug == "student":
+            continue
+        if _resolve_role_permissions(assignment.role) & _SCOPED_MANAGE_PERMISSIONS:
+            community_ids.add(assignment.scope_id)
+    return community_ids
 
 
 def get_viewable_manage_community_ids(user) -> set[UUID]:
@@ -1003,19 +1022,20 @@ def has_event_permission(user, event_or_id, permission: str) -> bool:
     2. Principal (global) -> all event permissions.
     3. HOD (for their department) -> all event permissions.
     4. Club Coordinator (for their club) -> community_coordinator permissions.
-    5. Approving Teacher (`event.approved_by_id == user.id`) -> teacher permissions + view_manage.
+    5. Approving or Assigned Approver (`event.approved_by_id == user.id` or `event.approver_id == user.id`)
+       -> teacher permissions + view_manage on this specific event (no event.delete).
     6. Department Teacher:
        - own department: create/approve/publish/view_manage/attendance.view_all_past, plus full
          teacher perms if they created the event.
-       - other departments/communities: read-only `event.view_manage` & `attendance.view_all_past`
-         (and creator edit if unassigned teacher with zero teacher departments).
-    7. Pre-assigned reviewer (`event.approver_id == user.id`): approve/view_manage/view_all_past.
-    8. Event creator (`event.created_by_id == user.id`): always `event.view_manage`; edit/delete/
+       - other departments/communities: read-only `event.view_manage` ONLY on published/completed
+         events, plus `attendance.view_all_past` (and creator edit if unassigned teacher with zero
+         teacher departments).
+    7. Event creator (`event.created_by_id == user.id`): always `event.view_manage`; edit/delete/
        ticket.customize ONLY while `status in (draft, rejected)`.
-    9. Club Lead (clubs only `kind == "club"`): `event.create_proposal` & `event.view_manage`.
-    10. Custom stacked `UserRole` assignments (global or matching `event.community_id`).
-    11. Faculty read-only past event list (`attendance.view_all_past`).
-    12. Strict per-event collaborator (`EventCollaborator` matching both `event_id` and `user_id`).
+    8. Club Lead (clubs only `kind == "club"`): `event.create_proposal` & `event.view_manage`.
+    9. Custom stacked `UserRole` assignments (global or matching `event.community_id`).
+    10. Faculty read-only past event list (`attendance.view_all_past`).
+    11. Strict per-event collaborator (`EventCollaborator` matching both `event_id` and `user_id`).
     """
     if not user or not getattr(user, "is_authenticated", False):
         return False
@@ -1085,9 +1105,11 @@ def has_event_permission(user, event_or_id, permission: str) -> bool:
         if is_club_coord and permission in BUILTIN_ROLES["community_coordinator"]["permissions"]:
             return True
 
-    # 5. Approving Teacher (approved_by_id)
+    # 5. Approving / Assigned Approver (approved_by_id or approver_id)
     teacher_perms = BUILTIN_ROLES["teacher"]["permissions"]
-    if event.approved_by_id == user.id and permission in (teacher_perms | {"event.view_manage"}):
+    if (
+        event.approved_by_id == user.id or event.approver_id == user.id
+    ) and permission in (teacher_perms | {"event.view_manage"}):
         return True
 
     # 6. Department Teacher
@@ -1124,7 +1146,12 @@ def has_event_permission(user, event_or_id, permission: str) -> bool:
             if event.created_by_id == user.id and permission in teacher_perms:
                 return True
         else:
-            if permission in {"event.view_manage", "attendance.view_all_past"}:
+            if permission == "attendance.view_all_past":
+                return True
+            if (
+                permission == "event.view_manage"
+                and event.status in (EventStatus.PUBLISHED, EventStatus.COMPLETED)
+            ):
                 return True
             if (
                 not teacher_dept_ids
@@ -1133,15 +1160,7 @@ def has_event_permission(user, event_or_id, permission: str) -> bool:
             ):
                 return True
 
-    # 7. Pre-assigned reviewer (approver_id) — can approve/reject and view, not edit pre-approval
-    if event.approver_id == user.id and permission in {
-        "event.approve_community",
-        "event.view_manage",
-        "attendance.view_all_past",
-    }:
-        return True
-
-    # 8. Event creator (Student / Club Lead / general) — editable only in draft or rejected
+    # 7. Event creator (Student / Club Lead / general) — editable only in draft or rejected
     if event.created_by_id == user.id:
         if permission == "event.view_manage":
             return True

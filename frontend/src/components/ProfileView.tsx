@@ -87,13 +87,20 @@ interface DepartmentOption {
   slug: string;
 }
 
+const PROFILE_STATS_GRID_CLASS =
+  "grid grid-cols-2 xl:grid-cols-4 gap-2.5 md:gap-4 min-w-0 w-full overflow-x-hidden";
+
 export function ProfileSkeleton() {
   return (
-    <div className="flex flex-col gap-4 md:gap-6" aria-busy="true" aria-label="Loading profile">
+    <div
+      className="flex flex-col gap-4 md:gap-6 min-w-0 w-full overflow-x-hidden"
+      aria-busy="true"
+      aria-label="Loading profile"
+    >
       <MobileHeader title="Profile" subtitle={`${BRAND.name} · ${BRAND.location}`} />
 
       {/* Top Profile Hero Card */}
-      <section className="glass-panel rounded-3xl md:rounded-md p-4 sm:p-7 flex items-center gap-3.5 sm:gap-4 mt-1 md:mt-0">
+      <section className="glass-panel rounded-3xl md:rounded-md p-4 sm:p-7 flex items-center gap-3.5 sm:gap-4 mt-1 md:mt-0 min-w-0 w-full">
         <Skeleton className="w-[68px] h-[68px] md:w-20 md:h-20 rounded-full shrink-0" />
         <div className="flex flex-col gap-2 flex-1 min-w-0">
           <Skeleton className="h-6 md:h-7 w-44 max-w-full" />
@@ -105,39 +112,39 @@ export function ProfileSkeleton() {
         </div>
       </section>
 
-      {/* 3-Column Stat Strip */}
-      <section className="grid grid-cols-3 gap-2.5 md:gap-4">
-        {Array.from({ length: 3 }).map((_, idx) => (
+      {/* 4-Card Stat Grid */}
+      <section className={PROFILE_STATS_GRID_CLASS}>
+        {Array.from({ length: 4 }).map((_, idx) => (
           <div
             key={idx}
-            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-h-[104px] md:min-h-0 flex flex-col justify-between gap-2"
+            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-w-0 min-h-[104px] md:min-h-[126px] flex flex-col justify-between md:gap-2"
           >
-            <div className="flex items-center justify-between gap-1">
-              <Skeleton className="h-3.5 w-16 md:w-28" />
+            <div className="flex items-start justify-between gap-1.5 min-w-0">
+              <Skeleton className="h-3.5 w-20 md:w-28 max-w-full" />
               <Skeleton className="w-4 h-4 md:w-8 md:h-8 rounded-full md:rounded-md shrink-0" />
             </div>
-            <div className="flex flex-col gap-1.5">
+            <div className="mt-2 md:mt-0 flex flex-col gap-1.5 min-w-0">
               <Skeleton className="h-6 md:h-8 w-10" />
-              <Skeleton className="h-3 w-16 md:w-24" />
+              <Skeleton className="h-3 w-16 md:w-24 max-w-full" />
             </div>
           </div>
         ))}
       </section>
 
       {/* Read-Only Profile Details Summary */}
-      <section className="glass-panel rounded-3xl md:rounded-md p-5 sm:p-8 flex flex-col gap-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Skeleton className="h-5 w-32" />
+      <section className="glass-panel rounded-3xl md:rounded-md p-5 sm:p-8 flex flex-col gap-4 min-w-0 w-full overflow-x-hidden">
+        <div className="flex items-center justify-between gap-3 min-w-0">
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <Skeleton className="h-5 w-32 max-w-full" />
             <Skeleton className="h-3.5 w-52 max-w-full" />
           </div>
-          <Skeleton className="h-8 w-16 rounded-full" />
+          <Skeleton className="h-8 w-16 rounded-full shrink-0" />
         </div>
-        <div className="divide-y divide-slate-200/75">
+        <div className="divide-y divide-slate-200/75 min-w-0">
           {Array.from({ length: 3 }).map((_, idx) => (
-            <div key={idx} className="py-3 flex items-center justify-between gap-3">
-              <Skeleton className="h-4 w-28" />
-              <Skeleton className="h-4 w-36" />
+            <div key={idx} className="py-3 flex items-center justify-between gap-3 min-w-0">
+              <Skeleton className="h-4 w-28 shrink-0" />
+              <Skeleton className="h-4 w-36 max-w-full" />
             </div>
           ))}
         </div>
@@ -577,7 +584,7 @@ export function ProfileView() {
 
   return (
     <AppShell hideMobileTopBar>
-      <div className="flex flex-col gap-4 md:gap-6">
+      <div className="flex flex-col gap-4 md:gap-6 min-w-0 w-full overflow-x-hidden">
         <MobileHeader
           title="Profile"
           subtitle={`${BRAND.name} · ${BRAND.location}`}
@@ -675,19 +682,17 @@ export function ProfileView() {
           </div>
         </section>
 
-        {/* 2. Compact 3-Column Activity Stat Strip */}
+        {/* 2. 4-Card Activity Stat Grid */}
         <section
           aria-label="Personal activity statistics"
-          className={`grid grid-cols-3 gap-2.5 md:gap-4 ${
-            managedCount > 0 ? "lg:grid-cols-4" : ""
-          }`}
+          className={PROFILE_STATS_GRID_CLASS}
         >
           <Link
             href="/tickets"
-            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-h-[104px] md:min-h-0 flex flex-col justify-between md:gap-2 hover:border-primary/40 active:scale-[0.98] md:active:scale-100 transition-all"
+            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-w-0 min-h-[104px] md:min-h-[126px] flex flex-col justify-between md:gap-2 hover:border-primary/40 active:scale-[0.98] md:active:scale-100 transition-all"
           >
-            <div className="flex items-start justify-between gap-1">
-              <span className="text-[11px] font-medium text-on-surface-secondary leading-tight md:font-label md:text-label-md">
+            <div className="flex items-start justify-between gap-1.5 min-w-0">
+              <span className="text-[11px] font-medium text-on-surface-secondary leading-tight md:font-label md:text-label-md min-w-0">
                 Events Attended
               </span>
               <span className="md:w-8 md:h-8 md:rounded-md md:bg-primary-container md:text-primary flex items-center justify-center shrink-0 text-on-surface-secondary">
@@ -695,7 +700,7 @@ export function ProfileView() {
                 <CheckCircle2 className="hidden md:block w-4 h-4" aria-hidden="true" />
               </span>
             </div>
-            <div className="mt-2 md:mt-0">
+            <div className="mt-2 md:mt-0 min-w-0">
               <div className="font-headline text-[22px] font-bold md:text-headline-lg text-on-surface tabular-nums leading-none">
                 {loadingStats ? "—" : attendedCount}
               </div>
@@ -709,10 +714,10 @@ export function ProfileView() {
 
           <Link
             href="/tickets"
-            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-h-[104px] md:min-h-0 flex flex-col justify-between md:gap-2 hover:border-primary/40 active:scale-[0.98] md:active:scale-100 transition-all"
+            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-w-0 min-h-[104px] md:min-h-[126px] flex flex-col justify-between md:gap-2 hover:border-primary/40 active:scale-[0.98] md:active:scale-100 transition-all"
           >
-            <div className="flex items-start justify-between gap-1">
-              <span className="text-[11px] font-medium text-on-surface-secondary leading-tight md:font-label md:text-label-md">
+            <div className="flex items-start justify-between gap-1.5 min-w-0">
+              <span className="text-[11px] font-medium text-on-surface-secondary leading-tight md:font-label md:text-label-md min-w-0">
                 <span className="md:hidden">Upcoming</span>
                 <span className="hidden md:inline">Upcoming / Registered</span>
               </span>
@@ -720,7 +725,7 @@ export function ProfileView() {
                 <Ticket className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
               </span>
             </div>
-            <div className="mt-2 md:mt-0">
+            <div className="mt-2 md:mt-0 min-w-0">
               <div className="font-headline text-[22px] font-bold md:text-headline-lg text-on-surface tabular-nums leading-none">
                 {loadingStats ? "—" : upcomingCount}
               </div>
@@ -734,10 +739,10 @@ export function ProfileView() {
 
           <Link
             href="/certificates"
-            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-h-[104px] md:min-h-0 flex flex-col justify-between md:gap-2 hover:border-primary/40 active:scale-[0.98] md:active:scale-100 transition-all"
+            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-w-0 min-h-[104px] md:min-h-[126px] flex flex-col justify-between md:gap-2 hover:border-primary/40 active:scale-[0.98] md:active:scale-100 transition-all"
           >
-            <div className="flex items-start justify-between gap-1">
-              <span className="text-[11px] font-medium text-on-surface-secondary leading-tight md:font-label md:text-label-md">
+            <div className="flex items-start justify-between gap-1.5 min-w-0">
+              <span className="text-[11px] font-medium text-on-surface-secondary leading-tight md:font-label md:text-label-md min-w-0">
                 <span className="md:hidden">Certificates</span>
                 <span className="hidden md:inline">Certificates Earned</span>
               </span>
@@ -745,7 +750,7 @@ export function ProfileView() {
                 <Award className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
               </span>
             </div>
-            <div className="mt-2 md:mt-0">
+            <div className="mt-2 md:mt-0 min-w-0">
               <div className="font-headline text-[22px] font-bold md:text-headline-lg text-on-surface tabular-nums leading-none">
                 {loadingStats ? "—" : certificatesCount}
               </div>
@@ -757,33 +762,34 @@ export function ProfileView() {
             </div>
           </Link>
 
-          {managedCount > 0 && (
-            <Link
-              href="/manage"
-              className="hidden lg:flex glass-panel rounded-md p-4 flex-col justify-between gap-2 hover:border-primary/40 transition-colors"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-label text-label-md text-on-surface-secondary">
-                  Events Managed
-                </span>
-                <span className="w-8 h-8 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
-                  <CalendarCheck className="w-4 h-4" aria-hidden="true" />
-                </span>
-              </div>
-              <div className="font-headline text-headline-lg text-on-surface tabular-nums">
-                {managedCount}
-              </div>
-              <span className="inline-flex items-center gap-1 font-label text-label-sm text-primary">
-                Manage events
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          <Link
+            href="/manage"
+            className="glass-panel rounded-2xl md:rounded-md p-3 md:p-4 min-w-0 min-h-[104px] md:min-h-[126px] flex flex-col justify-between md:gap-2 hover:border-primary/40 active:scale-[0.98] md:active:scale-100 transition-all"
+          >
+            <div className="flex items-start justify-between gap-1.5 min-w-0">
+              <span className="text-[11px] font-medium text-on-surface-secondary leading-tight md:font-label md:text-label-md min-w-0">
+                Events Managed
               </span>
-            </Link>
-          )}
+              <span className="md:w-8 md:h-8 md:rounded-md md:bg-primary-container text-primary flex items-center justify-center shrink-0">
+                <CalendarCheck className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+              </span>
+            </div>
+            <div className="mt-2 md:mt-0 min-w-0">
+              <div className="font-headline text-[22px] font-bold md:text-headline-lg text-on-surface tabular-nums leading-none">
+                {loadingStats ? "—" : managedCount}
+              </div>
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold md:font-label md:text-label-sm text-primary mt-1.5 whitespace-nowrap">
+                <span>Manage events</span>
+                <span className="md:hidden" aria-hidden="true">→</span>
+                <ArrowRight className="hidden md:inline w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+            </div>
+          </Link>
         </section>
 
         {/* 3. Read-Only-First Profile Details Card */}
-        <section className="glass-panel rounded-3xl md:rounded-md p-5 sm:p-8 flex flex-col">
-          <div className="flex items-center justify-between gap-3 mb-3.5 md:mb-0 md:border-b md:border-border-subtle md:pb-4">
+        <section className="glass-panel rounded-3xl md:rounded-md p-5 sm:p-8 flex flex-col min-w-0 w-full overflow-x-hidden">
+          <div className="flex items-center justify-between gap-3 mb-3.5 md:mb-0 md:border-b md:border-border-subtle md:pb-4 min-w-0">
             <div className="min-w-0">
               <h2 className="font-headline text-[16px] font-bold md:text-headline-md md:font-semibold text-on-surface leading-snug">
                 Profile Details

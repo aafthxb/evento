@@ -26,6 +26,7 @@ from core.schemas import (
     OdStudentOut,
     UploadResultOut,
 )
+from core.services.audit import log_activity
 from core.services.events import compute_timeline_bucket
 from core.services.media_validation import read_uploaded_file_bytes, validate_image_url
 from core.services.pdf_documents import (
@@ -168,6 +169,14 @@ def upsert_event_report(request, event_id: UUID, payload: EventReportUpsertIn):
             "photo_urls": cleaned_photos,
             "created_by": user,
         },
+    )
+    log_activity(
+        actor=user,
+        action="report.upsert",
+        target_type="event",
+        target_id=event.id,
+        target_label=event.title,
+        metadata={"photo_count": len(cleaned_photos)},
     )
     breakdown = compute_attendance_breakdown(event)
 

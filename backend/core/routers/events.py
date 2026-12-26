@@ -18,15 +18,18 @@ from config.permissions import (
     can_create_event_for_community,
     get_approvable_community_ids,
     get_eligible_communities_for_event_creation,
+    get_scoped_manage_community_ids,
     has_event_permission,
     has_global_event_approval_access,
     has_global_event_view_manage_access,
     has_permission,
+    is_teacher,
     require_event_permission,
 )
 from config.upload_policy import GENERAL_IMAGE_MAX_BYTES
 from core.models import (
     Community,
+    CommunityKind,
     Event,
     EventCollaborator,
     EventStatus,
@@ -220,7 +223,11 @@ def list_managed_events(
             serialize_event_summary(
                 ev,
                 now=now,
-                can_approve=(ev.approver_id == user.id or ev.community_id in approvable_comm_ids),
+                can_approve=(
+                    ev.approver_id == user.id
+                    or ev.approved_by_id == user.id
+                    or ev.community_id in approvable_comm_ids
+                ),
                 include_creator=True,
             )
             for ev in qs.order_by("-updated_at")
@@ -229,35 +236,40 @@ def list_managed_events(
     collab_event_ids = set(
         EventCollaborator.objects.filter(user_id=user.id).values_list("event_id", flat=True)
     )
-    scoped_community_ids = set(
-        UserRole.objects.filter(
-            user=user,
-            scope_type=ScopeType.COMMUNITY,
-            scope_id__isnull=False,
-        ).values_list("scope_id", flat=True)
-    )
+    scoped_community_ids = get_scoped_manage_community_ids(user)
     user_id_str = str(user.id)
     coord_community_ids: set[UUID] = set()
     lead_community_ids: set[UUID] = set()
-    for comm in Community.objects.only("id", "coordinator_id", "lead_user_ids"):
+    for comm in Community.objects.only("id", "kind", "coordinator_id", "lead_user_ids"):
         if comm.coordinator_id == user.id:
             coord_community_ids.add(comm.id)
-        if user_id_str in {str(x) for x in (comm.lead_user_ids or [])}:
+        if comm.kind == CommunityKind.CLUB and user_id_str in {
+            str(x) for x in (comm.lead_user_ids or [])
+        }:
             lead_community_ids.add(comm.id)
     all_comm_ids = scoped_community_ids | coord_community_ids | lead_community_ids | approvable_comm_ids
 
-    qs = qs.filter(
+    manage_filter = (
         Q(created_by_id=user.id)
         | Q(approver_id=user.id)
+        | Q(approved_by_id=user.id)
         | Q(id__in=collab_event_ids)
         | Q(community_id__in=all_comm_ids)
-    ).distinct()
+    )
+    if is_teacher(user):
+        manage_filter |= Q(status__in=_PUBLIC_STATUSES)
+
+    qs = qs.filter(manage_filter).distinct()
 
     return [
         serialize_event_summary(
             ev,
             now=now,
-            can_approve=(ev.approver_id == user.id or ev.community_id in approvable_comm_ids),
+            can_approve=(
+                ev.approver_id == user.id
+                or ev.approved_by_id == user.id
+                or ev.community_id in approvable_comm_ids
+            ),
             include_creator=True,
         )
         for ev in qs.order_by("-updated_at")
@@ -430,6 +442,8 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
                 return 403, {
                     "detail": "You do not have permission to move this event to the selected community or department."
                 }
+            if event.status in (EventStatus.DRAFT, EventStatus.REJECTED):
+                event.approver = resolve_default_approver(new_comm)
         event.community = new_comm
 
     simple_fields = (
@@ -490,7 +504,7 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
         target_type="event",
         target_id=event.id,
         target_label=event.title,
-        metadata={"fields": sorted(data.keys()), "slug": event.slug},
+        metadata={"fields": sorted(data.keys()), "slug": event.slug, "status": event.status},
     )
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
@@ -582,13 +596,15 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
     elif action == "reject":
         if not can_approve:
             return 403, {"detail": "Missing permission to reject this event."}
+        if event.status not in (EventStatus.PENDING_APPROVAL, EventStatus.DRAFT):
+            return 400, {"detail": f"Cannot reject an event currently in '{event.status}' status."}
         event.status = EventStatus.REJECTED
         event.approver = user
         event.approved_by = None
         event.approval_notes = notes
 
     elif action == "complete":
-        if not (can_edit or can_approve):
+        if not can_edit:
             return 403, {"detail": "You do not have permission to mark this event completed."}
         if event.status != EventStatus.PUBLISHED:
             return 400, {"detail": f"Cannot mark an event completed from '{event.status}' status."}
@@ -597,12 +613,9 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
             event.approval_notes = notes
 
     elif action == "unpublish":
-        if event.status == EventStatus.PUBLISHED:
-            if not (can_edit or can_approve):
+        if event.status in (EventStatus.PUBLISHED, EventStatus.COMPLETED):
+            if not can_edit:
                 return 403, {"detail": "You do not have permission to unpublish this event."}
-        elif event.status == EventStatus.COMPLETED:
-            if not (can_direct_publish or can_approve or can_edit):
-                return 403, {"detail": "You do not have permission to move this event back to draft."}
         else:
             return 400, {"detail": f"Cannot unpublish an event currently in '{event.status}' status."}
         event.status = EventStatus.DRAFT
@@ -621,12 +634,13 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         audit_action = "event.withdraw"
 
     elif action == "reopen":
-        if not (can_direct_publish or can_approve):
+        if not (can_edit and (can_direct_publish or can_approve)):
             return 403, {"detail": "You do not have permission to reopen this event."}
         if event.status != EventStatus.COMPLETED:
             return 400, {"detail": f"Cannot reopen an event currently in '{event.status}' status."}
         event.status = EventStatus.PUBLISHED
-        event.approved_by = user
+        if not event.approved_by_id:
+            event.approved_by = user
         if not event.approver_id:
             event.approver = user
         if notes:
@@ -664,34 +678,6 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
         notify_event_pending_approval(event, user)
     event = _base_event_queryset().get(id=event.id)
     return 200, serialize_event_detail(event, user=user)
-
-
-@router.post("/{event_id}/media/upload", response=UploadResultOut, auth=JWTAuth())
-@require_event_permission("event.edit", event_kwarg="event_id")
-def upload_event_media(
-    request,
-    event_id: UUID,
-    kind: Literal["banner", "logo"] = Form("banner"),
-    file: UploadedFile = File(...),
-):
-    """Validate and upload an event banner or logo image."""
-    event = get_object_or_404(Event, id=event_id)
-    raw_bytes = read_uploaded_file_bytes(
-        file,
-        max_bytes=GENERAL_IMAGE_MAX_BYTES,
-        label="Event image",
-    )
-    url, backend = upload_media_file(
-        file_bytes=raw_bytes,
-        filename=file.name,
-        content_type=file.content_type or "",
-        folder=f"events/{event.id}/{kind}",
-        private=False,
-        max_bytes=GENERAL_IMAGE_MAX_BYTES,
-        label="Event image",
-        request=request,
-    )
-    return UploadResultOut(url=url, storage_backend=backend)
 
 
 @router.delete("/{event_id}", response={200: MessageOut}, auth=JWTAuth())

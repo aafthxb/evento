@@ -397,9 +397,11 @@ function formatTime(iso: string | null): string {
 export interface GuestsPanelProps {
   event?: EventDetail;
   readOnly?: boolean;
+  canScan?: boolean;
 }
 
-export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
+export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelProps) {
+  const allowScan = canScan ?? !readOnly;
   const isEventScoped = Boolean(event);
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -1090,7 +1092,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
     guest: GuestRecord,
     session: "auto" | "morning" | "afternoon" = "auto"
   ) => {
-    if (readOnly) return;
+    if (!allowScan) return;
     const nowIso = new Date().toISOString();
 
     if (!guest.is_mock && getAccessToken()) {
@@ -1803,7 +1805,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                disabled={readOnly}
+                                disabled={!allowScan}
                                 onClick={() => handleToggleCheckIn(guest, "morning")}
                                 className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
                                   guest.morning_scanned_at
@@ -1816,7 +1818,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                               </button>
                               <button
                                 type="button"
-                                disabled={readOnly}
+                                disabled={!allowScan}
                                 onClick={() => handleToggleCheckIn(guest, "afternoon")}
                                 className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
                                   guest.afternoon_scanned_at
@@ -1831,7 +1833,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                           ) : (
                             <button
                               type="button"
-                              disabled={readOnly}
+                              disabled={!allowScan}
                               onClick={() => handleToggleCheckIn(guest, "auto")}
                               className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
                                 guest.status === "attended"
@@ -1844,7 +1846,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                                   <span>Checked In</span>
                                   <Check className="w-3 h-3 shrink-0" />
                                 </>
-                              ) : readOnly ? (
+                              ) : !allowScan ? (
                                 "Pending"
                               ) : (
                                 "Mark In"
@@ -1981,7 +1983,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                         <>
                           <button
                             type="button"
-                            disabled={readOnly}
+                            disabled={!allowScan}
                             onClick={() => handleToggleCheckIn(guest, "morning")}
                             className={`min-h-[36px] px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
                               guest.morning_scanned_at
@@ -1993,7 +1995,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                           </button>
                           <button
                             type="button"
-                            disabled={readOnly}
+                            disabled={!allowScan}
                             onClick={() => handleToggleCheckIn(guest, "afternoon")}
                             className={`min-h-[36px] px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
                               guest.afternoon_scanned_at
@@ -2007,7 +2009,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                       ) : (
                         <button
                           type="button"
-                          disabled={readOnly}
+                          disabled={!allowScan}
                           onClick={() => handleToggleCheckIn(guest, "auto")}
                           className={`min-h-[36px] px-3.5 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
                             guest.status === "attended"
@@ -2017,7 +2019,7 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
                         >
                           {guest.status === "attended"
                             ? "Checked In ✓"
-                            : readOnly
+                            : !allowScan
                               ? "Pending"
                               : "Mark In"}
                         </button>
@@ -2203,33 +2205,37 @@ export function GuestsPanel({ event, readOnly = false }: GuestsPanelProps) {
               </div>
 
               {/* Drawer Actions */}
-              {!readOnly && (
+              {(allowScan || !readOnly) && (
               <div className="mt-auto pt-3 border-t border-white/40 flex flex-col gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleToggleCheckIn(activeGuest, "auto")}
-                  className="btn-glass-primary w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold"
-                >
-                  {activeGuest.status === "attended" ? "Revert Check-In" : "Check In Now"}
-                </button>
-                <div className="grid grid-cols-2 gap-2.5">
+                {allowScan && (
                   <button
                     type="button"
-                    onClick={() => handleSendTicket(activeGuest)}
-                    className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                    onClick={() => handleToggleCheckIn(activeGuest, "auto")}
+                    className="btn-glass-primary w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    Resend Ticket
+                    {activeGuest.status === "attended" ? "Revert Check-In" : "Check In Now"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSendTicket(activeGuest)}
-                    className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
-                  >
-                    <Award className="w-3.5 h-3.5" />
-                    Send Cert
-                  </button>
-                </div>
+                )}
+                {!readOnly && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSendTicket(activeGuest)}
+                      className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      Resend Ticket
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendTicket(activeGuest)}
+                      className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Award className="w-3.5 h-3.5" />
+                      Send Cert
+                    </button>
+                  </div>
+                )}
               </div>
               )}
             </aside>

@@ -409,7 +409,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
 
   const statusOptions: StatusMenuOption[] = [];
   if (event.status === "published") {
-    if (event.can_edit || event.can_approve) {
+    if (event.can_edit) {
       statusOptions.push(
         {
           action: "unpublish",
@@ -427,7 +427,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       );
     }
   } else if (event.status === "completed") {
-    if (canPublishDirect || event.can_approve) {
+    if (event.can_edit && (canPublishDirect || event.can_approve)) {
       statusOptions.push({
         action: "reopen",
         label: "Published (Reopen)",
@@ -435,7 +435,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         dotClass: STATUS_DOT.published,
       });
     }
-    if (event.can_edit || event.can_approve || canPublishDirect) {
+    if (event.can_edit) {
       statusOptions.push({
         action: "unpublish",
         label: "Draft",
@@ -502,7 +502,42 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       event.can_generate_od ||
       event.can_create_report
   );
+  const canAccessHub = Boolean(event.can_view_manage || hasAnyWritePermission);
   const isReadOnly = Boolean(event.can_view_manage && !hasAnyWritePermission);
+
+  if (!canAccessHub) {
+    return (
+      <div className="flex flex-col gap-4">
+        <MobileHeader
+          backHref={`/event/${event.slug}`}
+          backLabel="Back to Event"
+          title="Access Denied"
+        />
+        <div className="glass-panel rounded-md p-8 flex flex-col items-center gap-3 text-center mt-1 md:mt-0">
+          <h1 className="font-headline text-headline-md text-on-surface">
+            Access Denied
+          </h1>
+          <p className="font-body text-body-md text-on-surface-secondary max-w-md">
+            You do not have permission to manage &ldquo;{event.title}&rdquo;.
+          </p>
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href={`/event/${event.slug}`}
+              className="btn-glass-primary inline-flex items-center min-h-[40px] px-4 py-2 rounded font-label text-label-md"
+            >
+              Back to Event
+            </Link>
+            <Link
+              href="/"
+              className="btn-glass-secondary inline-flex items-center min-h-[40px] px-4 py-2 rounded font-label text-label-md"
+            >
+              Explore Events
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3.5 md:gap-6">
@@ -841,7 +876,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   </button>
                 </>
               )}
-              {(event.can_edit || event.can_approve) && event.status === "published" && (
+              {event.can_edit && event.status === "published" && (
                 <button
                   type="button"
                   disabled={actionBusy}
@@ -915,7 +950,8 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       {activeTab === "guests" && (
         <GuestsPanel
           event={event}
-          readOnly={!(event.can_verify || event.can_edit || event.can_scan)}
+          readOnly={!(event.can_verify || event.can_edit)}
+          canScan={event.can_scan}
         />
       )}
 
@@ -968,6 +1004,9 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         event.timeline_bucket === "past" ? (
           <ODAndReportsPanel
             event={event}
+            canGenerateOd={event.can_generate_od}
+            canCreateReport={event.can_create_report}
+            canManageCertificates={event.can_manage_certificates}
             readOnly={
               !(
                 event.can_generate_od ||

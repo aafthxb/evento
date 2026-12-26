@@ -8,13 +8,13 @@ import {
   Globe,
   ImageIcon,
   MapPin,
-  Settings2,
   Users,
   Video,
 } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { EventRegistrationPanel } from "@/components/EventRegistrationPanel";
+import { ManageEventAction } from "@/components/ManageEventAction";
 import { MobileHeader } from "@/components/MobileHeader";
 import { BRAND } from "@/config/brand";
 import { serverApiFetch, type EventDetail } from "@/lib/api";
@@ -99,15 +99,7 @@ export default async function EventDetailPage({
           backHref="/"
           backLabel="Back to Campus Events"
           title={event.title}
-          rightAction={
-            <Link
-              href={`/manage/${event.slug}`}
-              aria-label="Manage event"
-              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-primary shrink-0 active:scale-95 transition-transform"
-            >
-              <Settings2 className="w-[18px] h-[18px]" aria-hidden="true" />
-            </Link>
-          }
+          rightAction={<ManageEventAction slug={event.slug} variant="mobile" />}
         />
 
         {/* Desktop top bar */}
@@ -119,13 +111,7 @@ export default async function EventDetailPage({
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             <span>Back to Campus Events</span>
           </Link>
-          <Link
-            href={`/manage/${event.slug}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary transition-colors"
-          >
-            <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Manage Event</span>
-          </Link>
+          <ManageEventAction slug={event.slug} variant="desktop" />
         </div>
 
         {/* Banner Hero */}

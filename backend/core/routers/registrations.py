@@ -87,6 +87,7 @@ def _serialize_registration(
     reg: Registration,
     *,
     include_qr: bool = True,
+    include_payment_proof: bool = True,
     now=None,
 ) -> StudentRegistrationOut:
     event = reg.event
@@ -140,8 +141,8 @@ def _serialize_registration(
         assigned_upi_today_count=reg.assigned_upi.today_count if reg.assigned_upi_id else None,
         assigned_upi_daily_limit=reg.assigned_upi.daily_limit if reg.assigned_upi_id else None,
         upi_deep_link=deep_link,
-        utr_number=reg.utr_number,
-        payment_screenshot_url=reg.payment_screenshot_url,
+        utr_number=reg.utr_number if include_payment_proof else None,
+        payment_screenshot_url=reg.payment_screenshot_url if include_payment_proof else None,
         payment_note=reg.payment_note,
         qr_token=qr_value,
         ticket_template_url=event.ticket_template_url,
@@ -180,6 +181,10 @@ def _try_check_event_manager(request, event: Event) -> bool:
             and (
                 has_event_permission(user, event, "event.edit")
                 or has_event_permission(user, event, "event.view_manage")
+                or has_event_permission(user, event, "event.approve_community")
+                or has_event_permission(user, event, "attendance.scan")
+                or has_event_permission(user, event, "payment.verify")
+                or has_event_permission(user, event, "registration.approve")
             )
         )
     except Exception:
@@ -194,7 +199,10 @@ def _try_check_event_manager(request, event: Event) -> bool:
 @router.get("/events/{event_id}/tickets", response=list[EventTicketPublicOut])
 def list_event_tickets(request, event_id: UUID, include_inactive: bool = False):
     event = get_object_or_404(Event, id=event_id)
-    show_all = include_inactive and _try_check_event_manager(request, event)
+    is_manager = _try_check_event_manager(request, event)
+    if event.status not in (EventStatus.PUBLISHED, EventStatus.COMPLETED) and not is_manager:
+        raise HttpError(404, "Event not found.")
+    show_all = include_inactive and is_manager
     return serialize_event_tickets(event, include_inactive=show_all)
 
 
@@ -215,6 +223,14 @@ def create_event_ticket(request, event_id: UUID, payload: EventTicketIn):
     if not event.has_multiple_tickets:
         event.has_multiple_tickets = True
         event.save(update_fields=["has_multiple_tickets", "updated_at"])
+    log_activity(
+        actor=request.auth,
+        action="ticket.create",
+        target_type="ticket",
+        target_id=ticket.id,
+        target_label=f"{ticket.name} @ {event.title}",
+        metadata={"event_id": str(event.id), "price": str(ticket.price), "capacity": ticket.capacity},
+    )
     return 201, EventTicketPublicOut(
         id=ticket.id,
         event_id=ticket.event_id,
@@ -243,6 +259,14 @@ def update_event_ticket(request, event_id: UUID, ticket_id: UUID, payload: Event
             setattr(ticket, field, val)
     ticket.is_paid = Decimal(str(ticket.price or 0)) > 0
     ticket.save()
+    log_activity(
+        actor=request.auth,
+        action="ticket.update",
+        target_type="ticket",
+        target_id=ticket.id,
+        target_label=f"{ticket.name} @ {ticket.event_id}",
+        metadata={"event_id": str(event_id), "fields": sorted(data.keys()), "price": str(ticket.price)},
+    )
     taken = ticket.registrations.filter(status__in=_ACTIVE_SEAT_STATUSES).count()
     return EventTicketPublicOut(
         id=ticket.id,
@@ -263,9 +287,19 @@ def update_event_ticket(request, event_id: UUID, ticket_id: UUID, payload: Event
 @require_event_permission("event.edit", event_kwarg="event_id")
 def delete_event_ticket(request, event_id: UUID, ticket_id: UUID):
     ticket = get_object_or_404(EventTicket, id=ticket_id, event_id=event_id)
+    ticket_name = ticket.name
+    tid = ticket.id
     ticket.delete()
     if not EventTicket.objects.filter(event_id=event_id).exists():
         Event.objects.filter(id=event_id).update(has_multiple_tickets=False)
+    log_activity(
+        actor=request.auth,
+        action="ticket.delete",
+        target_type="ticket",
+        target_id=tid,
+        target_label=f"{ticket_name} @ {event_id}",
+        metadata={"event_id": str(event_id)},
+    )
     return {"detail": "Ticket tier removed."}
 
 
@@ -306,6 +340,14 @@ def create_upi_account(request, event_id: UUID, payload: EventUpiAccountIn):
         daily_limit=payload.daily_limit,
         is_active=payload.is_active,
     )
+    log_activity(
+        actor=request.auth,
+        action="upi.create",
+        target_type="upi_account",
+        target_id=acc.id,
+        target_label=f"{acc.label} ({acc.upi_id})",
+        metadata={"event_id": str(event.id), "upi_id": acc.upi_id, "daily_limit": acc.daily_limit},
+    )
     return 201, _serialize_upi(acc)
 
 
@@ -331,6 +373,14 @@ def update_upi_account(request, event_id: UUID, upi_id: UUID, payload: EventUpiA
                 )
             setattr(acc, field, val)
     acc.save()
+    log_activity(
+        actor=request.auth,
+        action="upi.update",
+        target_type="upi_account",
+        target_id=acc.id,
+        target_label=f"{acc.label} ({acc.upi_id})",
+        metadata={"event_id": str(event_id), "fields": sorted(data.keys()), "upi_id": acc.upi_id},
+    )
     return _serialize_upi(acc)
 
 
@@ -338,7 +388,18 @@ def update_upi_account(request, event_id: UUID, upi_id: UUID, payload: EventUpiA
 @require_event_permission("event.edit", event_kwarg="event_id")
 def delete_upi_account(request, event_id: UUID, upi_id: UUID):
     acc = get_object_or_404(EventUpiAccount, id=upi_id, event_id=event_id)
+    label = acc.label
+    vpa = acc.upi_id
+    aid = acc.id
     acc.delete()
+    log_activity(
+        actor=request.auth,
+        action="upi.delete",
+        target_type="upi_account",
+        target_id=aid,
+        target_label=f"{label} ({vpa})",
+        metadata={"event_id": str(event_id), "upi_id": vpa},
+    )
     return {"detail": "UPI pool account removed."}
 
 
@@ -480,7 +541,17 @@ def register_for_event(request, event_id: UUID, payload: RegisterEventIn):
 @router.post("/events/{event_id}/payments/upload-screenshot", response=UploadResultOut, auth=JWTAuth())
 def upload_payment_screenshot(request, event_id: UUID, file: UploadedFile = File(...)):
     """Upload compressed payment screenshot to Supabase private bucket (or local MEDIA_ROOT fallback)."""
+    user: Profile = request.auth
     event = get_object_or_404(Event, id=event_id)
+    if event.status != EventStatus.PUBLISHED or not Registration.objects.filter(
+        event_id=event.id,
+        student_id=user.id,
+        status=RegistrationStatus.PAYMENT_PENDING,
+    ).exists():
+        raise HttpError(
+            403,
+            "You do not have a payment-pending registration for this event.",
+        )
     raw_bytes = read_uploaded_file_bytes(
         file,
         max_bytes=GENERAL_IMAGE_MAX_BYTES,
@@ -839,6 +910,12 @@ def get_verification_queue(
             | Q(qr_token__icontains=term)
         )
 
+    can_see_sensitive = (
+        has_event_permission(user, event, "payment.verify")
+        or has_event_permission(user, event, "registration.approve")
+        or has_event_permission(user, event, "event.edit")
+        or has_event_permission(user, event, "attendance.scan")
+    )
     subtotals = [UpiSubtotalOut(**item) for item in compute_upi_subtotals(event, regs=all_regs)]
     return PaymentQueueOut(
         upi_subtotals=subtotals,
@@ -847,7 +924,14 @@ def get_verification_queue(
         waitlisted_count=waitlisted_count,
         payment_pending_count=payment_pending_count,
         verified_count=verified_count,
-        registrations=[_serialize_registration(r, include_qr=True) for r in qs[:200]],
+        registrations=[
+            _serialize_registration(
+                r,
+                include_qr=can_see_sensitive,
+                include_payment_proof=can_see_sensitive,
+            )
+            for r in qs[:200]
+        ],
     )
 
 

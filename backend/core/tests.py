@@ -4118,6 +4118,11 @@ class ImageUploadPolicyTests(TestCase):
             is_paid=True,
             registration_fee=100,
         )
+        Registration.objects.create(
+            event=self.event,
+            student=self.student,
+            status=RegistrationStatus.PAYMENT_PENDING,
+        )
         self.admin_token = self._login("upload.admin@example.com")
         self.student_token = self._login("upload.student@example.com")
 
@@ -4460,10 +4465,10 @@ class ImageUploadPolicyTests(TestCase):
             ).status_code,
             400,
         )
-        reg = Registration.objects.create(
+        reg, _ = Registration.objects.get_or_create(
             event=self.event,
             student=self.student,
-            status=RegistrationStatus.PAYMENT_PENDING,
+            defaults={"status": RegistrationStatus.PAYMENT_PENDING},
         )
         self.assertEqual(
             self.client.post(
@@ -5832,7 +5837,9 @@ class NotificationTests(TestCase):
         self.assertEqual(notif_with_reason.link, f"/manage/{self.pending_event.slug}")
         self.assertIn("Clarify venue capacity.", notif_with_reason.message)
 
-        # Rejection WITHOUT reason
+        # Rejection WITHOUT reason (move back to pending_approval first)
+        self.pending_event.status = EventStatus.PENDING_APPROVAL
+        self.pending_event.save(update_fields=["status"])
         res2 = self.client.post(
             f"/api/events/{self.pending_event.id}/status",
             data=json.dumps({"action": "reject", "approval_notes": ""}),
@@ -8240,3 +8247,995 @@ class Migration0016AndSeedDefaultsTests(TestCase):
         )
         mig16.restore_principal_permissions_and_remove_bca(django_apps, None)
         self.assertTrue(Community.objects.filter(pk=referenced_bca.pk, slug="bca").exists())
+
+
+class ManagedEventsStudentScopingTests(TestCase):
+    """Ensure /api/events/managed never leaks department events to regular students."""
+
+    def setUp(self):
+        seed_builtin_roles()
+        self.dept = Community.objects.create(
+            name="Computer Science",
+            slug="cs-scoping",
+            kind=CommunityKind.DEPARTMENT,
+        )
+        self.other_dept = Community.objects.create(
+            name="Commerce",
+            slug="commerce-scoping",
+            kind=CommunityKind.DEPARTMENT,
+        )
+        self.admin = Profile.objects.create_user(
+            email="admin.scoping@example.com",
+            password="StrongPassword123!",
+            full_name="Admin Scoping",
+            base_role=BaseRole.ADMIN,
+        )
+        self.student = Profile.objects.create_user(
+            email="student.scoping@example.com",
+            password="StrongPassword123!",
+            full_name="Student Scoping",
+            base_role=BaseRole.STUDENT,
+            department=self.dept,
+            department_name=self.dept.name,
+        )
+        student_role = Role.objects.get(slug="student")
+        UserRole.objects.create(
+            user=self.student,
+            role=student_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.dept.id,
+        )
+        now = timezone.now()
+        self.dept_event = Event.objects.create(
+            slug="dept-only-event-scoping",
+            title="Department Event",
+            start_at=now + timedelta(days=2),
+            end_at=now + timedelta(days=2, hours=2),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            created_by=self.admin,
+        )
+        self.other_event = Event.objects.create(
+            slug="other-dept-event-scoping",
+            title="Other Department Event",
+            start_at=now + timedelta(days=3),
+            end_at=now + timedelta(days=3, hours=2),
+            community=self.other_dept,
+            status=EventStatus.PUBLISHED,
+            created_by=self.admin,
+        )
+
+    def _login(self, email: str) -> str:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": "StrongPassword123!"}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()["access"]
+
+    def test_student_sees_only_owned_and_collaborated_events(self):
+        student_token = self._login("student.scoping@example.com")
+        admin_token = self._login("admin.scoping@example.com")
+
+        # Student with department-scoped student role and no proposals gets empty list (0).
+        res = self.client.get(
+            "/api/events/managed",
+            HTTP_AUTHORIZATION=f"Bearer {student_token}",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json(), [])
+
+        # Admin still sees both campus events.
+        admin_res = self.client.get(
+            "/api/events/managed",
+            HTTP_AUTHORIZATION=f"Bearer {admin_token}",
+        )
+        self.assertEqual(admin_res.status_code, 200, admin_res.content)
+        self.assertEqual(
+            {item["id"] for item in admin_res.json()},
+            {str(self.dept_event.id), str(self.other_event.id)},
+        )
+
+        # Creating a proposal surfaces only that proposal for the student.
+        now = timezone.now()
+        own_proposal = Event.objects.create(
+            slug="student-own-proposal-scoping",
+            title="Student Proposal",
+            start_at=now + timedelta(days=4),
+            end_at=now + timedelta(days=4, hours=2),
+            community=self.dept,
+            status=EventStatus.DRAFT,
+            created_by=self.student,
+        )
+        after_proposal = self.client.get(
+            "/api/events/managed",
+            HTTP_AUTHORIZATION=f"Bearer {student_token}",
+        ).json()
+        self.assertEqual([item["id"] for item in after_proposal], [str(own_proposal.id)])
+
+        # Adding student as collaborator surfaces that collaborated event too (still not unowned dept event).
+        EventCollaborator.objects.create(
+            event=self.other_event,
+            email=self.student.email,
+            user=self.student,
+            event_role=CollaboratorRole.SCANNER,
+            added_by=self.admin,
+        )
+        after_collab = self.client.get(
+            "/api/events/managed",
+            HTTP_AUTHORIZATION=f"Bearer {student_token}",
+        ).json()
+        self.assertEqual(
+            {item["id"] for item in after_collab},
+            {str(own_proposal.id), str(self.other_event.id)},
+        )
+
+        # A community-scoped custom role with only event.create_proposal must not leak events.
+        proposal_only_role = Role.objects.create(
+            name="Proposal Only",
+            slug="proposal_only_scoping",
+            rank=15,
+            permissions_json={"event.create_proposal": True, "logs.view": True},
+        )
+        extra_student = Profile.objects.create_user(
+            email="proposal.only@example.com",
+            password="StrongPassword123!",
+            full_name="Proposal Only",
+            base_role=BaseRole.STUDENT,
+            department=self.dept,
+            department_name=self.dept.name,
+        )
+        UserRole.objects.create(
+            user=extra_student,
+            role=proposal_only_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_id=self.dept.id,
+        )
+        extra_token = self._login("proposal.only@example.com")
+        extra_res = self.client.get(
+            "/api/events/managed",
+            HTTP_AUTHORIZATION=f"Bearer {extra_token}",
+        )
+        self.assertEqual(extra_res.status_code, 200)
+        self.assertEqual(extra_res.json(), [])
+
+
+class EventOwnershipAndRbacAuditTests(TestCase):
+    """Regression suite for event ownership, approver rights, IDOR/PII hardening, and audit logs."""
+
+    def setUp(self):
+        seed_builtin_roles()
+        self.dept_a = Community.objects.create(
+            name="Computer Science Audit",
+            slug="cs-audit",
+            kind=CommunityKind.DEPARTMENT,
+        )
+        self.dept_b = Community.objects.create(
+            name="Commerce Audit",
+            slug="commerce-audit",
+            kind=CommunityKind.DEPARTMENT,
+        )
+        self.club = Community.objects.create(
+            name="Coding Club Audit",
+            slug="coding-club-audit",
+            kind=CommunityKind.CLUB,
+        )
+        self.admin = Profile.objects.create_user(
+            email="admin.rbacaudit@example.com",
+            password="StrongPassword123!",
+            full_name="Admin Audit",
+            base_role=BaseRole.ADMIN,
+        )
+        self.hod_a = Profile.objects.create_user(
+            email="hoda.rbacaudit@example.com",
+            password="StrongPassword123!",
+            full_name="HOD Dept A",
+            base_role=BaseRole.HOD,
+            department=self.dept_a,
+            department_name=self.dept_a.name,
+        )
+        self.teacher_1 = Profile.objects.create_user(
+            email="t1.rbacaudit@example.com",
+            password="StrongPassword123!",
+            full_name="Teacher One",
+            base_role=BaseRole.TEACHER,
+            department=self.dept_a,
+            department_name=self.dept_a.name,
+        )
+        self.teacher_2 = Profile.objects.create_user(
+            email="t2.rbacaudit@example.com",
+            password="StrongPassword123!",
+            full_name="Teacher Two",
+            base_role=BaseRole.TEACHER,
+            department=self.dept_a,
+            department_name=self.dept_a.name,
+        )
+        self.teacher_b = Profile.objects.create_user(
+            email="tb.rbacaudit@example.com",
+            password="StrongPassword123!",
+            full_name="Teacher Dept B",
+            base_role=BaseRole.TEACHER,
+            department=self.dept_b,
+            department_name=self.dept_b.name,
+        )
+        self.student_a = Profile.objects.create_user(
+            email="stua.rbacaudit@example.com",
+            password="StrongPassword123!",
+            full_name="Student A",
+            base_role=BaseRole.STUDENT,
+            department=self.dept_a,
+            department_name=self.dept_a.name,
+        )
+        self.student_b = Profile.objects.create_user(
+            email="stub.rbacaudit@example.com",
+            password="StrongPassword123!",
+            full_name="Student B",
+            base_role=BaseRole.STUDENT,
+            department=self.dept_a,
+            department_name=self.dept_a.name,
+        )
+        self.student_other_dept = Profile.objects.create_user(
+            email="stuc.rbacaudit@example.com",
+            password="StrongPassword123!",
+            full_name="Student C",
+            base_role=BaseRole.STUDENT,
+            department=self.dept_b,
+            department_name=self.dept_b.name,
+        )
+        teacher_role = Role.objects.get(slug="teacher")
+        hod_role = Role.objects.get(slug="hod")
+        student_role = Role.objects.get(slug="student")
+        UserRole.objects.create(user=self.hod_a, role=hod_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
+        UserRole.objects.create(user=self.teacher_1, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
+        UserRole.objects.create(user=self.teacher_2, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
+        UserRole.objects.create(user=self.teacher_b, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_b.id)
+        UserRole.objects.create(user=self.student_a, role=student_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
+        UserRole.objects.create(user=self.student_b, role=student_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
+        UserRole.objects.create(user=self.student_other_dept, role=student_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_b.id)
+
+        self.dept_a.coordinator = self.hod_a
+        self.dept_a.save(update_fields=["coordinator"])
+
+    def _login(self, email: str) -> str:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": "StrongPassword123!"}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()["access"]
+
+    def _make_png(self, name: str = "proof.png"):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Minimal valid 1x1 PNG
+        png_bytes = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+            b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        return SimpleUploadedFile(name, png_bytes, content_type="image/png")
+
+    def test_student_proposal_lifecycle_and_self_approval_block(self):
+        stu_tok = self._login(self.student_a.email)
+        t1_tok = self._login(self.teacher_1.email)
+        now = timezone.now()
+
+        # Draft creation & edit work
+        res = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "Student Draft Lifecycle",
+                    "community_id": str(self.dept_a.id),
+                    "start_at": (now + timedelta(days=5)).isoformat(),
+                    "end_at": (now + timedelta(days=5, hours=2)).isoformat(),
+                    "publish": False,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        ev_id = res.json()["id"]
+        self.assertEqual(res.json()["status"], "draft")
+
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"venue": "Seminar Hall 1"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            200,
+        )
+
+        # Self-publish, self-approve, and collaborator management are blocked
+        for action in ("publish", "approve", "reject"):
+            self.assertEqual(
+                self.client.post(
+                    f"/api/events/{ev_id}/status",
+                    data=json.dumps({"action": action}),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+                ).status_code,
+                403,
+            )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/collaborators",
+                data=json.dumps({"email": self.student_b.email, "event_role": "editor"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            403,
+        )
+
+        # Creating with publish=True routes to pending_approval, never published
+        pub_prop = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "Student Publish Attempt",
+                    "community_id": str(self.dept_a.id),
+                    "start_at": (now + timedelta(days=6)).isoformat(),
+                    "end_at": (now + timedelta(days=6, hours=2)).isoformat(),
+                    "publish": True,
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+        )
+        self.assertEqual(pub_prop.status_code, 201, pub_prop.content)
+        self.assertEqual(pub_prop.json()["status"], "pending_approval")
+
+        # Submit -> locked from PATCH/DELETE, withdraw -> editable again
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/status",
+                data=json.dumps({"action": "submit"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"venue": "Blocked Pending Edit"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/events/{ev_id}",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/status",
+                data=json.dumps({"action": "withdraw"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"venue": "Allowed After Withdraw"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            200,
+        )
+
+        # After approval, student proposer cannot edit, delete, scan, review, or send certs
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/status",
+                data=json.dumps({"action": "submit"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/status",
+                data=json.dumps({"action": "approve"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {t1_tok}",
+            ).status_code,
+            200,
+        )
+        reg = Registration.objects.create(
+            event_id=ev_id,
+            student=self.student_b,
+            status=RegistrationStatus.REGISTERED,
+            qr_token="EV-STU-LOCK-1",
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev_id}",
+                data=json.dumps({"venue": "Post Approval Blocked"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/events/{ev_id}",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/attendance/scan",
+                data=json.dumps({"registration_id": str(reg.id), "session": "auto", "source": "manual"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/registrations/{reg.id}/review",
+                data=json.dumps({"action": "verify_payment"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/certificates/send-batch",
+                data=json.dumps({"batch_size": 10}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            403,
+        )
+
+    def test_cross_student_idor_blocked_across_all_endpoints(self):
+        now = timezone.now()
+        draft_ev = Event.objects.create(
+            slug="idor-draft-ev",
+            title="Private Draft Event",
+            community=self.dept_a,
+            start_at=now + timedelta(days=3),
+            end_at=now + timedelta(days=3, hours=2),
+            status=EventStatus.DRAFT,
+            created_by=self.student_a,
+            is_paid=True,
+            registration_fee=100,
+        )
+        EventTicket.objects.create(event=draft_ev, name="Secret Tier", price=100, is_paid=True)
+
+        pub_ev = Event.objects.create(
+            slug="idor-pub-ev",
+            title="Published Event",
+            community=self.dept_a,
+            start_at=now + timedelta(days=4),
+            end_at=now + timedelta(days=4, hours=2),
+            status=EventStatus.PUBLISHED,
+            created_by=self.student_a,
+            is_paid=True,
+            registration_fee=100,
+        )
+        reg = Registration.objects.create(
+            event=pub_ev,
+            student=self.student_a,
+            status=RegistrationStatus.REGISTERED,
+            qr_token="EV-IDOR-QR-1",
+        )
+
+        for other in (self.student_b, self.student_other_dept):
+            tok = self._login(other.email)
+            hdr = {"HTTP_AUTHORIZATION": f"Bearer {tok}"}
+
+            # Non-public slug & ticket enumeration return 404
+            self.assertEqual(self.client.get(f"/api/events/by-slug/{draft_ev.slug}", **hdr).status_code, 404)
+            self.assertEqual(self.client.get(f"/api/events/{draft_ev.id}/tickets", **hdr).status_code, 404)
+
+            # Mutating / management endpoints return 403 across draft and published events
+            for ev in (draft_ev, pub_ev):
+                self.assertEqual(
+                    self.client.patch(
+                        f"/api/events/{ev.id}",
+                        data=json.dumps({"title": "Tampered"}),
+                        content_type="application/json",
+                        **hdr,
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(self.client.delete(f"/api/events/{ev.id}", **hdr).status_code, 403)
+                self.assertEqual(
+                    self.client.post(
+                        f"/api/events/{ev.id}/status",
+                        data=json.dumps({"action": "submit"}),
+                        content_type="application/json",
+                        **hdr,
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.post(
+                        f"/api/events/{ev.id}/collaborators",
+                        data=json.dumps({"email": other.email, "event_role": "editor"}),
+                        content_type="application/json",
+                        **hdr,
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.get(f"/api/events/{ev.id}/verification-queue", **hdr).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.post(
+                        f"/api/events/{ev.id}/payments/upload-screenshot",
+                        data={"file": self._make_png()},
+                        **hdr,
+                    ).status_code,
+                    403,
+                )
+
+            self.assertEqual(
+                self.client.post(
+                    f"/api/events/{pub_ev.id}/attendance/scan",
+                    data=json.dumps({"registration_id": str(reg.id), "session": "auto", "source": "manual"}),
+                    content_type="application/json",
+                    **hdr,
+                ).status_code,
+                403,
+            )
+
+        # Even unauthenticated ticket enumeration on a Draft event is blocked (404)
+        self.assertEqual(self.client.get(f"/api/events/{draft_ev.id}/tickets").status_code, 404)
+
+    def test_non_approving_teacher_cannot_reject_unpublish_or_hijack_approved_event(self):
+        now = timezone.now()
+        ev = Event.objects.create(
+            slug="teacher-lock-ev",
+            title="Teacher Lock Event",
+            community=self.dept_a,
+            start_at=now + timedelta(days=5),
+            end_at=now + timedelta(days=5, hours=2),
+            status=EventStatus.PENDING_APPROVAL,
+            created_by=self.student_a,
+        )
+        t1_tok = self._login(self.teacher_1.email)
+        t2_tok = self._login(self.teacher_2.email)
+        hod_tok = self._login(self.hod_a.email)
+
+        # T1 approves -> approved_by is T1
+        app = self.client.post(
+            f"/api/events/{ev.id}/status",
+            data=json.dumps({"action": "approve"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {t1_tok}",
+        )
+        self.assertEqual(app.status_code, 200, app.content)
+        ev.refresh_from_db()
+        self.assertEqual(ev.approved_by_id, self.teacher_1.id)
+
+        # Rejecting a PUBLISHED event fails with 400 even for T1 or HOD
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev.id}/status",
+                data=json.dumps({"action": "reject"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {t2_tok}",
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev.id}/status",
+                data=json.dumps({"action": "reject"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {hod_tok}",
+            ).status_code,
+            400,
+        )
+
+        # T2 cannot edit, unpublish, or complete T1's approved event
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev.id}",
+                data=json.dumps({"venue": "Blocked T2"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {t2_tok}",
+            ).status_code,
+            403,
+        )
+        for blocked_action in ("unpublish", "complete"):
+            self.assertEqual(
+                self.client.post(
+                    f"/api/events/{ev.id}/status",
+                    data=json.dumps({"action": blocked_action}),
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Bearer {t2_tok}",
+                ).status_code,
+                403,
+            )
+
+        # T1 completes; T2 cannot reopen; HOD reopening preserves approved_by == T1
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev.id}/status",
+                data=json.dumps({"action": "complete"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {t1_tok}",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev.id}/status",
+                data=json.dumps({"action": "reopen"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {t2_tok}",
+            ).status_code,
+            403,
+        )
+        reopen = self.client.post(
+            f"/api/events/{ev.id}/status",
+            data=json.dumps({"action": "reopen"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_tok}",
+        )
+        self.assertEqual(reopen.status_code, 200, reopen.content)
+        ev.refresh_from_db()
+        self.assertEqual(ev.approved_by_id, self.teacher_1.id)
+
+    def test_approver_full_operational_scope_isolated_to_approved_event(self):
+        now = timezone.now()
+        approved_ev = Event.objects.create(
+            slug="t1-assigned-ev",
+            title="T1 Assigned Event",
+            community=self.dept_a,
+            start_at=now + timedelta(days=5),
+            end_at=now + timedelta(days=5, hours=2),
+            status=EventStatus.PENDING_APPROVAL,
+            approver=self.teacher_1,
+            created_by=self.student_a,
+        )
+        unrelated_ev = Event.objects.create(
+            slug="t1-unrelated-ev",
+            title="Unrelated Dept A Event",
+            community=self.dept_a,
+            start_at=now + timedelta(days=6),
+            end_at=now + timedelta(days=6, hours=2),
+            status=EventStatus.PUBLISHED,
+            approver=self.hod_a,
+            approved_by=self.hod_a,
+            created_by=self.student_b,
+        )
+        reg = Registration.objects.create(
+            event=approved_ev,
+            student=self.student_b,
+            status=RegistrationStatus.REGISTERED,
+            qr_token="EV-APP-SCOPE-1",
+        )
+        t1_tok = self._login(self.teacher_1.email)
+        hdr = {"HTTP_AUTHORIZATION": f"Bearer {t1_tok}"}
+
+        # Pre-assigned approver can edit before approval
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{approved_ev.id}",
+                data=json.dumps({"venue": "Pre-Approval Edit Lab"}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            200,
+        )
+
+        # Approving keeps full operational scope across published -> completed -> unpublished draft
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{approved_ev.id}/status",
+                data=json.dumps({"action": "approve"}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{approved_ev.id}/attendance/scan",
+                data=json.dumps({"registration_id": str(reg.id), "session": "auto", "source": "manual"}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/events/{approved_ev.id}/report",
+                data=json.dumps({"answers_json": {"summary": "Great"}, "photo_urls": []}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{approved_ev.id}/certificates/send-batch",
+                data=json.dumps({"batch_size": 10}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/events/{approved_ev.id}/od-letters/pdf", **hdr).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{approved_ev.id}/status",
+                data=json.dumps({"action": "unpublish"}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{approved_ev.id}",
+                data=json.dumps({"venue": "Post-Unpublish Edit Lab"}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            200,
+        )
+
+        # Unrelated event stays strictly blocked for T1
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{unrelated_ev.id}",
+                data=json.dumps({"venue": "Blocked"}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/events/{unrelated_ev.id}/report",
+                data=json.dumps({"answers_json": {}, "photo_urls": []}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{unrelated_ev.id}/certificates/send-batch",
+                data=json.dumps({"batch_size": 10}),
+                content_type="application/json",
+                **hdr,
+            ).status_code,
+            403,
+        )
+
+    def test_managed_events_union_includes_approved_by_and_prevents_leaks(self):
+        now = timezone.now()
+        diverged_ev = Event.objects.create(
+            slug="diverged-approver-ev",
+            title="Diverged Approver Event",
+            community=self.dept_b,
+            start_at=now + timedelta(days=5),
+            end_at=now + timedelta(days=5, hours=2),
+            status=EventStatus.PUBLISHED,
+            approver=self.hod_a,
+            approved_by=self.teacher_1,
+            created_by=self.student_other_dept,
+            is_paid=True,
+            registration_fee=250,
+        )
+        private_dept_b_draft = Event.objects.create(
+            slug="private-dept-b-draft",
+            title="Private Dept B Draft",
+            community=self.dept_b,
+            start_at=now + timedelta(days=6),
+            end_at=now + timedelta(days=6, hours=2),
+            status=EventStatus.DRAFT,
+            created_by=self.student_other_dept,
+        )
+        Registration.objects.create(
+            event=diverged_ev,
+            student=self.student_b,
+            status=RegistrationStatus.REGISTERED,
+            qr_token="EV-SECRET-QR-99",
+            utr_number="123456789012",
+            payment_screenshot_url="https://example.com/secret-proof.png",
+        )
+
+        # Student sees zero unrelated department events
+        stu_tok = self._login(self.student_a.email)
+        stu_managed = self.client.get(
+            "/api/events/managed",
+            HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+        ).json()
+        self.assertEqual(stu_managed, [])
+
+        # T1 sees the event where approved_by_id == T1 (even with different approver_id),
+        # and does NOT see Dept B's private draft
+        t1_tok = self._login(self.teacher_1.email)
+        t1_ids = {
+            item["id"]
+            for item in self.client.get(
+                "/api/events/managed",
+                HTTP_AUTHORIZATION=f"Bearer {t1_tok}",
+            ).json()
+        }
+        self.assertIn(str(diverged_ev.id), t1_ids)
+        self.assertNotIn(str(private_dept_b_draft.id), t1_ids)
+
+        # Read-only teacher (T2) gets redacted qr_token & payment proofs from queue and roster
+        t2_tok = self._login(self.teacher_2.email)
+        t2_hdr = {"HTTP_AUTHORIZATION": f"Bearer {t2_tok}"}
+        vq_res = self.client.get(f"/api/events/{diverged_ev.id}/verification-queue", **t2_hdr)
+        self.assertEqual(vq_res.status_code, 200, vq_res.content)
+        vq_reg = vq_res.json()["registrations"][0]
+        self.assertIsNone(vq_reg["qr_token"])
+        self.assertIsNone(vq_reg["utr_number"])
+        self.assertIsNone(vq_reg["payment_screenshot_url"])
+
+        roster_res = self.client.get(f"/api/events/{diverged_ev.id}/attendance/roster", **t2_hdr)
+        self.assertEqual(roster_res.status_code, 200, roster_res.content)
+        self.assertIsNone(roster_res.json()["entries"][0]["qr_token"])
+
+    def test_post_approval_edits_and_subresource_mutations_write_audit_logs(self):
+        now = timezone.now()
+        ev = Event.objects.create(
+            slug="audit-log-ev",
+            title="Audit Log Event",
+            community=self.dept_a,
+            start_at=now + timedelta(days=4),
+            end_at=now + timedelta(days=4, hours=2),
+            status=EventStatus.DRAFT,
+            approver=self.hod_a,
+            created_by=self.student_a,
+            is_paid=True,
+            registration_fee=100,
+        )
+        t1_tok = self._login(self.teacher_1.email)
+        stu_tok = self._login(self.student_a.email)
+        t1_hdr = {"HTTP_AUTHORIZATION": f"Bearer {t1_tok}"}
+        stu_hdr = {"HTTP_AUTHORIZATION": f"Bearer {stu_tok}"}
+
+        # Moving draft to another community student can create in re-resolves approver
+        self.dept_a.coordinator = self.hod_a
+        self.dept_a.save(update_fields=["coordinator"])
+        self.club.coordinator = self.teacher_b
+        self.club.lead_user_ids = [str(self.student_a.id)]
+        self.club.save(update_fields=["coordinator", "lead_user_ids"])
+        move_res = self.client.patch(
+            f"/api/events/{ev.id}",
+            data=json.dumps({"community_id": str(self.club.id)}),
+            content_type="application/json",
+            **stu_hdr,
+        )
+        self.assertEqual(move_res.status_code, 200, move_res.content)
+        ev.refresh_from_db()
+        self.assertEqual(ev.approver_id, self.teacher_b.id)
+
+        # Move back to dept_a and approve by T1
+        self.client.patch(
+            f"/api/events/{ev.id}",
+            data=json.dumps({"community_id": str(self.dept_a.id)}),
+            content_type="application/json",
+            **stu_hdr,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev.id}/status",
+                data=json.dumps({"action": "approve"}),
+                content_type="application/json",
+                **t1_hdr,
+            ).status_code,
+            200,
+        )
+
+        # Post-approval edit logs status='published' and actor=teacher_1
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{ev.id}",
+                data=json.dumps({"venue": "Updated Live Hall"}),
+                content_type="application/json",
+                **t1_hdr,
+            ).status_code,
+            200,
+        )
+        edit_log = (
+            AuditLog.objects.filter(action="event.edit", target_id=str(ev.id))
+            .order_by("-created_at")
+            .first()
+        )
+        self.assertIsNotNone(edit_log)
+        self.assertEqual(edit_log.actor_id, self.teacher_1.id)
+        self.assertEqual(edit_log.metadata.get("status"), "published")
+
+        # Ticket CRUD audit logs
+        tk_res = self.client.post(
+            f"/api/events/{ev.id}/tickets",
+            data=json.dumps({"name": "VIP", "price": 200, "team_size": 1}),
+            content_type="application/json",
+            **t1_hdr,
+        )
+        self.assertEqual(tk_res.status_code, 201, tk_res.content)
+        tk_id = tk_res.json()["id"]
+        self.client.patch(
+            f"/api/events/{ev.id}/tickets/{tk_id}",
+            data=json.dumps({"price": 250}),
+            content_type="application/json",
+            **t1_hdr,
+        )
+        self.client.delete(f"/api/events/{ev.id}/tickets/{tk_id}", **t1_hdr)
+
+        # UPI CRUD audit logs
+        upi_res = self.client.post(
+            f"/api/events/{ev.id}/upi-accounts",
+            data=json.dumps({"label": "Desk 1", "upi_id": "desk1@okaxis", "daily_limit": 10}),
+            content_type="application/json",
+            **t1_hdr,
+        )
+        self.assertEqual(upi_res.status_code, 201, upi_res.content)
+        upi_id = upi_res.json()["id"]
+        self.client.patch(
+            f"/api/events/{ev.id}/upi-accounts/{upi_id}",
+            data=json.dumps({"daily_limit": 15}),
+            content_type="application/json",
+            **t1_hdr,
+        )
+        self.client.delete(f"/api/events/{ev.id}/upi-accounts/{upi_id}", **t1_hdr)
+
+        # Report upsert & certificate batch audit logs
+        self.assertEqual(
+            self.client.put(
+                f"/api/events/{ev.id}/report",
+                data=json.dumps({"answers_json": {"objectives": "Audit"}, "photo_urls": []}),
+                content_type="application/json",
+                **t1_hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev.id}/certificates/send-batch",
+                data=json.dumps({"batch_size": 10}),
+                content_type="application/json",
+                **t1_hdr,
+            ).status_code,
+            200,
+        )
+
+        recorded_actions = set(
+            AuditLog.objects.filter(actor_id=self.teacher_1.id).values_list("action", flat=True)
+        )
+        for expected in (
+            "event.approve",
+            "event.edit",
+            "ticket.create",
+            "ticket.update",
+            "ticket.delete",
+            "upi.create",
+            "upi.update",
+            "upi.delete",
+            "report.upsert",
+            "certificate.send_batch",
+        ):
+            self.assertIn(expected, recorded_actions, f"Missing audit log for {expected}")
+

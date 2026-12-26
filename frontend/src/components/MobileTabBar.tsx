@@ -27,6 +27,7 @@ import {
   canAccessCommunitiesAndRoles,
   canManageCommunities,
   canManageRoles,
+  canViewUserDirectory,
   canViewManagedEvents,
 } from "@/lib/permissions";
 
@@ -126,7 +127,7 @@ export function MobileTopBar() {
   const title = getMobileRouteTitle(pathname);
   const onCommunitiesRoute =
     pathname === "/communities" || pathname.startsWith("/communities/");
-  const showRolesAction = onCommunitiesRoute && canManageRoles(user);
+  const showRolesAction = onCommunitiesRoute && canViewUserDirectory(user);
 
   return (
     <header className="md:hidden sticky top-0 z-30 pt-[env(safe-area-inset-top)] glass-mobile-header">

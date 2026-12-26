@@ -38,7 +38,7 @@ import { CAMPUS_VENUES, formatEventStatusLabel } from "@/config/brand";
 import {
   canCreateAccounts,
   canManageCommunities,
-  canManageRoles,
+  canViewUserDirectory,
   canViewAuditLogs,
   isAdmin,
 } from "@/lib/permissions";
@@ -103,7 +103,15 @@ function canCreateInCommunity(user: Profile | null, community: Community): boole
 
   if (community.coordinator_id === user.id) return true;
   if (community.kind === "club" && community.lead_user_ids.includes(user.id)) return true;
-  if (user.roles.some((r) => r.scope_type === "community" && r.scope_id === community.id)) {
+  if (
+    user.roles.some(
+      (r) =>
+        r.scope_type === "community" &&
+        r.scope_id === community.id &&
+        (r.role_slug !== "community_lead" || community.kind === "club") &&
+        ["community_coordinator", "hod", "teacher", "community_lead"].includes(r.role_slug)
+    )
+  ) {
     return true;
   }
 
@@ -212,7 +220,7 @@ function ManageEventsContent() {
 
   const showCreateAccountQuickLink = canCreateAccounts(currentUser);
   const showCommunitiesQuickLink = canManageCommunities(currentUser);
-  const showRolesQuickLink = canManageRoles(currentUser);
+  const showRolesQuickLink = canViewUserDirectory(currentUser);
   const showLogsQuickLink = canViewAuditLogs(currentUser);
 
   const refreshEligibleCommunities = useCallback(async (force = false) => {
