@@ -49,11 +49,15 @@ Passiffy unifies public event discovery, student registration, UPI payment verif
 | **Guests & Insights Panels** | Event-scoped registration table with **Department** filter (combined with Search, Program, Year, Status, and filtered CSV export), UPI proof lightbox, `AM`/`PM` check-in toggles, KPI cards, registration vs. attendance trends, department breakdown, and `7d`/`30d`/`Semester`/`All Time` filtering. |
 | **Ranked, Scoped RBAC** | Numeric `rank`-based hierarchy (`10`–`100`) enforced on both UI controls and Django Ninja endpoints (`403 Forbidden` outside authorized scope), with auto-assigned `student` roles on signup and student drafts entering `Pending Review`. |
 | **Image Upload Policy** | Site-wide JPEG/PNG/WebP validation (MIME, extension, magic bytes, Pillow decode) mirrored across frontend and backend: **512 KB** cap for avatars and **1 MB** cap for general/event/payment/template/report uploads, with client-side Canvas compression. |
+| **QR Scanner Check-in UX** | Fast back-to-back scanning (`750ms` valid / `1100ms` duplicate or error cooldowns), non-blocking roster refresh, and `createPortal`-based auto-dismissing floating toast notifications (`z-[100]`, clearing `MobileTabBar`). |
+| **Event Registration Confirmation** | Floating `createPortal` confirmation toast with a quick link to `/tickets`, alongside the persistent `Registered · View in My Tickets` card state. |
+| **Sign-in & Auth Polish** | Centered auth card layout, custom rounded inline SVG password visibility toggle (closed eyelid when hidden, open eye when visible), and native browser password-reveal suppression (`::-ms-reveal` / `::-ms-clear`). |
+| **PWA & Mobile** | Solid-background maskable Android icon support (`icon-512-maskable.png`) to avoid the black circular splash background, and mobile/PWA `SplashIntro` guards. |
 | **Student & Organizer Core** | SSR public event discovery, offline-ready QR passes (`@serwist/next` + IndexedDB), automated ReportLab certificates, chunked email delivery, and department-wise OD letters. |
 
 ### Management Hub & Workflows
 
-- **Public Discovery & Auth:** No-login SSR discovery feed (`/`) grouped into Ongoing/Today, Upcoming, and Past events; `/register` is dedicated strictly to Sign In, Create Account, and password reset (`/reset-password`).
+- **Public Discovery & Auth:** No-login SSR discovery feed (`/`) grouped into Ongoing/Today, Upcoming, and Past events; `/register` offers a centered Sign In card with a custom rounded inline SVG password visibility toggle (closed eyelid when hidden, open eye when visible) and native `::-ms-reveal` / `::-ms-clear` suppression, alongside password reset (`/reset-password`).
 - **Dedicated Profile (`/profile`):** Read-only-first personal details, academic profile, validated avatar upload (`POST /api/auth/me/avatar` or `PATCH /api/auth/me`, JPEG/PNG/WebP ≤ 512 KB), assigned roles, passes/certificates shortcuts, an explicit `Edit` flow, and the `Admin` badge.
 - **Management & Admin Routes (clean URLs with permanent `/admin/*` redirects in `next.config.ts`):**
   - `/roles` (formerly `/admin/roles`) — Roles & Access management, user directory, Role & Department filters, Refresh, and filtered CSV export (`Name`, `Email`, `Account Type`, `Department`, `Program / Year`, `Roll Number`, `Phone`).
@@ -65,7 +69,7 @@ Passiffy unifies public event discovery, student registration, UPI payment verif
 - **Rich Event Editor:** Tiptap rich-text descriptions, banner/logo uploads (`POST /api/events/{event_id}/media/upload`, JPEG/PNG/WebP ≤ 1 MB), custom slugs, campus venue selector, registration windows, and `Pending Review` submission/publish controls.
 - **Payments & Waitlist:** Waitlist approval queue, multi-competition ticket tiers (`event_tickets`), round-robin Multi-UPI pool (`event_upi_accounts`) with daily caps, and UTR/screenshot verification (`<= 1 MB` compressed image upload).
 - **Ticket & Certificate Builder:** Split-screen visual editor with preset or custom JPEG/PNG/WebP backgrounds (max 1 MB), draggable dynamic fields, X/Y coordinate & typography inspector, sample PDF preview, and test email.
-- **QR Scanner & Dual-Session Attendance:** Rear-camera `html5-qrcode` scanner with ticket-tier filtering, manual lookup override, and `single` or `dual` (Morning + Afternoon) attendance eligibility before certificate issuance.
+- **QR Scanner & Dual-Session Attendance:** Rear-camera `html5-qrcode` scanner with ticket-tier filtering, manual lookup override, fast back-to-back cooldowns (`750ms` valid / `1100ms` duplicate or error), non-blocking roster refresh, `createPortal` floating toast notifications (`z-[100]`, clearing `MobileTabBar`), and `single` or `dual` (Morning + Afternoon) attendance eligibility before certificate issuance.
 - **OD Letters & Post-Event Reports:** Department → Program Level (`UG`/`PG`) → Year of Study OD letter PDFs addressed to each HoD, plus a guided post-event report wizard with photo attachments.
 
 ---
@@ -291,8 +295,9 @@ Canonical constants are defined in [`backend/config/upload_policy.py`](backend/c
   - `AuthProvider` maintains persistent in-memory auth state across client navigations.
   - `memoryCache.ts` provides a session-scoped in-memory stale-while-revalidate (SWR) cache that is cleared immediately on sign-out.
   - `SlidingTabs` and `MobileTabBar` use `useLayoutEffect` (initial snap without `x=0` flash), `ResizeObserver`, and GPU-composited `translate3d` transitions for smooth tab switching; `MobileHeader` and the floating `MobileTabBar` deliver a Stitch-aligned responsive mobile experience.
-- **Service Worker (`@serwist/next` in `frontend/src/app/sw.ts`):**
+- **Service Worker & PWA (`@serwist/next` in `frontend/src/app/sw.ts`):**
   - Enforces `NetworkOnly` for requests carrying an `Authorization` header and private API prefixes (`/api/auth/`, `/api/roles/`, `/api/registrations/`, `/api/certificates/`, `/api/events/managed`, `/api/communities/directory/`), while keeping `/tickets` and `/certificates` usable offline via IndexedDB pass storage.
+  - Uses a solid-background maskable Android icon (`icon-512-maskable.png`) to prevent a black circular splash background and mobile/PWA `SplashIntro` guards.
 - **Backend & Render Deployment (`render.yaml`):**
   - `render.yaml` runs `pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py enable_supabase_rls && python manage.py ensure_superuser && python manage.py collectstatic --noinput` on build. Run `python manage.py seed_initial_data` idempotently alongside `migrate` (or post-deploy) whenever initializing a fresh database or backfilling built-in roles, starter communities, and `admin`/`student` `UserRole` rows.
   - Runs Gunicorn with threaded `gthread` workers (`gunicorn config.wsgi:application --workers 1 --threads 4 --worker-class gthread --timeout 120 --keep-alive 5`) to prevent concurrent API requests from blocking each other within Render free-tier memory limits.

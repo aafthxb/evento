@@ -111,7 +111,7 @@ export function StudentRegistrationForm() {
       <section className="w-full max-w-md mx-auto glass-panel rounded-md p-6 sm:p-8 flex flex-col gap-6 overflow-hidden">
         {/* Header */}
         <header className="flex flex-col items-center text-center gap-2">
-          <div className="flex items-center justify-center">
+          <div className="flex items-center justify-center mb-4">
             <BrandMark showLocation={false} imgClassName="h-11" />
           </div>
           <div className="flex flex-col items-center gap-1.5 animate-fade-in-up">
