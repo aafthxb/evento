@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Camera,
@@ -155,9 +156,14 @@ export function QRScannerPanel({
   const [soundMuted, setSoundMuted] = useState(false);
   const [flashTone, setFlashTone] = useState<FeedbackTone | null>(null);
 
+  const [mounted, setMounted] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [feedbackVisible, setFeedbackVisible] = useState(false);
   const [recentScans, setRecentScans] = useState<RecentCheckInItem[]>([]);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const ticketFilterRef = useRef(ticketFilter);
   const sessionModeRef = useRef(sessionMode);
@@ -446,6 +452,11 @@ export function QRScannerPanel({
     [event.id, event.attendance_mode, loadRoster, playScanSound, showFeedback, triggerScanFlash]
   );
 
+  const handleScanResultRef = useRef(handleScanResult);
+  useEffect(() => {
+    handleScanResultRef.current = handleScanResult;
+  }, [handleScanResult]);
+
   const stopCamera = useCallback(async () => {
     const instance = scannerRef.current;
     scannerRef.current = null;
@@ -505,7 +516,7 @@ export function QRScannerPanel({
             at: now,
             cooldownMs: VALID_SCAN_COOLDOWN_MS,
           };
-          void handleScanResult({ qr_token: clean }, "qr").then((tone) => {
+          void handleScanResultRef.current({ qr_token: clean }, "qr").then((tone) => {
             if (!tone) return;
             lastScanRef.current = {
               token: clean,
@@ -573,57 +584,60 @@ export function QRScannerPanel({
   return (
     <div className="flex flex-col gap-5">
       {/* Floating Scan Result Toast */}
-      {feedback && (
-        <div
-          aria-live="polite"
-          aria-atomic="true"
-          className="fixed bottom-[88px] md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,440px)] pointer-events-none"
-        >
-          <div
-            key={feedback.id}
-            role="status"
-            className={`rounded-lg px-4 py-3 border backdrop-blur-md shadow-lg flex items-start gap-3 animate-fade-in-up transition-all duration-200 ease-out ${
-              feedbackVisible
-                ? "opacity-100 translate-y-0 scale-100"
-                : "opacity-0 translate-y-2 scale-[0.98]"
-            } ${
-              feedback.tone === "success"
-                ? "bg-emerald-50/95 border-emerald-400/80 text-emerald-800 shadow-emerald-500/15"
-                : feedback.tone === "warning"
-                  ? "bg-amber-50/95 border-amber-400/80 text-amber-800 shadow-amber-500/15"
-                  : "bg-rose-50/95 border-rose-400/80 text-rose-800 shadow-rose-500/15"
-            }`}
-          >
-            {feedback.tone === "success" ? (
-              <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
-            ) : feedback.tone === "warning" ? (
-              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
-            ) : (
-              <XCircle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
-            )}
-            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-headline text-label-lg font-semibold truncate">
-                  {feedback.title}
-                </h3>
-                {feedback.timeLabel && (
-                  <span className="font-mono text-[11px] opacity-80 tabular-nums shrink-0">
-                    {feedback.timeLabel}
-                  </span>
+      {mounted && feedback
+        ? createPortal(
+            <div
+              aria-live="polite"
+              aria-atomic="true"
+              className="fixed bottom-[88px] md:bottom-6 left-1/2 -translate-x-1/2 z-[100] w-[min(92vw,440px)] pointer-events-none"
+            >
+              <div
+                key={feedback.id}
+                role="status"
+                className={`rounded-lg px-4 py-3 border backdrop-blur-md shadow-lg flex items-start gap-3 transition-all duration-200 ease-out ${
+                  feedbackVisible
+                    ? "opacity-100 translate-y-0 scale-100"
+                    : "opacity-0 translate-y-2 scale-[0.98]"
+                } ${
+                  feedback.tone === "success"
+                    ? "bg-emerald-50/95 border-emerald-400/80 text-emerald-800 shadow-emerald-500/15"
+                    : feedback.tone === "warning"
+                      ? "bg-amber-50/95 border-amber-400/80 text-amber-800 shadow-amber-500/15"
+                      : "bg-rose-50/95 border-rose-400/80 text-rose-800 shadow-rose-500/15"
+                }`}
+              >
+                {feedback.tone === "success" ? (
+                  <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+                ) : feedback.tone === "warning" ? (
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+                ) : (
+                  <XCircle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
                 )}
+                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-headline text-label-lg font-semibold truncate">
+                      {feedback.title}
+                    </h3>
+                    {feedback.timeLabel && (
+                      <span className="font-mono text-[11px] opacity-80 tabular-nums shrink-0">
+                        {feedback.timeLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-body text-body-sm text-on-surface line-clamp-2">
+                    {feedback.detail}
+                  </p>
+                  {feedback.meta && (
+                    <p className="font-mono text-[11px] text-on-surface-secondary truncate">
+                      {feedback.meta}
+                    </p>
+                  )}
+                </div>
               </div>
-              <p className="font-body text-body-sm text-on-surface line-clamp-2">
-                {feedback.detail}
-              </p>
-              {feedback.meta && (
-                <p className="font-mono text-[11px] text-on-surface-secondary truncate">
-                  {feedback.meta}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* KPI Bar */}
       <div className={`grid grid-cols-2 ${isDual ? "lg:grid-cols-4" : "lg:grid-cols-3"} gap-3`}>
