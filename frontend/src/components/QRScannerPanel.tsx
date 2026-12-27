@@ -42,13 +42,15 @@ interface FeedbackState {
   title: string;
   detail: string;
   meta?: string;
+  timeLabel?: string;
 }
 
 interface RecentCheckInItem extends AttendanceScanResponse {
   recordedAt: string;
 }
 
-const SCAN_COOLDOWN_MS = 2000;
+const VALID_SCAN_COOLDOWN_MS = 750;
+const ERROR_SCAN_COOLDOWN_MS = 1100;
 const FLASH_DURATION_MS = 650;
 const MAX_RECENT_SCANS = 8;
 const MUTE_STORAGE_KEY = "passiffy:qr-scanner-muted";
@@ -118,7 +120,11 @@ export function QRScannerPanel({
   const scannerRegionId = `passiffy-qr-reader-${event.id}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scannerRef = useRef<any>(null);
-  const lastScanRef = useRef<{ token: string; at: number }>({ token: "", at: 0 });
+  const lastScanRef = useRef<{ token: string; at: number; cooldownMs: number }>({
+    token: "",
+    at: 0,
+    cooldownMs: VALID_SCAN_COOLDOWN_MS,
+  });
   const busyScanRef = useRef(false);
   const audioMapRef = useRef<Partial<Record<ScanSoundKind, HTMLAudioElement>>>({});
   const audioUnlockedRef = useRef(false);
@@ -319,9 +325,10 @@ export function QRScannerPanel({
     async (
       params: { qr_token?: string; registration_id?: string; session?: ScanSessionMode },
       source: "qr" | "manual"
-    ) => {
-      if (busyScanRef.current) return;
+    ): Promise<FeedbackTone | null> => {
+      if (busyScanRef.current) return null;
       busyScanRef.current = true;
+      let shouldRefreshRoster = false;
       try {
         const res = await attendanceApi.scan(event.id, {
           qr_token: params.qr_token,
@@ -344,6 +351,8 @@ export function QRScannerPanel({
             ? "warning"
             : "success";
 
+        const recordedAt = getScanRecordedAt(res);
+
         setFeedback({
           tone,
           title: isDuplicate
@@ -355,6 +364,7 @@ export function QRScannerPanel({
           meta: [res.student_academic_label, res.ticket_name || "General Entry", res.qr_token]
             .filter(Boolean)
             .join(" · "),
+          timeLabel: formatTime(recordedAt),
         });
 
         playScanSound(isDuplicate ? "duplicate" : "success");
@@ -364,26 +374,32 @@ export function QRScannerPanel({
         if (!isDuplicate) {
           const item: RecentCheckInItem = {
             ...res,
-            recordedAt: getScanRecordedAt(res),
+            recordedAt,
           };
           const dedupKey = getCheckInDedupKey(res);
           setRecentScans((prev) => {
             const filtered = prev.filter((s) => getCheckInDedupKey(s) !== dedupKey);
             return [item, ...filtered].slice(0, MAX_RECENT_SCANS);
           });
-          await loadRoster();
+          shouldRefreshRoster = true;
         }
+        return tone;
       } catch (err) {
         setFeedback({
           tone: "error",
           title: "Scan Rejected",
           detail: err instanceof ApiError ? err.message : "Could not process check-in.",
+          timeLabel: formatTime(new Date().toISOString()),
         });
         playScanSound("error");
         triggerHaptic("error");
         triggerScanFlash("error");
+        return "error";
       } finally {
         busyScanRef.current = false;
+        if (shouldRefreshRoster) {
+          void loadRoster();
+        }
       }
     },
     [event.id, event.attendance_mode, loadRoster, playScanSound, triggerScanFlash]
@@ -434,17 +450,27 @@ export function QRScannerPanel({
         { fps: 10, qrbox: { width: 230, height: 230 } },
         (decodedText: string) => {
           const clean = decodedText.trim();
-          if (!clean) return;
+          if (!clean || busyScanRef.current) return;
           const now = Date.now();
           if (
             lastScanRef.current.token === clean &&
-            now - lastScanRef.current.at < SCAN_COOLDOWN_MS
+            now - lastScanRef.current.at < lastScanRef.current.cooldownMs
           ) {
             return;
           }
-          lastScanRef.current = { token: clean, at: now };
-          handleScanResult({ qr_token: clean }, "qr").finally(() => {
-            lastScanRef.current = { token: clean, at: Date.now() };
+          lastScanRef.current = {
+            token: clean,
+            at: now,
+            cooldownMs: VALID_SCAN_COOLDOWN_MS,
+          };
+          void handleScanResult({ qr_token: clean }, "qr").then((tone) => {
+            if (!tone) return;
+            lastScanRef.current = {
+              token: clean,
+              at: Date.now(),
+              cooldownMs:
+                tone === "success" ? VALID_SCAN_COOLDOWN_MS : ERROR_SCAN_COOLDOWN_MS,
+            };
           });
         },
         () => {
@@ -733,6 +759,68 @@ export function QRScannerPanel({
             )}
           </div>
 
+          {/* Inline Scan Status Readout (fixed min-height prevents layout shift) */}
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className={`min-h-[96px] rounded-md px-4 py-3 border flex items-center gap-3 transition-colors duration-150 ${
+              feedback
+                ? feedback.tone === "success"
+                  ? "bg-emerald-50/90 border-emerald-400/70 text-emerald-800"
+                  : feedback.tone === "warning"
+                    ? "bg-amber-50/90 border-amber-400/70 text-amber-800"
+                    : "bg-rose-50/90 border-rose-400/70 text-rose-800"
+                : "bg-surface-subtle/50 border-border-subtle text-on-surface-muted"
+            }`}
+          >
+            {feedback ? (
+              <>
+                {feedback.tone === "success" ? (
+                  <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+                ) : feedback.tone === "warning" ? (
+                  <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <XCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                )}
+                <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-headline text-label-lg font-semibold truncate">
+                      {feedback.title}
+                    </h3>
+                    {feedback.timeLabel && (
+                      <span className="font-mono text-[11px] opacity-80 tabular-nums shrink-0">
+                        {feedback.timeLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-body text-body-sm text-on-surface line-clamp-2">
+                    {feedback.detail}
+                  </p>
+                  {feedback.meta && (
+                    <p className="font-mono text-[11px] text-on-surface-secondary truncate">
+                      {feedback.meta}
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <Clock className="w-5 h-5 text-primary shrink-0" aria-hidden="true" />
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="font-headline text-label-md font-semibold text-on-surface-secondary">
+                    Ready to scan
+                  </span>
+                  <p className="font-body text-body-sm text-on-surface-muted">
+                    {isDual
+                      ? `Currently recording the ${sessionMode.toUpperCase()} session.`
+                      : "One valid scan marks each student as Attended."}
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+
           {cameraError && (
             <div className="px-3 py-2 rounded bg-status-warning-bg border border-status-warning/20 text-status-warning font-body text-label-sm">
               {cameraError}
@@ -760,48 +848,8 @@ export function QRScannerPanel({
           )}
         </section>
 
-        {/* Live Result & Recent Scans */}
+        {/* Recent Scans */}
         <section className="lg:col-span-6 flex flex-col gap-4">
-          {feedback ? (
-            <div
-              role="status"
-              className={`rounded-md p-5 border flex items-start gap-3 ${
-                feedback.tone === "success"
-                  ? "bg-status-live-bg border-status-live/30 text-status-live"
-                  : feedback.tone === "warning"
-                    ? "bg-status-warning-bg border-status-warning/30 text-status-warning"
-                    : "bg-status-danger-bg border-status-danger/30 text-status-danger"
-              }`}
-            >
-              {feedback.tone === "success" ? (
-                <CheckCircle2 className="w-6 h-6 shrink-0 mt-0.5" aria-hidden="true" />
-              ) : feedback.tone === "warning" ? (
-                <AlertTriangle className="w-6 h-6 shrink-0 mt-0.5" aria-hidden="true" />
-              ) : (
-                <XCircle className="w-6 h-6 shrink-0 mt-0.5" aria-hidden="true" />
-              )}
-              <div className="flex flex-col gap-1 min-w-0">
-                <h3 className="font-headline text-headline-sm">{feedback.title}</h3>
-                <p className="font-body text-body-sm text-on-surface">{feedback.detail}</p>
-                {feedback.meta && (
-                  <p className="font-mono text-mono-sm text-on-surface-secondary truncate">
-                    {feedback.meta}
-                  </p>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="glass-panel rounded-md p-5 flex items-center gap-3 text-on-surface-muted">
-              <Clock className="w-5 h-5 text-primary shrink-0" aria-hidden="true" />
-              <p className="font-body text-body-sm">
-                Ready to scan.{" "}
-                {isDual
-                  ? `Currently recording the ${sessionMode.toUpperCase()} session.`
-                  : "One valid scan marks each student as Attended."}
-              </p>
-            </div>
-          )}
-
           <div className="glass-panel rounded-md p-4 flex-1 flex flex-col gap-3">
             <h3 className="font-headline text-headline-sm text-on-surface">
               Recent Check-Ins
