@@ -217,19 +217,19 @@ export function StudentRegistrationForm() {
                   </svg>
                 ) : (
                   <svg
-                    className="h-5 w-5"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="2"
+                    strokeWidth={2}
                     strokeLinecap="round"
                     strokeLinejoin="round"
+                    className="h-5 w-5"
                     aria-hidden="true"
                   >
-                    <path d="M9.9 5.75C10.58 5.58 11.28 5.5 12 5.5C16 5.5 19.4 7.8 21.5 12C20.66 13.68 19.58 15.08 18.28 16.15" />
-                    <path d="M14.1 18.25C13.42 18.42 12.72 18.5 12 18.5C8 18.5 4.6 16.2 2.5 12C3.34 10.32 4.42 8.92 5.72 7.85" />
-                    <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
-                    <path d="M3.5 3.5L20.5 20.5" />
+                    <path d="M3 10.5c2.4 3.5 5.4 5.25 9 5.25s6.6-1.75 9-5.25" />
+                    <path d="M12 15.75V18.5" />
+                    <path d="M7.5 14.5l-1.5 2.5" />
+                    <path d="M16.5 14.5l1.5 2.5" />
                   </svg>
                 )}
               </button>
