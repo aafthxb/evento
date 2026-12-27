@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -37,16 +38,72 @@ interface EventRegistrationPanelProps {
   isClosed: boolean;
 }
 
+const CONFIRM_TOAST_DISMISS_MS = 3500;
+const CONFIRM_TOAST_EXIT_MS = 220;
+
 export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const confirmToastSeqRef = useRef(0);
+  const confirmHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confirmClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { user, authLoading } = useAuth();
+  const [mounted, setMounted] = useState(false);
   const [myRegs, setMyRegs] = useState<StudentRegistration[]>([]);
   const [selectedTierIds, setSelectedTierIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmToast, setConfirmToast] = useState<{ id: number; message: string } | null>(null);
+  const [confirmToastVisible, setConfirmToastVisible] = useState(false);
+
+  const clearConfirmToastTimers = useCallback(() => {
+    if (confirmHideTimerRef.current) {
+      clearTimeout(confirmHideTimerRef.current);
+      confirmHideTimerRef.current = null;
+    }
+    if (confirmClearTimerRef.current) {
+      clearTimeout(confirmClearTimerRef.current);
+      confirmClearTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissConfirmToast = useCallback(() => {
+    clearConfirmToastTimers();
+    setConfirmToastVisible(false);
+    confirmClearTimerRef.current = setTimeout(() => {
+      setConfirmToast(null);
+      confirmClearTimerRef.current = null;
+    }, CONFIRM_TOAST_EXIT_MS);
+  }, [clearConfirmToastTimers]);
+
+  const showConfirmToast = useCallback(
+    (message: string) => {
+      clearConfirmToastTimers();
+      confirmToastSeqRef.current += 1;
+      setConfirmToast({ id: confirmToastSeqRef.current, message });
+      setConfirmToastVisible(true);
+
+      confirmHideTimerRef.current = setTimeout(() => {
+        setConfirmToastVisible(false);
+        confirmHideTimerRef.current = null;
+      }, CONFIRM_TOAST_DISMISS_MS);
+
+      confirmClearTimerRef.current = setTimeout(() => {
+        setConfirmToast(null);
+        confirmClearTimerRef.current = null;
+      }, CONFIRM_TOAST_DISMISS_MS + CONFIRM_TOAST_EXIT_MS);
+    },
+    [clearConfirmToastTimers]
+  );
+
+  useEffect(() => {
+    setMounted(true);
+    return () => {
+      clearConfirmToastTimers();
+    };
+  }, [clearConfirmToastTimers]);
 
   // Slide-over Multi-UPI payment drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -122,7 +179,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
       } else if (created.some((r) => r.status === "waitlisted")) {
         setNotice("Added to waitlist. Payment / QR pass unlocks once approved by the organizer.");
       } else {
-        setNotice("Confirmed! Your QR pass is ready in My Tickets.");
+        showConfirmToast("Confirmed! Your QR pass is ready in My Tickets.");
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not complete registration.");
@@ -430,6 +487,56 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
             </p>
           )}
       </div>
+
+      {/* Floating Registration Confirmation Toast */}
+      {mounted && confirmToast
+        ? createPortal(
+            <div
+              aria-live="polite"
+              aria-atomic="true"
+              className="fixed bottom-[88px] md:bottom-6 left-1/2 -translate-x-1/2 z-[100] w-[min(92vw,440px)] pointer-events-none"
+            >
+              <div
+                key={confirmToast.id}
+                role="status"
+                className={`pointer-events-auto rounded-lg px-4 py-3 border backdrop-blur-md shadow-lg bg-emerald-50/95 border-emerald-400/80 text-emerald-900 shadow-emerald-500/15 flex items-start gap-3 transition-all duration-200 ease-out ${
+                  confirmToastVisible
+                    ? "opacity-100 translate-y-0 scale-100"
+                    : "opacity-0 translate-y-2 scale-[0.98]"
+                }`}
+              >
+                <CheckCircle2
+                  className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <div className="flex-1 min-w-0 flex flex-col gap-2">
+                  <p className="font-body text-body-sm font-medium text-emerald-900">
+                    {confirmToast.message}
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <Link
+                      href="/tickets"
+                      onClick={dismissConfirmToast}
+                      className="inline-flex items-center gap-1.5 font-label text-label-sm font-semibold text-emerald-700 hover:text-emerald-900 underline underline-offset-2 transition-colors"
+                    >
+                      <Ticket className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>My Tickets</span>
+                    </Link>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissConfirmToast}
+                  aria-label="Dismiss confirmation"
+                  className="p-1 -m-1 rounded text-emerald-700/80 hover:text-emerald-900 hover:bg-emerald-100/80 transition-colors shrink-0"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* Slide-Over Multi-UPI Round-Robin Payment Drawer */}
       {drawerOpen && primaryPending && event.is_paid && (
