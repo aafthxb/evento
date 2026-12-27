@@ -3,7 +3,7 @@ import { ProfileSkeleton } from "@/components/ProfileView";
 
 export default function ProfileLoading() {
   return (
-    <AppShell>
+    <AppShell hideMobileTopBar>
       <ProfileSkeleton />
     </AppShell>
   );

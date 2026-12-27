@@ -5,6 +5,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { AuthProvider } from "@/components/AuthProvider";
 import { MobileTabBar } from "@/components/MobileTabBar";
 import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
+import { SplashIntro } from "@/components/SplashIntro";
 import { ToastProvider } from "@/components/ToastProvider";
 import { BRAND } from "@/config/brand";
 import "./globals.css";
@@ -52,7 +53,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: BRAND.colors.primary,
+  themeColor: "#F0F7FF",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -77,6 +78,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             {children}
             <MobileTabBar />
             <PwaInstallPrompt />
+            <SplashIntro />
           </ToastProvider>
         </AuthProvider>
       </body>

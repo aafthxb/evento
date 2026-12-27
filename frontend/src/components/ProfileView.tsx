@@ -52,7 +52,6 @@ import {
   IMAGE_UPLOAD_ACCEPT,
 } from "@/lib/uploadPolicy";
 import {
-  BRAND,
   FALLBACK_DEPARTMENTS,
   PROGRAM_LEVELS,
   STAFF_DESIGNATIONS,
@@ -97,7 +96,7 @@ export function ProfileSkeleton() {
       aria-busy="true"
       aria-label="Loading profile"
     >
-      <MobileHeader title="Profile" subtitle={`${BRAND.name} · ${BRAND.tagline}`} />
+      <MobileHeader title="Profile" />
 
       {/* Top Profile Hero Card */}
       <section className="glass-panel rounded-3xl md:rounded-md p-4 sm:p-7 flex items-center gap-3.5 sm:gap-4 mt-1 md:mt-0 min-w-0 w-full">
@@ -556,7 +555,7 @@ export function ProfileView() {
     return (
       <AppShell hideMobileTopBar>
         <div className="flex flex-col gap-4">
-          <MobileHeader title="Profile" subtitle={`${BRAND.name} · ${BRAND.tagline}`} />
+          <MobileHeader title="Profile" />
           <section className="glass-panel rounded-3xl md:rounded-md p-6 md:p-8 flex flex-col items-center text-center gap-3 mt-1 md:mt-0">
             <span className="w-12 h-12 rounded-full md:rounded-md bg-primary-container text-primary flex items-center justify-center">
               <User className="w-6 h-6" aria-hidden="true" />
@@ -587,7 +586,6 @@ export function ProfileView() {
       <div className="flex flex-col gap-4 md:gap-6 min-w-0 w-full overflow-x-hidden">
         <MobileHeader
           title="Profile"
-          subtitle={`${BRAND.name} · ${BRAND.tagline}`}
           rightAction={
             <button
               type="button"
