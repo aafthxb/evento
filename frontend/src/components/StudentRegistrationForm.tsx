@@ -193,19 +193,19 @@ export function StudentRegistrationForm() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter your password"
-                className="w-full h-11 pl-3 pr-10 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="w-full h-11 pl-3 pr-11 rounded glass-input font-body text-body-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 aria-pressed={showPassword}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-on-surface-muted hover:text-primary focus:outline-none focus:text-primary transition-colors"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-slate-500 hover:text-slate-800 focus:outline-none focus:text-primary transition-colors"
               >
                 {showPassword ? (
-                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                  <Eye className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
                 ) : (
-                  <Eye className="w-4 h-4" aria-hidden="true" />
+                  <EyeOff className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
                 )}
               </button>
             </div>
