@@ -3,42 +3,42 @@
 import { useEffect, useState } from "react";
 
 const SESSION_KEY = "passiffy_splash_shown";
-const FADE_IN_MS = 300;
-const HOLD_MS = 450;
+const PULSE_MS = 700;
+const HOLD_MS = 200;
 const FADE_OUT_MS = 350;
 
-type SplashPhase = "idle" | "enter" | "hold" | "exit" | "done";
+type SplashPhase = "playing" | "exit" | "done";
 
 export function SplashIntro() {
-  const [phase, setPhase] = useState<SplashPhase>("idle");
+  const [phase, setPhase] = useState<SplashPhase>("playing");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
 
+    const skipByClass = document.documentElement.classList.contains("skip-splash");
     const prefersReducedMotion = window.matchMedia?.(
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
+    let alreadyShown = false;
     try {
-      if (prefersReducedMotion) {
-        window.sessionStorage.setItem(SESSION_KEY, "1");
-        return;
-      }
-      if (window.sessionStorage.getItem(SESSION_KEY)) {
-        return;
-      }
+      alreadyShown = Boolean(window.sessionStorage.getItem(SESSION_KEY));
     } catch {
+      setPhase("done");
       return;
     }
 
-    setPhase("enter");
-
-    let innerRafId = 0;
-    const outerRafId = window.requestAnimationFrame(() => {
-      innerRafId = window.requestAnimationFrame(() => {
-        setPhase("hold");
-      });
-    });
+    if (skipByClass || prefersReducedMotion || alreadyShown) {
+      try {
+        if (prefersReducedMotion && !alreadyShown) {
+          window.sessionStorage.setItem(SESSION_KEY, "1");
+        }
+      } catch {
+        // Ignore storage errors (e.g. restricted browsing contexts).
+      }
+      setPhase("done");
+      return;
+    }
 
     const persistTimer = window.setTimeout(() => {
       try {
@@ -50,53 +50,40 @@ export function SplashIntro() {
 
     const exitTimer = window.setTimeout(() => {
       setPhase("exit");
-    }, FADE_IN_MS + HOLD_MS);
+    }, PULSE_MS + HOLD_MS);
 
     const doneTimer = window.setTimeout(() => {
       setPhase("done");
-    }, FADE_IN_MS + HOLD_MS + FADE_OUT_MS + 40);
+    }, PULSE_MS + HOLD_MS + FADE_OUT_MS + 40);
 
     return () => {
-      window.cancelAnimationFrame(outerRafId);
-      if (innerRafId) {
-        window.cancelAnimationFrame(innerRafId);
-      }
       window.clearTimeout(persistTimer);
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
     };
   }, []);
 
-  if (phase === "idle" || phase === "done") {
+  if (phase === "done") {
     return null;
   }
 
-  const isVisible = phase === "hold";
-
   return (
     <div
+      data-splash-overlay=""
       aria-hidden="true"
-      className={`fixed inset-0 z-[100] pointer-events-none flex items-center justify-center backdrop-blur-xl transition-opacity ease-out ${
-        phase === "exit"
-          ? "opacity-0 duration-[350ms]"
-          : isVisible
-            ? "opacity-100 duration-200"
-            : "opacity-0 duration-200"
+      className={`fixed inset-0 z-[100] pointer-events-none flex items-center justify-center backdrop-blur-xl transition-opacity duration-[350ms] ease-out ${
+        phase === "exit" ? "opacity-0" : "opacity-100"
       }`}
       style={{
         background:
-          "radial-gradient(circle at 20% 20%, rgba(219, 234, 254, 0.92) 0%, rgba(240, 247, 255, 0.94) 55%, rgba(255, 255, 255, 0.96) 100%)",
+          "radial-gradient(circle at 20% 20%, rgba(219, 234, 254, 0.98) 0%, rgba(240, 247, 255, 0.98) 55%, rgba(255, 255, 255, 0.99) 100%)",
       }}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/icons/passiffy-wordmark.png"
         alt=""
-        className={`h-10 sm:h-12 w-auto max-w-[70vw] object-contain select-none transition-all duration-300 ease-out will-change-[transform,opacity] ${
-          isVisible || phase === "exit"
-            ? "opacity-100 scale-100"
-            : "opacity-0 scale-95"
-        }`}
+        className="h-12 sm:h-14 md:h-16 w-auto max-w-[78vw] object-contain select-none splash-logo-pulse will-change-[transform,opacity]"
       />
     </div>
   );

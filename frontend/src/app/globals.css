@@ -597,6 +597,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  [data-splash-overlay] {
+    display: none !important;
+  }
+
   *,
   *::before,
   *::after {
@@ -681,6 +685,29 @@
   color: #64748B;
   pointer-events: none;
   height: 0;
+}
+
+@keyframes splash-pulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+html.skip-splash [data-splash-overlay] {
+  display: none !important;
+}
+
+.splash-logo-pulse {
+  animation: splash-pulse 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* QR Scanner laser line & corner bracket pulse */

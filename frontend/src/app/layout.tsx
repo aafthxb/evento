@@ -59,6 +59,8 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+const SPLASH_SKIP_SCRIPT = `(function(){try{if(sessionStorage.getItem("passiffy_splash_shown")||window.matchMedia("(prefers-reduced-motion: reduce)").matches){document.documentElement.classList.add("skip-splash")}}catch(e){document.documentElement.classList.add("skip-splash")}})();`;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   const brandVars = {
     "--brand-primary": BRAND.colors.primary,
@@ -71,7 +73,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       lang="en"
       style={brandVars}
       className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
+      suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: SPLASH_SKIP_SCRIPT }} />
+      </head>
       <body className="font-body text-on-surface antialiased">
         <AuthProvider>
           <ToastProvider>
