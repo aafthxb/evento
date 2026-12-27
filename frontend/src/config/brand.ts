@@ -1,12 +1,12 @@
 /**
- * Centralized Brand & Theme Configuration for Evento.
+ * Centralized Brand & Theme Configuration for Passiffy.
  * Change values here or via NEXT_PUBLIC_* env vars to rebrand cleanly.
  */
 
-export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || "Evento";
-export const BRAND_MONOGRAM = process.env.NEXT_PUBLIC_BRAND_MONOGRAM || "EV";
-export const BRAND_TAGLINE = process.env.NEXT_PUBLIC_BRAND_TAGLINE || "Campus Events";
-export const CAMPUS_LOCATION = process.env.NEXT_PUBLIC_CAMPUS_LOCATION || "Muttil, Wayanad";
+export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || "Passiffy";
+export const BRAND_MONOGRAM = process.env.NEXT_PUBLIC_BRAND_MONOGRAM || "P";
+export const BRAND_TAGLINE = process.env.NEXT_PUBLIC_BRAND_TAGLINE || "Events Pass";
+export const CAMPUS_LOCATION = process.env.NEXT_PUBLIC_CAMPUS_LOCATION || "";
 
 export const BRAND_COLORS = {
   primary: process.env.NEXT_PUBLIC_PRIMARY_COLOR || "#1D4ED8",

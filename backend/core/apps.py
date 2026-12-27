@@ -25,7 +25,7 @@ def _invalidate_communities_catalog(sender, **kwargs):
 class CoreConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "core"
-    verbose_name = "Evento Core"
+    verbose_name = "Passiffy Core"
 
     def ready(self):
         from core.models import Community, Event

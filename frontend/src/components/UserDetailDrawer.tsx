@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type TransitionEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   Pencil,
@@ -135,6 +143,15 @@ export interface UserDetailDrawerProps {
   onDeleteAccount: (target: GroupedUser) => void;
 }
 
+const DRAWER_EXIT_FALLBACK_MS = 320;
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function UserDetailDrawer({
   user,
   isSelf,
@@ -157,8 +174,20 @@ export function UserDetailDrawer({
 }: UserDetailDrawerProps) {
   const toast = useToast();
   const [mounted, setMounted] = useState(false);
+  const [renderedUser, setRenderedUser] = useState<GroupedUser | null>(user);
+  const [isEntered, setIsEntered] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [localPatch, setLocalPatch] = useState<Partial<GroupedUser> | null>(null);
+
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
+  const enterRaf1Ref = useRef<number | null>(null);
+  const enterRaf2Ref = useRef<number | null>(null);
+  const isClosingRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const snapshotRef = useRef({ isSelf, canAddUserRole });
 
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -174,6 +203,7 @@ export function UserDetailDrawer({
   const [editStaffId, setEditStaffId] = useState("");
 
   const open = Boolean(user);
+  const activeUserId = user?.userId ?? null;
   const canEdit = canEditProfile ?? isAdminUser;
   const canDelete = canDeleteAccount ?? isAdminUser;
   const canManageRolesFlag = canManageRolesProp ?? isAdminUser;
@@ -182,16 +212,127 @@ export function UserDetailDrawer({
     enabled: open && canEdit,
   });
 
-  useEffect(() => {
-    setMounted(true);
+  const cancelPendingFrames = useCallback(() => {
+    if (enterRaf1Ref.current !== null) {
+      window.cancelAnimationFrame(enterRaf1Ref.current);
+      enterRaf1Ref.current = null;
+    }
+    if (enterRaf2Ref.current !== null) {
+      window.cancelAnimationFrame(enterRaf2Ref.current);
+      enterRaf2Ref.current = null;
+    }
   }, []);
 
-  useEffect(() => {
+  const clearExitTimer = useCallback(() => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+  }, []);
+
+  const finishClose = useCallback(() => {
+    clearExitTimer();
+    cancelPendingFrames();
+
+    const returnFocusEl = previousFocusRef.current;
+    const shouldRestoreFocus =
+      returnFocusEl &&
+      returnFocusEl.isConnected &&
+      (!document.activeElement ||
+        document.activeElement === document.body ||
+        Boolean(panelRef.current?.contains(document.activeElement)));
+
+    isClosingRef.current = false;
+    setIsClosing(false);
+    setIsEntered(false);
+    setRenderedUser(null);
     setLocalPatch(null);
     setIsEditingProfile(false);
     setSavingProfile(false);
     setEditError(null);
-  }, [user?.userId]);
+
+    if (shouldRestoreFocus) {
+      returnFocusEl.focus({ preventScroll: true });
+    }
+    previousFocusRef.current = null;
+  }, [cancelPendingFrames, clearExitTimer]);
+
+  useEffect(() => {
+    setMounted(true);
+    return () => {
+      clearExitTimer();
+      cancelPendingFrames();
+    };
+  }, [cancelPendingFrames, clearExitTimer]);
+
+  useEffect(() => {
+    if (!user) return;
+    snapshotRef.current = { isSelf, canAddUserRole };
+    setRenderedUser(user);
+  }, [user, isSelf, canAddUserRole]);
+
+  useEffect(() => {
+    if (!mounted) return;
+
+    if (open) {
+      clearExitTimer();
+      cancelPendingFrames();
+      isClosingRef.current = false;
+      setIsClosing(false);
+
+      if (!wasOpenRef.current) {
+        const activeEl = document.activeElement;
+        if (
+          activeEl instanceof HTMLElement &&
+          !panelRef.current?.contains(activeEl)
+        ) {
+          previousFocusRef.current = activeEl;
+        }
+        wasOpenRef.current = true;
+        panelRef.current?.focus({ preventScroll: true });
+      }
+
+      if (prefersReducedMotion()) {
+        setIsEntered(true);
+      } else {
+        enterRaf1Ref.current = window.requestAnimationFrame(() => {
+          enterRaf1Ref.current = null;
+          enterRaf2Ref.current = window.requestAnimationFrame(() => {
+            enterRaf2Ref.current = null;
+            setIsEntered(true);
+          });
+        });
+      }
+      return;
+    }
+
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      cancelPendingFrames();
+      clearExitTimer();
+      isClosingRef.current = true;
+      setIsClosing(true);
+      setIsEntered(false);
+
+      if (prefersReducedMotion()) {
+        finishClose();
+      } else {
+        exitTimerRef.current = window.setTimeout(() => {
+          if (isClosingRef.current) {
+            finishClose();
+          }
+        }, DRAWER_EXIT_FALLBACK_MS);
+      }
+    }
+  }, [mounted, open, clearExitTimer, cancelPendingFrames, finishClose]);
+
+  useEffect(() => {
+    if (!activeUserId) return;
+    setLocalPatch(null);
+    setIsEditingProfile(false);
+    setSavingProfile(false);
+    setEditError(null);
+  }, [activeUserId]);
 
   useEffect(() => {
     if (!feedbackNotice || !onDismissFeedback) return;
@@ -278,7 +419,14 @@ export function UserDetailDrawer({
     { enabled: open }
   );
 
-  const displayUser = user && localPatch ? { ...user, ...localPatch } : user;
+  const activeUser = user ?? renderedUser;
+  const displayUser =
+    activeUser && localPatch ? { ...activeUser, ...localPatch } : activeUser;
+  const isShown = open && isEntered && !isClosing;
+  const effectiveIsSelf = user ? isSelf : snapshotRef.current.isSelf;
+  const effectiveCanAddUserRole = user
+    ? canAddUserRole
+    : snapshotRef.current.canAddUserRole;
 
   const departments = useMemo(
     () =>
@@ -326,7 +474,7 @@ export function UserDetailDrawer({
   const accountTypeLabel = formatAccountTypeLabel(displayUser.accountType);
   const designationLabel = formatDesignationLabel(displayUser.designation);
   const initials = getUserInitials(displayUser.fullName, displayUser.email);
-  const showFooterActions = (canAddUserRole && canManageRolesFlag) || canDelete;
+  const showFooterActions = (effectiveCanAddUserRole && canManageRolesFlag) || canDelete;
   const targetIsAdmin =
     displayUser.isSuperuser ||
     displayUser.baseRole === "admin" ||
@@ -336,7 +484,7 @@ export function UserDetailDrawer({
         r.scope_type === "global" &&
         (r.role_slug === "admin" || r.role_slug === "super_admin")
     );
-  const deleteBlockedReason = isSelf
+  const deleteBlockedReason = effectiveIsSelf
     ? "You cannot delete your own account"
     : displayUser.isSuperuser && !viewerIsSuperuser
       ? "Only a superuser can delete another superuser account"
@@ -483,20 +631,45 @@ export function UserDetailDrawer({
   const activeNotice = feedbackNotice;
   const yearOptions = YEAR_OPTIONS_BY_LEVEL[editProgramLevel || "UG"];
 
+  const handlePanelTransitionEnd = (e: TransitionEvent<HTMLDivElement>) => {
+    if (
+      e.target === e.currentTarget &&
+      e.propertyName === "transform" &&
+      isClosingRef.current
+    ) {
+      finishClose();
+    }
+  };
+
   return createPortal(
     <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !suspendClose && !savingProfile) {
-          onClose();
-        }
-      }}
-      className="fixed inset-0 z-[45] flex items-end md:items-stretch md:justify-end bg-slate-900/25 backdrop-blur-sm"
+      className={`fixed inset-0 z-[45] flex items-end md:items-stretch md:justify-end overflow-hidden ${
+        isClosing || !open ? "pointer-events-none" : ""
+      }`}
     >
       <div
+        aria-hidden="true"
+        onClick={() => {
+          if (!suspendClose && !savingProfile && !isClosing && open) {
+            onClose();
+          }
+        }}
+        className={`absolute inset-0 bg-slate-900/25 backdrop-blur-sm transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+          isShown ? "opacity-100" : "opacity-0"
+        }`}
+      />
+      <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={`Details for ${displayUser.fullName}`}
-        className="glass-modal w-full max-h-[90dvh] rounded-t-2xl border-t border-white/60 pb-[env(safe-area-inset-bottom)] md:pb-0 md:h-full md:max-h-none md:w-full md:max-w-md lg:max-w-[460px] md:rounded-none md:rounded-l-xl md:border-t-0 md:border-l flex flex-col overflow-hidden"
+        tabIndex={-1}
+        onTransitionEnd={handlePanelTransitionEnd}
+        className={`relative glass-modal w-full max-h-[90dvh] rounded-t-2xl border-t border-white/60 pb-[env(safe-area-inset-bottom)] md:pb-0 md:h-full md:max-h-none md:w-full md:max-w-md lg:max-w-[460px] md:rounded-none md:rounded-l-xl md:border-t-0 md:border-l flex flex-col overflow-hidden outline-none focus:outline-none will-change-transform transition-transform duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+          isShown
+            ? "translate-y-0 md:translate-x-0"
+            : "translate-y-full md:translate-y-0 md:translate-x-full"
+        }`}
       >
         {/* Mobile sheet handle */}
         <div className="md:hidden flex justify-center pt-2.5 pb-1 shrink-0">
@@ -524,7 +697,7 @@ export function UserDetailDrawer({
                 <h2 className="font-headline text-headline-md text-on-surface truncate">
                   {displayUser.fullName}
                 </h2>
-                {isSelf && (
+                {effectiveIsSelf && (
                   <span className="px-1.5 py-0.5 rounded-sm bg-surface-subtle border border-border-subtle text-[10px] font-label text-on-surface-secondary shrink-0">
                     (You)
                   </span>
@@ -1012,7 +1185,7 @@ export function UserDetailDrawer({
         {showFooterActions && (
           <div className="px-5 py-4 border-t border-border-subtle/80 bg-surface/65 shrink-0">
             <div className="flex flex-wrap items-center gap-2">
-              {canAddUserRole && canManageRolesFlag && (
+              {effectiveCanAddUserRole && canManageRolesFlag && (
                 <button
                   type="button"
                   onClick={() => onAddRole(displayUser)}

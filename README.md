@@ -1,6 +1,6 @@
 <div align="center">
 
-# Evento — Campus Event Management Platform
+# Passiffy — Campus Event Management Platform
 
 A mobile-first, desktop-friendly Progressive Web App for campus event discovery, QR ticketing, attendance tracking, automated certificates, and department OD letters.
 
@@ -25,13 +25,13 @@ A mobile-first, desktop-friendly Progressive Web App for campus event discovery,
 
 </div>
 
-> **Working Title Notice:** **Evento** is the temporary working title for the **WMO Arts and Science College** (Muttil, Wayanad) campus event management platform. All brand names, monograms, taglines, campus defaults, and theme tokens are centralized in [`frontend/src/config/brand.ts`](frontend/src/config/brand.ts) and `.env` (`APP_NAME`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_BRAND_MONOGRAM`, `NEXT_PUBLIC_PRIMARY_COLOR`) for effortless rebranding later.
+> **Branding Notice:** **Passiffy** is the campus event management platform for **WMO Arts and Science College**. All brand names, monograms, taglines, campus defaults, and theme tokens are centralized in [`frontend/src/config/brand.ts`](frontend/src/config/brand.ts) and `.env` (`APP_NAME`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_BRAND_MONOGRAM`, `NEXT_PUBLIC_PRIMARY_COLOR`) for effortless rebranding.
 
 ---
 
 ## Overview
 
-Evento unifies public event discovery, student registration, UPI payment verification, QR check-in, certificate generation, and department-wise OD letters into a single PWA built with **Next.js 15 (App Router)**, **Django 6.1 + Django Ninja**, **Supabase PostgreSQL & Storage**, **Vercel** (frontend), and **Render** (backend).
+Passiffy unifies public event discovery, student registration, UPI payment verification, QR check-in, certificate generation, and department-wise OD letters into a single PWA built with **Next.js 15 (App Router)**, **Django 6.1 + Django Ninja**, **Supabase PostgreSQL & Storage**, **Vercel** (frontend), and **Render** (backend).
 
 ---
 
@@ -373,5 +373,5 @@ npm run dev
 ---
 
 <div align="center">
-  <sub>Built for <strong>WMO Arts and Science College</strong>, Muttil, Wayanad.</sub>
+  <sub>Built for <strong>WMO Arts and Science College</strong>.</sub>
 </div>

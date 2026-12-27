@@ -222,7 +222,7 @@ export function BugReportForm() {
               Bug report received
             </h1>
             <p className="font-body text-body-md text-on-surface-secondary max-w-md">
-              Thanks for helping improve Evento. Our team has logged your report and will review it soon.
+              Thanks for helping improve Passiffy. Our team has logged your report and will review it soon.
             </p>
           </div>
 
@@ -493,7 +493,7 @@ export function BugReportForm() {
                 setFieldErrors((prev) => ({ ...prev, page_url: undefined }));
               }
             }}
-            placeholder="https://evento.example.com/tickets"
+            placeholder="https://passiffy.example.com/tickets"
             className={`w-full h-10 px-3.5 rounded-md glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted ${
               fieldErrors.page_url ? "border-status-danger focus:ring-status-danger" : ""
             }`}

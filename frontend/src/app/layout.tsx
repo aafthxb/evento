@@ -29,6 +29,12 @@ export const metadata: Metadata = {
     template: `%s — ${BRAND.name}`,
   },
   description: BRAND.copy.metaDescription,
+  openGraph: {
+    title: `${BRAND.name} — ${BRAND.tagline}`,
+    description: BRAND.copy.metaDescription,
+    siteName: BRAND.name,
+    type: "website",
+  },
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,

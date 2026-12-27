@@ -31,7 +31,7 @@ from core.services.ticketing import default_cert_config
 
 IST = ZoneInfo("Asia/Kolkata")
 LANDSCAPE_A4 = landscape(A4)  # 841.89 x 595.28 pt
-COLLEGE_TITLE = "WMO Arts and Science College, Muttil, Wayanad"
+COLLEGE_TITLE = "WMO Arts and Science College"
 
 
 def is_certificate_eligible(reg: Registration) -> tuple[bool, str]:
@@ -705,7 +705,7 @@ def _send_via_resend(
     pdf_bytes: bytes,
 ) -> None:
     api_key = (getattr(settings, "RESEND_API_KEY", "") or "").strip()
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "Evento <noreply@evento.local>")
+    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "Passiffy <noreply@evento.local>")
     payload = {
         "from": from_email,
         "to": [recipient],
@@ -725,7 +725,7 @@ def _send_via_resend(
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "Evento-Certs/1.0",
+            "User-Agent": "Passiffy-Certs/1.0",
         },
     )
     with urllib.request.urlopen(req, timeout=15) as resp:

@@ -158,7 +158,7 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
       <aside className="hidden md:flex w-[240px] h-screen shrink-0 sticky top-0 flex-col justify-between glass-sidebar border-r border-border-sidebar overflow-hidden">
         <div className="flex flex-col">
           {/* Top Brand Block */}
-          <div className="px-gutter-lg pt-gutter-xl pb-gutter-lg border-b border-slate-200/50">
+          <div className="px-gutter-lg py-5 flex items-center border-b border-slate-200/50">
             <BrandMark />
           </div>
 

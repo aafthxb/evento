@@ -9,27 +9,21 @@ interface BrandMarkProps {
 
 export function BrandMark({
   compact = false,
-  showLocation = true,
   href = "/",
 }: BrandMarkProps) {
   const content = (
     <span className="inline-flex items-center gap-2.5 min-w-0">
       <span
-        className="w-9 h-9 rounded-[9px] bg-primary text-on-primary font-headline font-bold text-[14px] tracking-tight flex items-center justify-center shrink-0 shadow-[0_4px_12px_rgba(29,78,216,0.28)]"
+        className="w-9 h-9 rounded-[9px] bg-slate-900 text-white border border-slate-700/60 font-headline font-bold text-[15px] tracking-tight flex items-center justify-center shrink-0 shadow-[0_4px_12px_rgba(15,23,42,0.18)]"
         aria-hidden="true"
       >
         {BRAND.monogram}
       </span>
       {!compact && (
-        <span className="flex flex-col min-w-0">
-          <span className="font-headline text-headline-md text-on-surface leading-tight truncate">
+        <span className="flex items-center min-w-0">
+          <span className="font-headline text-headline-md text-on-surface leading-none truncate">
             {BRAND.name}
           </span>
-          {showLocation && (
-            <span className="font-body text-body-sm text-on-surface-muted leading-tight truncate">
-              {BRAND.location}
-            </span>
-          )}
         </span>
       )}
     </span>

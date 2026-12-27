@@ -27,7 +27,7 @@ def _get_list(name: str, default: str = "") -> list[str]:
 
 
 # Brand & App Identity
-APP_NAME = os.getenv("APP_NAME", "Evento")
+APP_NAME = os.getenv("APP_NAME", "Passiffy")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 
 # Core Security

@@ -2302,7 +2302,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                     Add Walk-In Guest
                   </h2>
                   <p className="font-body text-[12px] text-on-surface-muted mt-0.5">
-                    Enter email first to auto-fill and link an existing Evento account.
+                    Enter email first to auto-fill and link an existing Passiffy account.
                   </p>
                 </div>
                 <button

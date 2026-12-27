@@ -533,14 +533,14 @@ export function AuditLogsPanel() {
           <>
             {/* Desktop Table */}
             <div className="hidden md:block overflow-x-auto [scrollbar-gutter:stable]">
-              <table className="w-full min-w-[820px] table-fixed text-left border-collapse">
+              <table className="w-full min-w-[920px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
-                    <th className="py-2.5 px-5 w-44">Timestamp</th>
-                    <th className="py-2.5 px-4 w-52">Actor</th>
-                    <th className="py-2.5 px-4 w-44">Action</th>
-                    <th className="py-2.5 px-4 w-64">Target</th>
-                    <th className="py-2.5 px-5">Details</th>
+                    <th className="py-2.5 pl-5 pr-4 min-w-[215px] whitespace-nowrap">Timestamp</th>
+                    <th className="py-2.5 px-4 min-w-[170px]">Actor</th>
+                    <th className="py-2.5 px-4 w-fit whitespace-nowrap">Action</th>
+                    <th className="py-2.5 px-4 min-w-[220px]">Target</th>
+                    <th className="py-2.5 pl-4 pr-5 min-w-[170px]">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-footer font-body text-body-sm">
@@ -548,20 +548,20 @@ export function AuditLogsPanel() {
                     const details = formatMetadataEntries(entry.metadata);
                     return (
                       <tr key={entry.id} className="align-top hover:bg-white/35 transition-colors">
-                        <td className="py-3 px-5 font-mono text-[11.5px] text-on-surface-secondary tabular-nums whitespace-nowrap">
+                        <td className="py-3 pl-5 pr-4 min-w-[215px] font-mono text-[11.5px] text-on-surface-secondary tabular-nums whitespace-nowrap">
                           {formatTimestamp(entry.created_at)}
                         </td>
                         <td className="py-3 px-4 min-w-0">
-                          <div className="font-medium text-on-surface truncate">
+                          <div className="font-medium text-on-surface break-words">
                             {entry.actor_name || "System"}
                           </div>
                           {entry.actor_email && (
-                            <div className="font-mono text-[11px] text-on-surface-muted truncate">
+                            <div className="font-mono text-[11px] text-on-surface-muted break-all">
                               {entry.actor_email}
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-4 w-px whitespace-nowrap">
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded-sm border font-mono text-[11px] font-medium whitespace-nowrap ${getActionBadgeClass(
                               entry.action
@@ -570,22 +570,22 @@ export function AuditLogsPanel() {
                             {entry.action}
                           </span>
                         </td>
-                        <td className="py-3 px-4 min-w-0">
-                          <div className="font-medium text-on-surface truncate">
+                        <td className="py-3 px-4 min-w-[220px]">
+                          <div className="font-medium text-on-surface break-words [overflow-wrap:anywhere]">
                             {entry.target_label || entry.target_id || "—"}
                           </div>
-                          <div className="font-mono text-[11px] text-on-surface-muted truncate">
+                          <div className="font-mono text-[11px] text-on-surface-muted break-all">
                             {entry.target_type}
                             {entry.target_id ? ` · ${entry.target_id.slice(0, 8)}` : ""}
                           </div>
                         </td>
-                        <td className="py-3 px-5">
+                        <td className="py-3 pl-4 pr-5">
                           {details.length > 0 ? (
                             <div className="flex flex-wrap gap-1.5">
                               {details.map((text, idx) => (
                                 <span
                                   key={idx}
-                                  className="px-2 py-0.5 rounded bg-surface-subtle/80 border border-border-subtle font-mono text-[11px] text-on-surface-secondary max-w-full truncate"
+                                  className="px-2 py-0.5 rounded bg-surface-subtle/80 border border-border-subtle font-mono text-[11px] text-on-surface-secondary max-w-full break-words [overflow-wrap:anywhere]"
                                 >
                                   {text}
                                 </span>
@@ -608,7 +608,7 @@ export function AuditLogsPanel() {
                 const details = formatMetadataEntries(entry.metadata);
                 return (
                   <article key={entry.id} className="p-4 flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-sm border font-mono text-[11px] font-medium ${getActionBadgeClass(
                           entry.action
@@ -616,14 +616,14 @@ export function AuditLogsPanel() {
                       >
                         {entry.action}
                       </span>
-                      <span className="font-mono text-[10.5px] text-on-surface-muted tabular-nums">
+                      <span className="font-mono text-[10.5px] text-on-surface-muted tabular-nums whitespace-nowrap shrink-0">
                         {formatTimestamp(entry.created_at)}
                       </span>
                     </div>
-                    <div className="font-medium text-body-sm text-on-surface break-words">
+                    <div className="font-medium text-body-sm text-on-surface break-words [overflow-wrap:anywhere]">
                       {entry.target_label || entry.target_id || entry.target_type}
                     </div>
-                    <div className="text-[12px] text-on-surface-secondary">
+                    <div className="text-[12px] text-on-surface-secondary break-words [overflow-wrap:anywhere]">
                       By <span className="font-medium">{entry.actor_name || "System"}</span>
                       {entry.actor_email ? ` (${entry.actor_email})` : ""}
                     </div>
@@ -632,7 +632,7 @@ export function AuditLogsPanel() {
                         {details.map((text, idx) => (
                           <span
                             key={idx}
-                            className="px-2 py-0.5 rounded bg-surface-subtle/80 border border-border-subtle font-mono text-[10.5px] text-on-surface-secondary max-w-full truncate"
+                            className="px-2 py-0.5 rounded bg-surface-subtle/80 border border-border-subtle font-mono text-[10.5px] text-on-surface-secondary max-w-full break-words [overflow-wrap:anywhere]"
                           >
                             {text}
                           </span>

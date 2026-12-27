@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Download, Share, X } from "lucide-react";
 
+import { BRAND } from "@/config/brand";
+
 const DISMISS_KEY = "evento_pwa_prompt_dismissed_at";
 const DISMISS_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -129,16 +131,16 @@ export function PwaInstallPrompt() {
 
   return (
     <aside
-      aria-label="Install Evento app"
+      aria-label="Install Passiffy app"
       className="fixed bottom-[88px] md:bottom-5 right-4 left-4 md:left-auto md:max-w-sm z-50 glass-panel rounded-md p-3.5 border border-border-strong flex items-start gap-3 shadow-lg"
     >
-      <span className="w-9 h-9 rounded bg-primary text-on-primary font-headline font-bold text-sm flex items-center justify-center shrink-0">
-        EV
+      <span className="w-9 h-9 rounded-[9px] bg-slate-900 text-white border border-slate-700/60 font-headline font-bold text-sm flex items-center justify-center shrink-0">
+        {BRAND.monogram}
       </span>
 
       <div className="flex-1 min-w-0">
         <div className="font-headline text-headline-sm text-on-surface leading-tight">
-          Install Evento
+          Install Passiffy
         </div>
         {deferredPrompt ? (
           <>

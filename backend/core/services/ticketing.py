@@ -46,7 +46,7 @@ def build_upi_deep_link(
 ) -> str:
     amt_str = f"{Decimal(str(amount)):.2f}"
     pa = quote(upi_id.strip(), safe="")
-    pn = quote((label or "Evento Organizer").strip(), safe="")
+    pn = quote((label or "Passiffy Organizer").strip(), safe="")
     tn = quote((note or "Event Registration").strip()[:60], safe="")
     return f"upi://pay?pa={pa}&pn={pn}&am={amt_str}&cu=INR&tn={tn}"
 
