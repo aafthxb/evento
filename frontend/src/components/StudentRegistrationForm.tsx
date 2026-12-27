@@ -3,7 +3,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, EyeOff } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { BrandMark } from "@/components/BrandMark";
@@ -203,9 +202,35 @@ export function StudentRegistrationForm() {
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-slate-500 hover:text-slate-800 focus:outline-none focus:text-primary transition-colors"
               >
                 {showPassword ? (
-                  <Eye className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M2.5 12C4.6 7.8 8 5.5 12 5.5C16 5.5 19.4 7.8 21.5 12C19.4 16.2 16 18.5 12 18.5C8 18.5 4.6 16.2 2.5 12Z" />
+                    <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+                  </svg>
                 ) : (
-                  <EyeOff className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M9.9 5.75C10.58 5.58 11.28 5.5 12 5.5C16 5.5 19.4 7.8 21.5 12C20.66 13.68 19.58 15.08 18.28 16.15" />
+                    <path d="M14.1 18.25C13.42 18.42 12.72 18.5 12 18.5C8 18.5 4.6 16.2 2.5 12C3.34 10.32 4.42 8.92 5.72 7.85" />
+                    <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+                    <path d="M3.5 3.5L20.5 20.5" />
+                  </svg>
                 )}
               </button>
             </div>
