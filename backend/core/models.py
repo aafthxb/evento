@@ -89,6 +89,21 @@ class NotificationKind(models.TextChoices):
     GENERAL = "general", "General"
 
 
+class BugReportCategory(models.TextChoices):
+    UI_LAYOUT = "ui_layout", "UI / Layout"
+    TICKETS_QR = "tickets_qr", "Tickets / QR"
+    PAYMENTS = "payments", "Payments"
+    PERMISSIONS = "permissions", "Permissions"
+    OTHER = "other", "Other"
+
+
+class BugReportStatus(models.TextChoices):
+    OPEN = "open", "Open"
+    IN_PROGRESS = "in_progress", "In Progress"
+    RESOLVED = "resolved", "Resolved"
+    CLOSED = "closed", "Closed"
+
+
 class ProfileManager(BaseUserManager):
     """Custom manager using email as the unique login identifier."""
 
@@ -785,3 +800,49 @@ class Notification(models.Model):
     def __str__(self) -> str:
         status_label = "read" if self.is_read else "unread"
         return f"{self.recipient.email}: {self.title} ({status_label})"
+
+
+class BugReport(models.Model):
+    """User- or guest-submitted bug report for platform issues."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    reporter = models.ForeignKey(
+        Profile,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="bug_reports",
+    )
+    reporter_email = models.EmailField(blank=True, default="")
+    category = models.CharField(
+        max_length=32,
+        choices=BugReportCategory.choices,
+        default=BugReportCategory.OTHER,
+        db_index=True,
+    )
+    title = models.CharField(max_length=160)
+    description = models.TextField()
+    page_url = models.CharField(max_length=500, blank=True, default="")
+    user_agent = models.CharField(max_length=500, blank=True, default="")
+    screenshot_url = models.URLField(max_length=500, null=True, blank=True)
+    status = models.CharField(
+        max_length=24,
+        choices=BugReportStatus.choices,
+        default=BugReportStatus.OPEN,
+        db_index=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "bug_reports"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["-created_at", "status"],
+                name="idx_bug_report_created_status",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"[{self.status}] {self.title}"

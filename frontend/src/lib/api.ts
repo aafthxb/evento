@@ -2159,3 +2159,145 @@ export const notificationsApi = {
     });
   },
 };
+
+export type BugReportCategory =
+  | "ui_layout"
+  | "tickets_qr"
+  | "payments"
+  | "permissions"
+  | "other";
+
+export type BugReportStatus = "open" | "in_progress" | "resolved" | "closed";
+
+export interface BugReportItem {
+  id: string;
+  reporter_id: string | null;
+  reporter_name: string | null;
+  reporter_email: string;
+  category: BugReportCategory;
+  title: string;
+  description: string;
+  page_url: string;
+  user_agent: string;
+  screenshot_url: string | null;
+  status: BugReportStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BugReportListResponse {
+  items: BugReportItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface BugReportCreateInput {
+  category: BugReportCategory;
+  title: string;
+  description: string;
+  reporter_email?: string;
+  page_url?: string;
+  user_agent?: string;
+  website?: string;
+  screenshot?: File | null;
+}
+
+export const bugReportsApi = {
+  async create(input: BugReportCreateInput): Promise<BugReportItem> {
+    if (input.screenshot) {
+      const check = validateImageFile(input.screenshot, "bug_screenshot");
+      if (!check.valid) {
+        throw new ApiError(check.error, 400);
+      }
+    }
+
+    const formData = new FormData();
+    formData.append("category", input.category);
+    formData.append("title", input.title);
+    formData.append("description", input.description);
+    if (input.reporter_email !== undefined) {
+      formData.append("reporter_email", input.reporter_email);
+    }
+    if (input.page_url !== undefined) {
+      formData.append("page_url", input.page_url);
+    }
+    if (input.user_agent !== undefined) {
+      formData.append("user_agent", input.user_agent);
+    }
+    formData.append("website", input.website ?? "");
+    if (input.screenshot) {
+      formData.append("screenshot", input.screenshot);
+    }
+
+    const headers = new Headers();
+    const token = getAccessToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+
+    const response = await fetch(`${API_BASE_URL}/bug-reports`, {
+      method: "POST",
+      headers,
+      body: formData,
+      cache: "no-store",
+    });
+
+    const text = await response.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = text;
+      }
+    }
+
+    if (!response.ok) {
+      throw new ApiError(
+        extractErrorMessage(parsed, `Request failed (${response.status})`),
+        response.status,
+        parsed
+      );
+    }
+
+    return parsed as BugReportItem;
+  },
+
+  async list(params?: {
+    page?: number;
+    pageSize?: number;
+    status?: string;
+    category?: string;
+    search?: string;
+  }): Promise<BugReportListResponse> {
+    const query = new URLSearchParams();
+    if (params?.page) query.set("page", String(params.page));
+    if (params?.pageSize) query.set("page_size", String(params.pageSize));
+    if (params?.status) query.set("status", params.status);
+    if (params?.category) query.set("category", params.category);
+    if (params?.search) query.set("search", params.search);
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return apiRequest<BugReportListResponse>(`/bug-reports${suffix}`, {
+      method: "GET",
+      auth: true,
+      cache: "no-store",
+    });
+  },
+
+  async updateStatus(
+    reportId: string,
+    status: BugReportStatus
+  ): Promise<BugReportItem> {
+    return apiRequest<BugReportItem>(
+      `/bug-reports/${encodeURIComponent(reportId)}`,
+      {
+        method: "PATCH",
+        body: { status },
+        auth: true,
+        cache: "no-store",
+      }
+    );
+  },
+};

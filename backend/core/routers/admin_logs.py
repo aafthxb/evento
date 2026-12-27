@@ -24,6 +24,8 @@ STANDARD_AUDIT_ACTIONS: tuple[str, ...] = (
     "account.bulk_import",
     "account.create",
     "account.delete",
+    "bug_report.create",
+    "bug_report.status_update",
     "collaborator.invite",
     "collaborator.remove",
     "community.create",

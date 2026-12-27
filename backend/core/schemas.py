@@ -1312,3 +1312,51 @@ class NotificationListOut(Schema):
 class NotificationReadAllOut(Schema):
     marked_count: int = 0
     unread_count: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Bug Reports
+# ---------------------------------------------------------------------------
+
+BugReportCategoryLiteral = Literal[
+    "ui_layout",
+    "tickets_qr",
+    "payments",
+    "permissions",
+    "other",
+]
+
+BugReportStatusLiteral = Literal[
+    "open",
+    "in_progress",
+    "resolved",
+    "closed",
+]
+
+
+class BugReportOut(Schema):
+    id: UUID
+    reporter_id: UUID | None = None
+    reporter_name: str | None = None
+    reporter_email: str = ""
+    category: BugReportCategoryLiteral
+    title: str
+    description: str
+    page_url: str = ""
+    user_agent: str = ""
+    screenshot_url: str | None = None
+    status: BugReportStatusLiteral
+    created_at: datetime
+    updated_at: datetime
+
+
+class BugReportListOut(Schema):
+    items: list[BugReportOut] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 25
+    total_pages: int = 1
+
+
+class BugReportStatusUpdateIn(Schema):
+    status: BugReportStatusLiteral

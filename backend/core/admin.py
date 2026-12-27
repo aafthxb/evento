@@ -4,6 +4,7 @@ from django.contrib.auth.admin import UserAdmin
 
 from core.models import (
     AuditLog,
+    BugReport,
     Community,
     Event,
     EventCollaborator,
@@ -126,3 +127,11 @@ class NotificationAdmin(admin.ModelAdmin):
     list_display = ("created_at", "recipient", "kind", "title", "is_read")
     list_filter = ("kind", "is_read")
     search_fields = ("recipient__email", "recipient__full_name", "title", "message")
+
+
+@admin.register(BugReport)
+class BugReportAdmin(admin.ModelAdmin):
+    list_display = ("title", "category", "status", "reporter", "reporter_email", "created_at")
+    list_filter = ("status", "category")
+    search_fields = ("title", "description", "reporter_email", "reporter__email")
+    readonly_fields = ("id", "created_at", "updated_at")

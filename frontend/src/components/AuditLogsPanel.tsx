@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
+  Bug,
   Download,
   RefreshCw,
   ScrollText,
@@ -13,24 +14,28 @@ import {
 
 import { AdminModal } from "@/components/AdminModal";
 import { useAuth } from "@/components/AuthProvider";
+import { BugReportsAdminPanel } from "@/components/BugReportsAdminPanel";
 import { MobileHeader } from "@/components/MobileHeader";
 import {
   AuditLogsSkeleton,
   AuditLogsTableSkeleton,
 } from "@/components/PageSkeletons";
 import { PaginationBar } from "@/components/PaginationBar";
+import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   adminLogsApi,
   ApiError,
   getAccessToken,
   type AuditLogEntry,
 } from "@/lib/api";
-import { canViewAuditLogs } from "@/lib/permissions";
+import { canViewAuditLogs, isAdmin } from "@/lib/permissions";
 
 const FALLBACK_AUDIT_ACTIONS: readonly string[] = [
   "account.bulk_import",
   "account.create",
   "account.delete",
+  "bug_report.create",
+  "bug_report.status_update",
   "collaborator.invite",
   "collaborator.remove",
   "community.create",
@@ -142,7 +147,9 @@ function formatMetadataEntries(meta: Record<string, unknown> | undefined): strin
 export function AuditLogsPanel() {
   const { user, authLoading } = useAuth();
   const hasAccess = canViewAuditLogs(user);
+  const userIsAdmin = isAdmin(user);
 
+  const [activeTab, setActiveTab] = useState<"audit" | "bugs">("audit");
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [availableActions, setAvailableActions] = useState<string[]>([
     ...FALLBACK_AUDIT_ACTIONS,
@@ -338,26 +345,64 @@ export function AuditLogsPanel() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={openExportModal}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-primary hover:border-primary transition-colors"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            <span>Export</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadLogs()}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface-secondary hover:text-primary hover:border-primary transition-colors disabled:opacity-60"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
-            <span>Refresh</span>
-          </button>
+          {activeTab === "audit" && (
+            <>
+              <button
+                type="button"
+                onClick={openExportModal}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-primary hover:border-primary transition-colors"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>Export</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadLogs()}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded glass-input font-label text-label-md text-on-surface-secondary hover:text-primary hover:border-primary transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
+                <span>Refresh</span>
+              </button>
+            </>
+          )}
         </div>
       </header>
 
+      {userIsAdmin && (
+        <div className="flex">
+          <SlidingTabs
+            ariaLabel="Logs section tabs"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              {
+                value: "audit",
+                label: (
+                  <>
+                    <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Audit Logs</span>
+                  </>
+                ),
+              },
+              {
+                value: "bugs",
+                label: (
+                  <>
+                    <Bug className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Bug Reports</span>
+                  </>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {userIsAdmin && activeTab === "bugs" ? (
+        <BugReportsAdminPanel />
+      ) : (
+        <>
       {/* Filter Toolbar */}
       <section
         aria-label="Filter audit logs"
@@ -712,6 +757,8 @@ export function AuditLogsPanel() {
           </div>
         </form>
       </AdminModal>
+        </>
+      )}
     </div>
   );
 }

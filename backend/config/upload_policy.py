@@ -28,6 +28,7 @@ MIME_TO_EXTENSION: dict[str, str] = {
 # Byte size caps (raw image bytes; decoded bytes for base64 data URIs)
 GENERAL_IMAGE_MAX_BYTES: int = 1 * 1024 * 1024  # 1 MB
 AVATAR_IMAGE_MAX_BYTES: int = 512 * 1024  # 512 KB
+BUG_REPORT_SCREENSHOT_MAX_BYTES: int = 5 * 1024 * 1024  # 5 MB
 
 # Pixel & URL safety limits
 MAX_IMAGE_DIMENSION_PX: int = 8192
@@ -38,3 +39,4 @@ MAX_IMAGE_URL_LENGTH: int = 500
 ALLOWED_IMAGE_FORMAT_LABEL: str = "JPEG, PNG, or WebP"
 GENERAL_IMAGE_MAX_LABEL: str = "1 MB"
 AVATAR_IMAGE_MAX_LABEL: str = "512 KB"
+BUG_REPORT_SCREENSHOT_MAX_LABEL: str = "5 MB"

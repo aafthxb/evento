@@ -9,6 +9,7 @@ from core.routers.accounts import router as accounts_router
 from core.routers.admin_logs import router as admin_logs_router
 from core.routers.attendance import router as attendance_router
 from core.routers.auth import router as auth_router
+from core.routers.bug_reports import router as bug_reports_router
 from core.routers.communities import router as communities_router
 from core.routers.events import router as events_router
 from core.routers.notifications import router as notifications_router
@@ -35,6 +36,7 @@ api.add_router("/communities", communities_router)
 api.add_router("/roles", roles_router)
 api.add_router("/events", events_router)
 api.add_router("/", notifications_router)
+api.add_router("/", bug_reports_router)
 api.add_router("/", registrations_router)
 api.add_router("/", attendance_router)
 api.add_router("/", reports_router)

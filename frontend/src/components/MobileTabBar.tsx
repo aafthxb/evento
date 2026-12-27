@@ -12,6 +12,7 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Bug,
   CalendarCheck,
   Compass,
   Home,
@@ -100,6 +101,9 @@ function getMobileRouteTitle(pathname: string): string {
   if (pathname === "/logs" || pathname.startsWith("/logs/")) {
     return "Audit Logs";
   }
+  if (pathname === "/report-bug" || pathname.startsWith("/report-bug/")) {
+    return "Report a Bug";
+  }
   if (pathname === "/communities" || pathname.startsWith("/communities/")) {
     return "Communities";
   }
@@ -127,6 +131,8 @@ export function MobileTopBar() {
   const title = getMobileRouteTitle(pathname);
   const onCommunitiesRoute =
     pathname === "/communities" || pathname.startsWith("/communities/");
+  const onReportBugRoute =
+    pathname === "/report-bug" || pathname.startsWith("/report-bug/");
   const showRolesAction = onCommunitiesRoute && canViewUserDirectory(user);
 
   return (
@@ -137,8 +143,8 @@ export function MobileTopBar() {
             {title}
           </h1>
         </div>
-        {showRolesAction && (
-          <div className="flex items-center justify-end gap-2 shrink-0 whitespace-nowrap">
+        <div className="flex items-center justify-end gap-2 shrink-0 whitespace-nowrap">
+          {showRolesAction && (
             <Link
               href="/roles"
               aria-label="Manage roles and access"
@@ -146,8 +152,18 @@ export function MobileTopBar() {
             >
               <Shield className="w-[18px] h-[18px]" aria-hidden="true" />
             </Link>
-          </div>
-        )}
+          )}
+          {!onReportBugRoute && (
+            <Link
+              href="/report-bug"
+              aria-label="Report a bug"
+              title="Report a bug"
+              className="glass-mobile-pill-btn w-9 h-9 rounded-full flex items-center justify-center text-on-surface-secondary hover:text-primary shrink-0 active:scale-95 transition-transform touch-manipulation"
+            >
+              <Bug className="w-[18px] h-[18px]" aria-hidden="true" />
+            </Link>
+          )}
+        </div>
       </div>
     </header>
   );

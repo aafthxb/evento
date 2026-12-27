@@ -3718,6 +3718,7 @@ class EventoBackendTests(TestCase):
         ):
             self.assertIn(expected, recorded_actions, f"Missing audit log for {expected}")
 
+
         # 3. Pagination & filtering via GET /api/admin/logs
         res_all = self.client.get(
             "/api/admin/logs?page=1&page_size=5",
@@ -9238,4 +9239,335 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             "certificate.send_batch",
         ):
             self.assertIn(expected, recorded_actions, f"Missing audit log for {expected}")
+
+
+class BugReportTests(TestCase):
+    """Tests for public/authenticated bug reporting and admin-only triage endpoints."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.client = Client()
+        seed_builtin_roles()
+        self.admin = Profile.objects.create_superuser(
+            email="bug.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Bug Admin",
+        )
+        self.student = Profile.objects.create_user(
+            email="bug.student@example.com",
+            password="StrongPassword123!",
+            full_name="Bug Student",
+            base_role=BaseRole.STUDENT,
+        )
+        self.teacher = Profile.objects.create_user(
+            email="bug.teacher@example.com",
+            password="StrongPassword123!",
+            full_name="Bug Teacher",
+            base_role=BaseRole.TEACHER,
+        )
+
+    def tearDown(self):
+        from django.core.cache import cache
+
+        cache.clear()
+
+    def _auth_header(self, email: str, password: str = "StrongPassword123!") -> dict[str, str]:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        token = res.json()["access"]
+        return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+    def _make_png_file(self, name: str = "shot.png", size_bytes: int | None = None):
+        from io import BytesIO
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", (10, 10), color=(29, 78, 216)).save(buf, format="PNG")
+        content = buf.getvalue()
+        if size_bytes is not None and len(content) < size_bytes:
+            content = content + b"\x00" * (size_bytes - len(content))
+        return SimpleUploadedFile(name, content, content_type="image/png")
+
+    def test_guest_submission_creates_report_and_audit_log(self):
+        from core.models import BugReport, BugReportCategory, BugReportStatus
+
+        res = self.client.post(
+            "/api/bug-reports",
+            data=json.dumps(
+                {
+                    "category": "ui_layout",
+                    "title": "Sidebar overlaps mobile view",
+                    "description": "When opening the site on a narrow screen the sidebar overlaps the cards.",
+                    "reporter_email": "guest@example.com",
+                    "page_url": "https://evento.local/tickets",
+                    "user_agent": "TestBrowser/1.0",
+                }
+            ),
+            content_type="application/json",
+            REMOTE_ADDR="10.0.0.1",
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        body = res.json()
+        self.assertIsNone(body["reporter_id"])
+        self.assertEqual(body["reporter_email"], "guest@example.com")
+        self.assertEqual(body["category"], BugReportCategory.UI_LAYOUT)
+        self.assertEqual(body["status"], BugReportStatus.OPEN)
+
+        report = BugReport.objects.get(id=body["id"])
+        self.assertIsNone(report.reporter_id)
+        self.assertEqual(report.page_url, "https://evento.local/tickets")
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="bug_report.create",
+                target_id=str(report.id),
+                actor__isnull=True,
+            ).exists()
+        )
+
+    def test_authenticated_submission_attaches_reporter(self):
+        from core.models import BugReport
+
+        headers = self._auth_header(self.student.email)
+        res = self.client.post(
+            "/api/bug-reports",
+            data=json.dumps(
+                {
+                    "category": "tickets_qr",
+                    "title": "QR pass not scanning",
+                    "description": "Scanner rejects a valid ticket QR code from the My Tickets screen.",
+                }
+            ),
+            content_type="application/json",
+            REMOTE_ADDR="10.0.0.2",
+            **headers,
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        body = res.json()
+        self.assertEqual(body["reporter_id"], str(self.student.id))
+        self.assertEqual(body["reporter_name"], self.student.full_name)
+        self.assertEqual(body["reporter_email"], self.student.email)
+
+        report = BugReport.objects.get(id=body["id"])
+        self.assertEqual(report.reporter_id, self.student.id)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="bug_report.create",
+                target_id=str(report.id),
+                actor_id=self.student.id,
+            ).exists()
+        )
+
+    def test_screenshot_upload_validation(self):
+        import tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(
+                MEDIA_ROOT=tmp_media,
+                SUPABASE_URL="",
+                SUPABASE_SERVICE_ROLE_KEY="",
+            ):
+                # Valid PNG upload
+                valid_png = self._make_png_file("bug.png")
+                ok_res = self.client.post(
+                    "/api/bug-reports",
+                    data={
+                        "category": "payments",
+                        "title": "Payment proof button clipped",
+                        "description": "Screenshot attached showing the clipped upload button on checkout.",
+                        "screenshot": valid_png,
+                    },
+                    REMOTE_ADDR="10.0.0.3",
+                )
+                self.assertEqual(ok_res.status_code, 201, ok_res.content)
+                self.assertTrue(ok_res.json()["screenshot_url"])
+
+                # Disallowed SVG disguised as upload
+                svg_file = SimpleUploadedFile(
+                    "bad.svg",
+                    b"<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+                    content_type="image/svg+xml",
+                )
+                bad_res = self.client.post(
+                    "/api/bug-reports",
+                    data={
+                        "category": "other",
+                        "title": "Bad attachment test",
+                        "description": "Attempting to upload an SVG file should fail validation.",
+                        "screenshot": svg_file,
+                    },
+                    REMOTE_ADDR="10.0.0.3",
+                )
+                self.assertEqual(bad_res.status_code, 400, bad_res.content)
+
+                # Oversized > 5 MB file
+                oversized = self._make_png_file("huge.png", size_bytes=5 * 1024 * 1024 + 10)
+                big_res = self.client.post(
+                    "/api/bug-reports",
+                    data={
+                        "category": "other",
+                        "title": "Oversized screenshot test",
+                        "description": "Attempting to upload a file over 5 MB should be rejected.",
+                        "screenshot": oversized,
+                    },
+                    REMOTE_ADDR="10.0.0.3",
+                )
+                self.assertEqual(big_res.status_code, 413, big_res.content)
+
+    def test_honeypot_rejection(self):
+        from core.models import BugReport
+
+        res = self.client.post(
+            "/api/bug-reports",
+            data=json.dumps(
+                {
+                    "category": "other",
+                    "title": "Spam submission",
+                    "description": "This spam bot filled in the hidden website field.",
+                    "website": "https://spam.example.com",
+                }
+            ),
+            content_type="application/json",
+            REMOTE_ADDR="10.0.0.4",
+        )
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertEqual(BugReport.objects.count(), 0)
+
+    def test_ip_rate_limiting(self):
+        payload = {
+            "category": "other",
+            "title": "Rate limit check",
+            "description": "Testing the IP-based rate limit on public bug report submissions.",
+        }
+        for i in range(5):
+            res = self.client.post(
+                "/api/bug-reports",
+                data=json.dumps({**payload, "title": f"Rate limit check {i}"}),
+                content_type="application/json",
+                REMOTE_ADDR="10.0.0.5",
+            )
+            self.assertEqual(res.status_code, 201, res.content)
+
+        # 6th from same IP is rejected
+        blocked = self.client.post(
+            "/api/bug-reports",
+            data=json.dumps({**payload, "title": "Rate limit blocked"}),
+            content_type="application/json",
+            REMOTE_ADDR="10.0.0.5",
+        )
+        self.assertEqual(blocked.status_code, 429, blocked.content)
+
+        # Different IP still succeeds
+        other_ip = self.client.post(
+            "/api/bug-reports",
+            data=json.dumps({**payload, "title": "Other IP allowed"}),
+            content_type="application/json",
+            REMOTE_ADDR="10.0.0.6",
+        )
+        self.assertEqual(other_ip.status_code, 201, other_ip.content)
+
+    def test_validation_errors(self):
+        cases = [
+            {"category": "other", "title": "Hi", "description": "Valid description here."},
+            {"category": "other", "title": "Valid title", "description": "Short"},
+            {"category": "invalid_cat", "title": "Valid title", "description": "Valid description here."},
+            {
+                "category": "other",
+                "title": "Valid title",
+                "description": "Valid description here.",
+                "reporter_email": "not-an-email",
+            },
+        ]
+        for idx, body in enumerate(cases):
+            res = self.client.post(
+                "/api/bug-reports",
+                data=json.dumps(body),
+                content_type="application/json",
+                REMOTE_ADDR=f"10.0.1.{idx}",
+            )
+            self.assertEqual(res.status_code, 400, f"Case {idx} failed: {res.status_code} {res.content}")
+
+    def test_admin_only_listing_and_status_updates(self):
+        create_res = self.client.post(
+            "/api/bug-reports",
+            data=json.dumps(
+                {
+                    "category": "permissions",
+                    "title": "Cannot view logs page",
+                    "description": "Seeing an unexpected error message when opening the logs page.",
+                }
+            ),
+            content_type="application/json",
+            REMOTE_ADDR="10.0.0.9",
+        )
+        self.assertEqual(create_res.status_code, 201, create_res.content)
+        report_id = create_res.json()["id"]
+
+        # Guest -> 401
+        self.assertEqual(self.client.get("/api/bug-reports").status_code, 401)
+        self.assertEqual(
+            self.client.patch(
+                f"/api/bug-reports/{report_id}",
+                data=json.dumps({"status": "in_progress"}),
+                content_type="application/json",
+            ).status_code,
+            401,
+        )
+
+        # Student -> 403
+        student_hdr = self._auth_header(self.student.email)
+        self.assertEqual(self.client.get("/api/bug-reports", **student_hdr).status_code, 403)
+        self.assertEqual(
+            self.client.patch(
+                f"/api/bug-reports/{report_id}",
+                data=json.dumps({"status": "in_progress"}),
+                content_type="application/json",
+                **student_hdr,
+            ).status_code,
+            403,
+        )
+
+        # Teacher -> 403
+        teacher_hdr = self._auth_header(self.teacher.email)
+        self.assertEqual(self.client.get("/api/bug-reports", **teacher_hdr).status_code, 403)
+        self.assertEqual(
+            self.client.patch(
+                f"/api/bug-reports/{report_id}",
+                data=json.dumps({"status": "in_progress"}),
+                content_type="application/json",
+                **teacher_hdr,
+            ).status_code,
+            403,
+        )
+
+        # Admin -> 200 list and status update
+        admin_hdr = self._auth_header(self.admin.email)
+        list_res = self.client.get("/api/bug-reports", **admin_hdr)
+        self.assertEqual(list_res.status_code, 200, list_res.content)
+        self.assertEqual(list_res.json()["total"], 1)
+
+        patch_res = self.client.patch(
+            f"/api/bug-reports/{report_id}",
+            data=json.dumps({"status": "resolved"}),
+            content_type="application/json",
+            **admin_hdr,
+        )
+        self.assertEqual(patch_res.status_code, 200, patch_res.content)
+        self.assertEqual(patch_res.json()["status"], "resolved")
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="bug_report.status_update",
+                target_id=report_id,
+                actor_id=self.admin.id,
+            ).exists()
+        )
+
 

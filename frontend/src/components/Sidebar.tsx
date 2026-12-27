@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type MouseEvent } from "react";
 import {
   Award,
+  Bug,
   CalendarCheck,
   ChevronsUpDown,
   Compass,
@@ -67,6 +68,12 @@ const AUDIT_LOGS_ADMIN_NAV_ITEM: NavItem = {
   href: "/logs",
   label: "Logs",
   icon: ScrollText,
+};
+
+const REPORT_BUG_NAV_ITEM: NavItem = {
+  href: "/report-bug",
+  label: "Report a Bug",
+  icon: Bug,
 };
 
 interface SidebarProps {
@@ -165,8 +172,12 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
           </nav>
         </div>
 
-        {/* Anchored Profile Footer */}
-        <div className="border-t border-border-sidebar p-3 mt-auto">
+        {/* Bottom Utility Link & Anchored Profile Footer */}
+        <div className="mt-auto">
+          <div className="px-gutter-md pb-2">
+            {renderNavItems([REPORT_BUG_NAV_ITEM])}
+          </div>
+          <div className="border-t border-border-sidebar p-3">
           {authLoading ? (
             <div
               aria-busy="true"
@@ -215,6 +226,7 @@ export function Sidebar({ user, authLoading = false }: SidebarProps) {
               <ChevronsUpDown className="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true" />
             </Link>
           )}
+          </div>
         </div>
       </aside>
     </>

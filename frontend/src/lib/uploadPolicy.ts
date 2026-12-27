@@ -23,19 +23,25 @@ export const IMAGE_UPLOAD_ACCEPT = "image/jpeg,image/png,image/webp";
 /** Byte caps (raw image bytes; decoded bytes for base64 data URIs). */
 export const GENERAL_IMAGE_MAX_BYTES = 1 * 1024 * 1024; // 1 MB
 export const AVATAR_IMAGE_MAX_BYTES = 512 * 1024; // 512 KB
+export const BUG_REPORT_SCREENSHOT_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export const ALLOWED_IMAGE_FORMAT_LABEL = "JPEG, PNG, or WebP";
 export const GENERAL_IMAGE_MAX_LABEL = "1 MB";
 export const AVATAR_IMAGE_MAX_LABEL = "512 KB";
+export const BUG_REPORT_SCREENSHOT_MAX_LABEL = "5 MB";
 
-export type ImageUploadKind = "general" | "avatar";
+export type ImageUploadKind = "general" | "avatar" | "bug_screenshot";
 
 export function getMaxImageBytes(kind: ImageUploadKind): number {
-  return kind === "avatar" ? AVATAR_IMAGE_MAX_BYTES : GENERAL_IMAGE_MAX_BYTES;
+  if (kind === "avatar") return AVATAR_IMAGE_MAX_BYTES;
+  if (kind === "bug_screenshot") return BUG_REPORT_SCREENSHOT_MAX_BYTES;
+  return GENERAL_IMAGE_MAX_BYTES;
 }
 
 export function getMaxImageLabel(kind: ImageUploadKind): string {
-  return kind === "avatar" ? AVATAR_IMAGE_MAX_LABEL : GENERAL_IMAGE_MAX_LABEL;
+  if (kind === "avatar") return AVATAR_IMAGE_MAX_LABEL;
+  if (kind === "bug_screenshot") return BUG_REPORT_SCREENSHOT_MAX_LABEL;
+  return GENERAL_IMAGE_MAX_LABEL;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -97,7 +103,12 @@ export function validateImageFile(
 
   const maxBytes = getMaxImageBytes(kind);
   if (file.size > maxBytes) {
-    const subject = kind === "avatar" ? "Profile photo" : "Image";
+    const subject =
+      kind === "avatar"
+        ? "Profile photo"
+        : kind === "bug_screenshot"
+          ? "Screenshot"
+          : "Image";
     return {
       valid: false,
       error: `${subject} must be ${getMaxImageLabel(kind)} or smaller (selected ${formatFileSize(file.size)}).`,
