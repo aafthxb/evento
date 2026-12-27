@@ -59,7 +59,7 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-const SPLASH_SKIP_SCRIPT = `(function(){try{if(sessionStorage.getItem("passiffy_splash_shown")||window.matchMedia("(prefers-reduced-motion: reduce)").matches){document.documentElement.classList.add("skip-splash")}}catch(e){document.documentElement.classList.add("skip-splash")}})();`;
+const SPLASH_SKIP_SCRIPT = `(function(){try{if(sessionStorage.getItem("passiffy_splash_shown")||window.matchMedia("(prefers-reduced-motion: reduce)").matches||window.matchMedia("(display-mode: standalone)").matches||navigator.standalone===true||window.matchMedia("(max-width: 767px)").matches){document.documentElement.classList.add("skip-splash")}}catch(e){document.documentElement.classList.add("skip-splash")}})();`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   const brandVars = {

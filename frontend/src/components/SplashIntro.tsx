@@ -19,6 +19,22 @@ export function SplashIntro() {
     const prefersReducedMotion = window.matchMedia?.(
       "(prefers-reduced-motion: reduce)"
     ).matches;
+    const isStandalonePwa =
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+    const isMobile = window.matchMedia?.("(max-width: 767px)").matches;
+
+    if (skipByClass || prefersReducedMotion || isStandalonePwa || isMobile) {
+      if (prefersReducedMotion) {
+        try {
+          window.sessionStorage.setItem(SESSION_KEY, "1");
+        } catch {
+          // Ignore storage errors (e.g. restricted browsing contexts).
+        }
+      }
+      setPhase("done");
+      return;
+    }
 
     let alreadyShown = false;
     try {
@@ -28,14 +44,7 @@ export function SplashIntro() {
       return;
     }
 
-    if (skipByClass || prefersReducedMotion || alreadyShown) {
-      try {
-        if (prefersReducedMotion && !alreadyShown) {
-          window.sessionStorage.setItem(SESSION_KEY, "1");
-        }
-      } catch {
-        // Ignore storage errors (e.g. restricted browsing contexts).
-      }
+    if (alreadyShown) {
       setPhase("done");
       return;
     }
