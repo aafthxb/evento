@@ -255,7 +255,7 @@ def export_audit_logs(
         body = json.dumps(payload, indent=2, ensure_ascii=False)
         response = HttpResponse(body, content_type="application/json; charset=utf-8")
         response["Content-Disposition"] = (
-            f'attachment; filename="evento-audit-logs-{range_slug}-{date_stamp}.json"'
+            f'attachment; filename="passiffy-audit-logs-{range_slug}-{date_stamp}.json"'
         )
         return response
 
@@ -291,6 +291,6 @@ def export_audit_logs(
 
     response = HttpResponse(buf.getvalue(), content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = (
-        f'attachment; filename="evento-audit-logs-{range_slug}-{date_stamp}.csv"'
+        f'attachment; filename="passiffy-audit-logs-{range_slug}-{date_stamp}.csv"'
     )
     return response

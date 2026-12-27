@@ -48,7 +48,7 @@ const serwist = new Serwist({
         request.mode === "navigate" &&
         (url.pathname === "/tickets" || url.pathname === "/certificates"),
       handler: new NetworkFirst({
-        cacheName: "evento-pages-offline",
+        cacheName: "passiffy-pages-offline",
         networkTimeoutSeconds: 4,
         plugins: [
           new ExpirationPlugin({
@@ -62,7 +62,7 @@ const serwist = new Serwist({
     {
       matcher: ({ url }) => url.pathname.startsWith("/icons/"),
       handler: new CacheFirst({
-        cacheName: "evento-icons",
+        cacheName: "passiffy-icons",
         plugins: [
           new ExpirationPlugin({
             maxEntries: 16,

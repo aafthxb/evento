@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { BRAND } from "@/config/brand";
 
 interface BrandMarkProps {
   compact?: boolean;
@@ -11,22 +10,20 @@ export function BrandMark({
   compact = false,
   href = "/",
 }: BrandMarkProps) {
-  const content = (
-    <span className="inline-flex items-center gap-2.5 min-w-0">
-      <span
-        className="w-9 h-9 rounded-[9px] bg-slate-900 text-white border border-slate-700/60 font-headline font-bold text-[15px] tracking-tight flex items-center justify-center shrink-0 shadow-[0_4px_12px_rgba(15,23,42,0.18)]"
-        aria-hidden="true"
-      >
-        {BRAND.monogram}
-      </span>
-      {!compact && (
-        <span className="flex items-center min-w-0">
-          <span className="font-headline text-headline-md text-on-surface leading-none truncate">
-            {BRAND.name}
-          </span>
-        </span>
-      )}
-    </span>
+  const content = compact ? (
+    <img
+      src="/icons/icon-192.png"
+      alt="Passiffy"
+      width={36}
+      height={36}
+      className="w-9 h-9 rounded-[9px] object-contain shrink-0"
+    />
+  ) : (
+    <img
+      src="/icons/passiffy-wordmark.png"
+      alt="Passiffy"
+      className="h-9 w-auto object-contain block shrink-0"
+    />
   );
 
   if (href) {

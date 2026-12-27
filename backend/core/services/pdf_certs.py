@@ -104,7 +104,7 @@ def load_media_bytes(url: str | None) -> tuple[bytes | None, str]:
 
     if raw.startswith("http://") or raw.startswith("https://"):
         try:
-            req = urllib.request.Request(raw, headers={"User-Agent": "Evento-PDF/1.0"})
+            req = urllib.request.Request(raw, headers={"User-Agent": "Passiffy-PDF/1.0"})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 return (resp.read(), ctype)
@@ -705,7 +705,7 @@ def _send_via_resend(
     pdf_bytes: bytes,
 ) -> None:
     api_key = (getattr(settings, "RESEND_API_KEY", "") or "").strip()
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "Passiffy <noreply@evento.local>")
+    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "Passiffy <noreply@passiffy.local>")
     payload = {
         "from": from_email,
         "to": [recipient],

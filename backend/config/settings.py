@@ -1,4 +1,4 @@
-"""Django settings for Evento backend (Django 6.1 + Django Ninja + Supabase PostgreSQL)."""
+"""Django settings for Passiffy backend (Django 6.1 + Django Ninja + Supabase PostgreSQL)."""
 from datetime import timedelta
 import os
 from pathlib import Path
@@ -33,7 +33,7 @@ FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 # Core Security
 SECRET_KEY = os.getenv(
     "DJANGO_SECRET_KEY",
-    "django-insecure-evento-dev-key-change-in-production",
+    "django-insecure-passiffy-dev-key-change-in-production",
 )
 DEBUG = _get_bool("DJANGO_DEBUG", default=True)
 ALLOWED_HOSTS = _get_list(
@@ -119,7 +119,7 @@ else:
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "evento-public-catalog",
+        "LOCATION": "passiffy-public-catalog",
         "TIMEOUT": 60,
     }
 }
@@ -208,14 +208,16 @@ ALLOWED_SIGNUP_DOMAINS = [d.lower().lstrip("@") for d in _get_list("ALLOWED_SIGN
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
-SUPABASE_PUBLIC_BUCKET = os.getenv("SUPABASE_PUBLIC_BUCKET", "evento-public")
-SUPABASE_PRIVATE_BUCKET = os.getenv("SUPABASE_PRIVATE_BUCKET", "evento-private")
+# Keep SUPABASE_PUBLIC_BUCKET / SUPABASE_PRIVATE_BUCKET explicitly set to evento-public /
+# evento-private in Render and local .env until a future bucket migration.
+SUPABASE_PUBLIC_BUCKET = os.getenv("SUPABASE_PUBLIC_BUCKET", "passiffy-public")
+SUPABASE_PRIVATE_BUCKET = os.getenv("SUPABASE_PRIVATE_BUCKET", "passiffy-private")
 SUPABASE_AVATAR_DB_FALLBACK = _get_bool("SUPABASE_AVATAR_DB_FALLBACK", default=True)
 
 # Email Delivery (PRD Section 29 Default: Resend free-tier placeholder + SMTP fallback)
 EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "resend").strip().lower()
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"{APP_NAME} <noreply@evento.local>")
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"{APP_NAME} <noreply@passiffy.local>")
 EMAIL_BACKEND = os.getenv(
     "DJANGO_EMAIL_BACKEND",
     "django.core.mail.backends.console.EmailBackend"

@@ -64,7 +64,7 @@ export type DataSyncEventInput = Omit<
 
 type DataSyncListener = (event: DataSyncPayload) => void;
 
-const BROADCAST_CHANNEL_NAME = "evento:data-sync";
+const BROADCAST_CHANNEL_NAME = "passiffy:data-sync";
 
 const listeners = new Map<DataSyncTopic, Set<DataSyncListener>>();
 const lastTopicTimestamps = new Map<DataSyncTopic, number>();

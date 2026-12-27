@@ -4,9 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Download, Share, X } from "lucide-react";
 
-import { BRAND } from "@/config/brand";
-
-const DISMISS_KEY = "evento_pwa_prompt_dismissed_at";
+const DISMISS_KEY = "passiffy_pwa_prompt_dismissed_at";
 const DISMISS_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface BeforeInstallPromptEvent extends Event {
@@ -134,9 +132,13 @@ export function PwaInstallPrompt() {
       aria-label="Install Passiffy app"
       className="fixed bottom-[88px] md:bottom-5 right-4 left-4 md:left-auto md:max-w-sm z-50 glass-panel rounded-md p-3.5 border border-border-strong flex items-start gap-3 shadow-lg"
     >
-      <span className="w-9 h-9 rounded-[9px] bg-slate-900 text-white border border-slate-700/60 font-headline font-bold text-sm flex items-center justify-center shrink-0">
-        {BRAND.monogram}
-      </span>
+      <img
+        src="/icons/icon-192.png"
+        alt="Passiffy"
+        width={36}
+        height={36}
+        className="w-9 h-9 rounded-[9px] object-contain shrink-0"
+      />
 
       <div className="flex-1 min-w-0">
         <div className="font-headline text-headline-sm text-on-surface leading-tight">

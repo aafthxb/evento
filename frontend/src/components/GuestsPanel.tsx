@@ -1206,7 +1206,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `evento-guests-${selectedEventObj?.slug || "all"}.csv`;
+    a.download = `passiffy-guests-${selectedEventObj?.slug || "all"}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     showToast("success", `Exported ${filteredGuests.length} guest records to CSV.`);

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: evento-backend
+    name: passiffy-backend
     runtime: python
     plan: free
     rootDir: backend

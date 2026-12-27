@@ -610,7 +610,7 @@ export function InsightsPanel({ event }: InsightsPanelProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `evento-insights-${dateRange}.csv`;
+    a.download = `passiffy-insights-${dateRange}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     setToastText("Insights summary report exported.");

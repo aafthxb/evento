@@ -211,7 +211,7 @@ def refresh_token(request, payload: TokenRefreshIn):
 def _send_password_reset_email(recipient: str, full_name: str, reset_url: str) -> None:
     """Send password reset link via Resend API when configured, else Django send_mail."""
     app_name = getattr(settings, "APP_NAME", "Passiffy")
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", f"{app_name} <noreply@evento.local>")
+    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", f"{app_name} <noreply@passiffy.local>")
     subject = f"[{app_name}] Reset your password"
     body = (
         f"Hi {full_name or 'there'},\n\n"

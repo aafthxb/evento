@@ -1,4 +1,4 @@
-"""Pydantic v2 / Django Ninja schemas for Evento."""
+"""Pydantic v2 / Django Ninja schemas for Passiffy."""
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal

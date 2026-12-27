@@ -1,4 +1,4 @@
-"""Root URL configuration for Evento (Django Admin + Django Ninja API)."""
+"""Root URL configuration for Passiffy (Django Admin + Django Ninja API)."""
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin

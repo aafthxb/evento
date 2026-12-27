@@ -185,10 +185,12 @@ def _upload_to_supabase(
     supabase_url = (getattr(settings, "SUPABASE_URL", "") or "").rstrip("/")
     service_key = (getattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "") or "").strip()
     anon_key = (getattr(settings, "SUPABASE_ANON_KEY", "") or "").strip()
+    # Honors SUPABASE_PRIVATE_BUCKET / SUPABASE_PUBLIC_BUCKET env vars first; keep
+    # evento-private / evento-public explicitly set in Render and local .env until migrated.
     bucket = (
-        getattr(settings, "SUPABASE_PRIVATE_BUCKET", "evento-private")
+        getattr(settings, "SUPABASE_PRIVATE_BUCKET", "passiffy-private")
         if private
-        else getattr(settings, "SUPABASE_PUBLIC_BUCKET", "evento-public")
+        else getattr(settings, "SUPABASE_PUBLIC_BUCKET", "passiffy-public")
     )
     upload_url = f"{supabase_url}/storage/v1/object/{bucket}/{object_path}"
     req = urllib.request.Request(

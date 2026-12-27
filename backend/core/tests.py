@@ -38,7 +38,7 @@ from core.models import (
 from core.services.bootstrap import seed_builtin_roles, seed_starter_communities
 
 
-class EventoBackendTests(TestCase):
+class PassiffyBackendTests(TestCase):
     def setUp(self):
         self.client = Client()
         seed_builtin_roles()
@@ -126,7 +126,7 @@ class EventoBackendTests(TestCase):
 
         bad_pg = Profile(
             full_name="Invalid PG",
-            email="bad.pg@evento.test",
+            email="bad.pg@passiffy.test",
             program_level=ProgramLevel.PG,
             department=self.bca,
             year_of_study=3,
@@ -4254,7 +4254,7 @@ class ImageUploadPolicyTests(TestCase):
             self.assertTrue(signup_res.json()["user"]["avatar_url"].startswith("data:image/jpeg;base64,"))
 
         # 4. When Supabase storage IS configured, both multipart and data-URI save the returned URL
-        fake_url = "https://proj.supabase.co/storage/v1/object/public/evento-public/avatars/test.png"
+        fake_url = "https://proj.supabase.co/storage/v1/object/public/passiffy-public/avatars/test.png"
         with (
             override_settings(
                 SUPABASE_URL="https://proj.supabase.co",
@@ -4503,7 +4503,7 @@ class ImageUploadPolicyTests(TestCase):
 
         def make_http_error(code: int, body: dict):
             return urllib.error.HTTPError(
-                url="https://proj.supabase.co/storage/v1/object/evento-public/avatars/test.webp",
+                url="https://proj.supabase.co/storage/v1/object/passiffy-public/avatars/test.webp",
                 code=code,
                 msg="Error",
                 hdrs=None,
@@ -4513,7 +4513,7 @@ class ImageUploadPolicyTests(TestCase):
         base_settings = dict(
             SUPABASE_URL="https://proj.supabase.co",
             SUPABASE_SERVICE_ROLE_KEY=secret_key,
-            SUPABASE_PUBLIC_BUCKET="evento-public",
+            SUPABASE_PUBLIC_BUCKET="passiffy-public",
         )
 
         # 1. Fallback disabled + DEBUG=True on 400 InvalidMimeType (image/webp) logs sanitized error and raises hint
@@ -4535,12 +4535,12 @@ class ImageUploadPolicyTests(TestCase):
             self.assertEqual(ctx.exception.status_code, 502)
             self.assertEqual(ctx.exception.http_status, 400)
             self.assertIn("image/webp", ctx.exception.message)
-            self.assertIn("evento-public", ctx.exception.message)
+            self.assertIn("passiffy-public", ctx.exception.message)
             self.assertNotIn(secret_key, ctx.exception.message)
             self.assertNotIn(fake_jwt, ctx.exception.message)
             joined_logs = "\n".join(logs.output)
             self.assertIn("status=400", joined_logs)
-            self.assertIn("bucket=evento-public", joined_logs)
+            self.assertIn("bucket=passiffy-public", joined_logs)
             self.assertIn("object_key=avatars/", joined_logs)
             self.assertIn("image/webp", joined_logs)
             self.assertNotIn(secret_key, joined_logs)
@@ -4559,7 +4559,7 @@ class ImageUploadPolicyTests(TestCase):
                 persist_profile_avatar(user_id=self.student.id, validated=validated_webp, filename="me.webp")
             self.assertEqual(ctx.exception.status_code, 502)
             self.assertIn("404", ctx.exception.message)
-            self.assertIn("evento-public", ctx.exception.message)
+            self.assertIn("passiffy-public", ctx.exception.message)
 
         # 3. Fallback enabled on 400/404 bucket misconfig persists validated data URI and logs warning
         stu_hdr = {"HTTP_AUTHORIZATION": f"Bearer {self.student_token}"}
@@ -9306,7 +9306,7 @@ class BugReportTests(TestCase):
                     "title": "Sidebar overlaps mobile view",
                     "description": "When opening the site on a narrow screen the sidebar overlaps the cards.",
                     "reporter_email": "guest@example.com",
-                    "page_url": "https://evento.local/tickets",
+                    "page_url": "https://passiffy.local/tickets",
                     "user_agent": "TestBrowser/1.0",
                 }
             ),
@@ -9322,7 +9322,7 @@ class BugReportTests(TestCase):
 
         report = BugReport.objects.get(id=body["id"])
         self.assertIsNone(report.reporter_id)
-        self.assertEqual(report.page_url, "https://evento.local/tickets")
+        self.assertEqual(report.page_url, "https://passiffy.local/tickets")
         self.assertTrue(
             AuditLog.objects.filter(
                 action="bug_report.create",

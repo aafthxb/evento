@@ -1,4 +1,4 @@
-"""Lightweight activity audit logging helper for Evento."""
+"""Lightweight activity audit logging helper for Passiffy."""
 import logging
 from typing import Any
 

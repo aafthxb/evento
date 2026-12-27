@@ -1,4 +1,4 @@
-"""WSGI config for the Evento Django backend."""
+"""WSGI config for the Passiffy Django backend."""
 import os
 
 from django.core.wsgi import get_wsgi_application

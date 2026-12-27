@@ -51,7 +51,15 @@ interface RecentCheckInItem extends AttendanceScanResponse {
 const SCAN_COOLDOWN_MS = 2000;
 const FLASH_DURATION_MS = 650;
 const MAX_RECENT_SCANS = 8;
-const MUTE_STORAGE_KEY = "evento:qr-scanner-muted";
+const MUTE_STORAGE_KEY = "passiffy:qr-scanner-muted";
+
+type ScanSoundKind = "success" | "duplicate" | "error";
+
+const SCAN_SOUND_URLS: Record<ScanSoundKind, string> = {
+  success: "/sounds/scan-success.mp3",
+  duplicate: "/sounds/scan-duplicate.mp3",
+  error: "/sounds/scan-error.mp3",
+};
 
 function formatTime(iso: string | null): string {
   if (!iso) return "—";
@@ -102,47 +110,19 @@ function triggerHaptic(tone: FeedbackTone): void {
   }
 }
 
-function scheduleTone(
-  ctx: AudioContext,
-  options: {
-    freq: number;
-    endFreq?: number;
-    startOffset?: number;
-    duration: number;
-    type?: OscillatorType;
-    volume?: number;
-  }
-): void {
-  const start = ctx.currentTime + (options.startOffset ?? 0);
-  const stop = start + options.duration;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = options.type ?? "sine";
-  osc.frequency.setValueAtTime(options.freq, start);
-  if (options.endFreq && options.endFreq !== options.freq) {
-    osc.frequency.exponentialRampToValueAtTime(options.endFreq, stop);
-  }
-  const peak = options.volume ?? 0.16;
-  gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.linearRampToValueAtTime(peak, start + 0.01);
-  gain.gain.exponentialRampToValueAtTime(0.0001, stop);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(start);
-  osc.stop(stop + 0.02);
-}
-
 export function QRScannerPanel({
   event,
   onEventUpdated,
   readOnly = false,
 }: QRScannerPanelProps) {
-  const scannerRegionId = `evento-qr-reader-${event.id}`;
+  const scannerRegionId = `passiffy-qr-reader-${event.id}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scannerRef = useRef<any>(null);
   const lastScanRef = useRef<{ token: string; at: number }>({ token: "", at: 0 });
   const busyScanRef = useRef(false);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioMapRef = useRef<Partial<Record<ScanSoundKind, HTMLAudioElement>>>({});
+  const audioUnlockedRef = useRef(false);
+  const audioPlaySeqRef = useRef(0);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [roster, setRoster] = useState<AttendanceRosterResponse | null>(null);
@@ -186,84 +166,93 @@ export function QRScannerPanel({
     soundMutedRef.current = soundMuted;
   }, [soundMuted]);
 
-  const getOrCreateAudioContext = useCallback((): AudioContext | null => {
-    if (typeof window === "undefined") return null;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
-      try {
-        audioCtxRef.current = new AudioCtx();
-      } catch {
-        return null;
-      }
-    }
-    return audioCtxRef.current;
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof Audio === "undefined") return;
+    const map: Partial<Record<ScanSoundKind, HTMLAudioElement>> = {};
+    (Object.keys(SCAN_SOUND_URLS) as ScanSoundKind[]).forEach((kind) => {
+      const audio = new Audio(SCAN_SOUND_URLS[kind]);
+      audio.preload = "auto";
+      audio.load();
+      map[kind] = audio;
+    });
+    audioMapRef.current = map;
+    audioUnlockedRef.current = false;
+
+    return () => {
+      (Object.values(map) as HTMLAudioElement[]).forEach((audio) => {
+        audio.pause();
+        audio.currentTime = 0;
+      });
+      audioMapRef.current = {};
+      audioUnlockedRef.current = false;
+    };
   }, []);
 
   const unlockAudio = useCallback(() => {
-    const ctx = getOrCreateAudioContext();
-    if (!ctx) return;
-    if (ctx.state === "suspended") {
-      ctx.resume().catch(() => undefined);
-    }
-  }, [getOrCreateAudioContext]);
+    if (audioUnlockedRef.current) return;
+    const sounds = Object.values(audioMapRef.current) as HTMLAudioElement[];
+    if (sounds.length === 0) return;
 
-  const playScanSound = useCallback(
-    (tone: FeedbackTone) => {
-      if (soundMutedRef.current) return;
-      const ctx = getOrCreateAudioContext();
-      if (!ctx) return;
-      const emit = () => {
-        try {
-          if (tone === "success") {
-            // Crisp high single beep (~1040 Hz, ~120 ms)
-            scheduleTone(ctx, {
-              freq: 1040,
-              duration: 0.12,
-              type: "triangle",
-              volume: 0.18,
+    audioUnlockedRef.current = true;
+    const unlockSeq = audioPlaySeqRef.current;
+
+    sounds.forEach((audio) => {
+      try {
+        audio.muted = true;
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.then === "function") {
+          playPromise
+            .then(() => {
+              if (audioPlaySeqRef.current === unlockSeq) {
+                audio.pause();
+                audio.currentTime = 0;
+                audio.muted = false;
+              }
+            })
+            .catch(() => {
+              if (audioPlaySeqRef.current === unlockSeq) {
+                audio.muted = false;
+              }
+              audioUnlockedRef.current = false;
             });
-          } else if (tone === "warning") {
-            // Double low tone (~370 Hz)
-            scheduleTone(ctx, {
-              freq: 370,
-              startOffset: 0,
-              duration: 0.085,
-              type: "triangle",
-              volume: 0.18,
-            });
-            scheduleTone(ctx, {
-              freq: 370,
-              startOffset: 0.14,
-              duration: 0.095,
-              type: "triangle",
-              volume: 0.18,
-            });
-          } else {
-            // Short lower descending buzz
-            scheduleTone(ctx, {
-              freq: 310,
-              endFreq: 165,
-              duration: 0.22,
-              type: "sawtooth",
-              volume: 0.1,
-            });
-          }
-        } catch {
-          // ignore Web Audio errors
+        } else {
+          audio.pause();
+          audio.currentTime = 0;
+          audio.muted = false;
         }
-      };
-      if (ctx.state === "suspended") {
-        ctx.resume().then(emit).catch(() => undefined);
-      } else {
-        emit();
+      } catch {
+        audio.muted = false;
+        audioUnlockedRef.current = false;
       }
-    },
-    [getOrCreateAudioContext]
-  );
+    });
+  }, []);
+
+  const playScanSound = useCallback((kind: ScanSoundKind) => {
+    if (soundMutedRef.current) return;
+    const target = audioMapRef.current[kind];
+    if (!target) return;
+
+    audioPlaySeqRef.current += 1;
+    (Object.values(audioMapRef.current) as HTMLAudioElement[]).forEach((audio) => {
+      if (audio !== target && !audio.paused) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+    });
+
+    try {
+      target.muted = false;
+      target.currentTime = 0;
+      const playPromise = target.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {
+          // ignore autoplay/playback errors gracefully
+        });
+      }
+    } catch {
+      // ignore playback errors gracefully
+    }
+  }, []);
 
   const triggerScanFlash = useCallback((tone: FeedbackTone) => {
     if (flashTimerRef.current) {
@@ -368,7 +357,7 @@ export function QRScannerPanel({
             .join(" · "),
         });
 
-        playScanSound(tone);
+        playScanSound(isDuplicate ? "duplicate" : "success");
         triggerHaptic(tone);
         triggerScanFlash(tone);
 
@@ -427,9 +416,6 @@ export function QRScannerPanel({
       stopCamera();
       if (flashTimerRef.current) {
         clearTimeout(flashTimerRef.current);
-      }
-      if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
-        audioCtxRef.current.close().catch(() => undefined);
       }
     };
   }, [stopCamera]);

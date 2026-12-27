@@ -1,4 +1,4 @@
-"""PRD Section 19 database models for Evento."""
+"""PRD Section 19 database models for Passiffy."""
 import uuid
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
@@ -731,7 +731,7 @@ class EventReport(models.Model):
 
 
 class AuditLog(models.Model):
-    """Admin-only activity audit trail for mutating actions across Evento."""
+    """Admin-only activity audit trail for mutating actions across Passiffy."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor = models.ForeignKey(

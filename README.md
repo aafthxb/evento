@@ -84,7 +84,7 @@ Passiffy unifies public event discovery, student registration, UPI payment verif
 <summary><strong>Project Structure</strong> (click to expand)</summary>
 
 ```text
-evento/
+passiffy/
 ├── .env.example
 ├── README.md
 ├── render.yaml                         # Render web service (Gunicorn gthread + migrations)

@@ -1038,7 +1038,7 @@ export function RolesManager() {
     const yyyy = now.getFullYear();
     const mm = String(now.getMonth() + 1).padStart(2, "0");
     const dd = String(now.getDate()).padStart(2, "0");
-    const filename = `evento-users-${yyyy}-${mm}-${dd}.csv`;
+    const filename = `passiffy-users-${yyyy}-${mm}-${dd}.csv`;
     const blob = new Blob(["\uFEFF" + csv], {
       type: "text/csv;charset=utf-8;",
     });

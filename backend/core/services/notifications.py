@@ -1,4 +1,4 @@
-"""Lightweight in-app notification creation helpers for Evento."""
+"""Lightweight in-app notification creation helpers for Passiffy."""
 import logging
 
 from core.models import Event, Notification, NotificationKind, Profile

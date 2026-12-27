@@ -462,7 +462,7 @@ export function AccountProvisioningPanel() {
   const handleDownloadSampleCsv = () => {
     const csv = formatCsvString(CSV_SAMPLE_HEADERS, sampleRows);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    triggerBlobDownload(blob, "evento-accounts-sample.csv");
+    triggerBlobDownload(blob, "passiffy-accounts-sample.csv");
   };
 
   const handleCsvFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -555,7 +555,7 @@ export function AccountProvisioningPanel() {
     ]);
     const csv = formatCsvString(headers, rows);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    triggerBlobDownload(blob, "evento-bulk-import-report.csv");
+    triggerBlobDownload(blob, "passiffy-bulk-import-report.csv");
   };
 
   return (

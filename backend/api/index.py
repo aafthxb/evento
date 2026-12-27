@@ -1,4 +1,4 @@
-"""Vercel Python serverless WSGI entrypoint for the Evento Django backend."""
+"""Vercel Python serverless WSGI entrypoint for the Passiffy Django backend."""
 import os
 from pathlib import Path
 import sys

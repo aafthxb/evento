@@ -2038,7 +2038,7 @@ export const adminLogsApi = {
     const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
     triggerBlobDownload(
       blob,
-      `evento-audit-logs-${normalizedRange}-${dateStamp}.${params.format}`
+      `passiffy-audit-logs-${normalizedRange}-${dateStamp}.${params.format}`
     );
   },
 };
