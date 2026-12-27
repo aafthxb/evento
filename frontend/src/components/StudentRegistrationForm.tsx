@@ -7,7 +7,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { BrandMark } from "@/components/BrandMark";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { BRAND } from "@/config/brand";
 import { ApiError, authApi } from "@/lib/api";
 import { getEmailError, normalizeEmail } from "@/lib/validation";
 
@@ -19,9 +18,9 @@ export function AuthCardSkeleton() {
         aria-label="Loading sign in page"
         className="w-full max-w-md mx-auto glass-panel rounded-md p-6 sm:p-8 flex flex-col gap-6"
       >
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-8 w-36" />
-          <Skeleton className="h-7 w-56 max-w-full mt-1" />
+        <div className="flex flex-col items-center gap-2">
+          <Skeleton className="h-11 w-40" />
+          <Skeleton className="h-7 w-28 max-w-full mt-1" />
           <Skeleton className="h-4 w-72 max-w-full" />
         </div>
         <div className="flex flex-col gap-4">
@@ -110,13 +109,13 @@ export function StudentRegistrationForm() {
     <main className="min-h-screen w-full flex flex-col items-center justify-center px-4 sm:px-6 py-10">
       <section className="w-full max-w-md mx-auto glass-panel rounded-md p-6 sm:p-8 flex flex-col gap-6 overflow-hidden">
         {/* Header */}
-        <header className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <BrandMark showLocation={false} />
+        <header className="flex flex-col items-center text-center gap-2">
+          <div className="flex items-center justify-center">
+            <BrandMark showLocation={false} imgClassName="h-11" />
           </div>
-          <div className="flex flex-col gap-1.5 animate-fade-in-up">
+          <div className="flex flex-col items-center gap-1.5 animate-fade-in-up">
             <h1 className="font-headline text-headline-lg text-on-surface mt-1">
-              Sign in to {BRAND.name}
+              Sign in
             </h1>
             <p className="font-body text-body-md text-on-surface-muted">
               Access your QR passes, certificates, and event roles.

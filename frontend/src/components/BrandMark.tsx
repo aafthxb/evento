@@ -4,11 +4,13 @@ interface BrandMarkProps {
   compact?: boolean;
   showLocation?: boolean;
   href?: string;
+  imgClassName?: string;
 }
 
 export function BrandMark({
   compact = false,
   href = "/",
+  imgClassName,
 }: BrandMarkProps) {
   const content = compact ? (
     <img
@@ -16,13 +18,13 @@ export function BrandMark({
       alt="Passiffy"
       width={36}
       height={36}
-      className="w-9 h-9 rounded-[9px] object-contain shrink-0"
+      className={`rounded-[9px] object-contain shrink-0 ${imgClassName ?? "w-9 h-9"}`}
     />
   ) : (
     <img
       src="/icons/passiffy-wordmark.png"
       alt="Passiffy"
-      className="h-9 w-auto object-contain block shrink-0"
+      className={`w-auto object-contain block shrink-0 ${imgClassName ?? "h-9"}`}
     />
   );
 
