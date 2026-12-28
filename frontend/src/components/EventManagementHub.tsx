@@ -16,6 +16,7 @@ import {
   Eye,
   Loader2,
   MapPin,
+  QrCode,
   Share2,
   User,
   XCircle,
@@ -855,6 +856,16 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             </div>
 
             <div className="flex flex-wrap items-stretch gap-2.5 w-full md:w-auto">
+              {(event.can_scan || event.can_edit || event.can_view_manage) && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("scanner")}
+                  className="md:hidden btn-glass-primary flex-1 inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl font-label text-[13px] font-semibold whitespace-nowrap"
+                >
+                  <QrCode className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Open QR Scanner</span>
+                </button>
+              )}
               {event.can_edit && (event.status === "draft" || event.status === "rejected") && (
                 <button
                   type="button"

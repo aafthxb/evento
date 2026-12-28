@@ -437,26 +437,30 @@ export function QRScannerPanel({
           Boolean(
             errData?.already_scanned ||
               errData?.outcome === "already_attended" ||
-              errData?.outcome === "already_scanned_session"
+              errData?.outcome === "already_scanned_session" ||
+              /\b(already|just)\s+(scanned|checked[\s-]in|marked\s+attended|completed)\b/i.test(
+                err.message
+              )
           );
 
         if (isDuplicateConflict) {
           const recordedAt = errData
             ? getScanRecordedAt(errData as AttendanceScanResponse)
             : new Date().toISOString();
+          const metaParts = errData
+            ? [
+                errData.student_academic_label,
+                errData.student_academic_label || errData.qr_token
+                  ? errData.ticket_name || "General Entry"
+                  : errData.ticket_name,
+                errData.qr_token,
+              ].filter(Boolean)
+            : [];
           showFeedback({
             tone: "warning",
             title: "Already Scanned",
             detail: err.message,
-            meta: errData
-              ? [
-                  errData.student_academic_label,
-                  errData.ticket_name || "General Entry",
-                  errData.qr_token,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : undefined,
+            meta: metaParts.length > 0 ? metaParts.join(" · ") : undefined,
             timeLabel: formatTime(recordedAt),
           });
           playScanSound("duplicate");
@@ -679,10 +683,10 @@ export function QRScannerPanel({
         </div>
       </div>
 
-      {/* Controls: Scan Mode / Session Selector, Tier Filter */}
-      <section className="glass-panel rounded-md p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          {isDual ? (
+      {/* Controls: Session Selector Bar (Dual Session only) */}
+      {isDual && (
+        <section className="glass-panel rounded-md p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             <SlidingTabs
               role="group"
               ariaLabel="Active scan session"
@@ -700,42 +704,38 @@ export function QRScannerPanel({
                 },
               ]}
             />
-          ) : (
-            <span className="px-2.5 py-1 rounded bg-primary-container text-primary font-label text-label-sm font-medium whitespace-nowrap">
-              Single Scan
-            </span>
-          )}
-        </div>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {tickets.length > 0 && (
-            <label className="inline-flex items-center gap-1.5 font-label text-label-sm text-on-surface-secondary">
-              <Filter className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-              <select
-                value={ticketFilter}
-                onChange={(e) => setTicketFilter(e.target.value)}
-                aria-label="Filter scanner by ticket tier"
-                className="h-9 px-2.5 rounded glass-input font-label text-label-sm text-on-surface"
-              >
-                <option value="">All ticket tiers</option>
-                {tickets.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <button
-            type="button"
-            onClick={loadRoster}
-            className="btn-glass-secondary h-10 md:h-9 px-3 rounded-xl md:rounded inline-flex items-center gap-1.5 font-label text-label-sm font-semibold"
-          >
-            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Refresh</span>
-          </button>
-        </div>
-      </section>
+          <div className="flex flex-wrap items-center gap-2">
+            {tickets.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 font-label text-label-sm text-on-surface-secondary">
+                <Filter className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                <select
+                  value={ticketFilter}
+                  onChange={(e) => setTicketFilter(e.target.value)}
+                  aria-label="Filter scanner by ticket tier"
+                  className="h-9 px-2.5 rounded glass-input font-label text-label-sm text-on-surface"
+                >
+                  <option value="">All ticket tiers</option>
+                  {tickets.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={loadRoster}
+              className="btn-glass-secondary h-10 md:h-9 px-3 rounded-xl md:rounded inline-flex items-center gap-1.5 font-label text-label-sm font-semibold"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Scanner + Feedback Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -743,14 +743,30 @@ export function QRScannerPanel({
           className="lg:col-span-6 glass-panel rounded-md p-5 flex flex-col gap-4"
           onPointerDown={unlockAudio}
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <QrCode className="w-5 h-5 text-primary" aria-hidden="true" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <QrCode className="w-5 h-5 text-primary shrink-0" aria-hidden="true" />
               <h2 className="font-headline text-headline-sm text-on-surface">
                 Camera QR Scanner
               </h2>
+              {!isDual && (
+                <span className="px-2 py-0.5 rounded bg-primary-container text-primary font-label text-[11px] font-semibold whitespace-nowrap shrink-0">
+                  Single Scan
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {!isDual && (
+                <button
+                  type="button"
+                  onClick={loadRoster}
+                  aria-label="Refresh attendance roster"
+                  title="Refresh attendance roster"
+                  className="btn-glass-secondary h-10 w-10 md:h-[38px] md:w-[38px] rounded-xl md:rounded inline-flex items-center justify-center shrink-0"
+                >
+                  <RefreshCw className="w-4 h-4 text-on-surface-secondary" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={toggleMute}
@@ -788,6 +804,25 @@ export function QRScannerPanel({
                 ))}
             </div>
           </div>
+
+          {!isDual && tickets.length > 0 && (
+            <label className="inline-flex items-center gap-1.5 font-label text-label-sm text-on-surface-secondary self-start">
+              <Filter className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
+              <select
+                value={ticketFilter}
+                onChange={(e) => setTicketFilter(e.target.value)}
+                aria-label="Filter scanner by ticket tier"
+                className="h-9 px-2.5 rounded glass-input font-label text-label-sm text-on-surface"
+              >
+                <option value="">All ticket tiers</option>
+                {tickets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <div
             className={`relative rounded-md overflow-hidden border-2 bg-slate-950/90 min-h-[250px] flex items-center justify-center transition-all duration-200 ${
