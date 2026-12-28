@@ -27,6 +27,7 @@ import {
   type BugReportCategory,
   type BugReportItem,
 } from "@/lib/api";
+import { safeExternalUrl } from "@/lib/htmlSanitize";
 import {
   ALLOWED_IMAGE_FORMAT_LABEL,
   BUG_REPORT_SCREENSHOT_MAX_LABEL,
@@ -145,10 +146,10 @@ export function BugReportForm() {
     }
 
     if (trimmedUrl) {
-      if (trimmedUrl.toLowerCase().startsWith("javascript:")) {
-        errors.page_url = "Enter a valid page URL.";
-      } else if (trimmedUrl.length > 500) {
+      if (trimmedUrl.length > 500) {
         errors.page_url = "Page URL must be 500 characters or fewer.";
+      } else if (!safeExternalUrl(trimmedUrl, { allowRelative: true })) {
+        errors.page_url = "Enter a valid http(s) URL or relative path starting with /.";
       }
     }
 

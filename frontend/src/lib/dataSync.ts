@@ -91,7 +91,11 @@ function invalidateCachesForTopic(topic: DataSyncTopic): void {
       invalidateMemoryCache("/certificates/me");
       break;
     case "roles":
+      invalidateMemoryCache("/events/managed");
+      invalidateMemoryCache("/events/eligible-communities");
+      break;
     case "notifications":
+      invalidateMemoryCache("/notifications");
       break;
   }
 }

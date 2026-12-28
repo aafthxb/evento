@@ -7,8 +7,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from ninja import File, Router, UploadedFile
 from ninja.errors import HttpError
-from ninja_jwt.authentication import JWTAuth
-
+from config.auth import PassiffyJWTAuth
 from config.permissions import (
     has_event_permission,
     has_permission,
@@ -54,7 +53,7 @@ def _can_access_od_or_report(user: Profile, event: Event, perm: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/events/{event_id}/od-letters/preview", response=OdLettersPreviewOut, auth=JWTAuth())
+@router.get("/events/{event_id}/od-letters/preview", response=OdLettersPreviewOut, auth=PassiffyJWTAuth())
 def preview_od_letters(request, event_id: UUID, department: str | None = None):
     user: Profile = request.auth
     event = get_object_or_404(Event.objects.select_related("community", "created_by"), id=event_id)
@@ -99,7 +98,7 @@ def preview_od_letters(request, event_id: UUID, department: str | None = None):
     )
 
 
-@router.get("/events/{event_id}/od-letters/pdf", auth=JWTAuth())
+@router.get("/events/{event_id}/od-letters/pdf", auth=PassiffyJWTAuth())
 def download_od_letters_pdf(request, event_id: UUID, department: str | None = None):
     user: Profile = request.auth
     event = get_object_or_404(Event.objects.select_related("community", "created_by"), id=event_id)
@@ -123,7 +122,7 @@ def download_od_letters_pdf(request, event_id: UUID, department: str | None = No
 # ---------------------------------------------------------------------------
 
 
-@router.get("/events/{event_id}/report", response=EventReportDetailOut, auth=JWTAuth())
+@router.get("/events/{event_id}/report", response=EventReportDetailOut, auth=PassiffyJWTAuth())
 def get_event_report(request, event_id: UUID):
     user: Profile = request.auth
     event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
@@ -133,21 +132,21 @@ def get_event_report(request, event_id: UUID):
     ):
         raise HttpError(403, "Missing permission to view event report.")
 
-    report = EventReport.objects.filter(event_id=event.id).first()
+    report = EventReport.objects.prefetch_related("photos").filter(event_id=event.id).first()
     breakdown = compute_attendance_breakdown(event)
 
     return EventReportDetailOut(
         id=report.id if report else None,
         event_id=event.id,
         answers_json=report.answers_json if report else {},
-        photo_urls=report.photo_urls if report else [],
+        photo_urls=report.get_photo_urls_list() if report else [],
         generated_pdf_url=report.generated_pdf_url if report else None,
         updated_at=report.updated_at if report else None,
         attendance_breakdown=AttendanceBreakdownOut(**breakdown),
     )
 
 
-@router.put("/events/{event_id}/report", response=EventReportDetailOut, auth=JWTAuth())
+@router.put("/events/{event_id}/report", response=EventReportDetailOut, auth=PassiffyJWTAuth())
 @require_event_permission("report.create", event_kwarg="event_id")
 def upsert_event_report(request, event_id: UUID, payload: EventReportUpsertIn):
     user: Profile = request.auth
@@ -166,10 +165,10 @@ def upsert_event_report(request, event_id: UUID, payload: EventReportUpsertIn):
         event=event,
         defaults={
             "answers_json": payload.answers_json or {},
-            "photo_urls": cleaned_photos,
             "created_by": user,
         },
     )
+    report.sync_photo_urls(cleaned_photos)
     log_activity(
         actor=user,
         action="report.upsert",
@@ -184,14 +183,14 @@ def upsert_event_report(request, event_id: UUID, payload: EventReportUpsertIn):
         id=report.id,
         event_id=event.id,
         answers_json=report.answers_json or {},
-        photo_urls=report.photo_urls or [],
+        photo_urls=report.get_photo_urls_list(),
         generated_pdf_url=report.generated_pdf_url,
         updated_at=report.updated_at,
         attendance_breakdown=AttendanceBreakdownOut(**breakdown),
     )
 
 
-@router.post("/events/{event_id}/report/upload-photo", response=UploadResultOut, auth=JWTAuth())
+@router.post("/events/{event_id}/report/upload-photo", response=UploadResultOut, auth=PassiffyJWTAuth())
 @require_event_permission("report.create", event_kwarg="event_id")
 def upload_report_photo(request, event_id: UUID, file: UploadedFile = File(...)):
     event = get_object_or_404(Event, id=event_id)
@@ -213,7 +212,7 @@ def upload_report_photo(request, event_id: UUID, file: UploadedFile = File(...))
     return UploadResultOut(url=url, storage_backend=backend)
 
 
-@router.get("/events/{event_id}/report/pdf", auth=JWTAuth())
+@router.get("/events/{event_id}/report/pdf", auth=PassiffyJWTAuth())
 def download_event_report_pdf(request, event_id: UUID):
     user: Profile = request.auth
     event = get_object_or_404(
@@ -223,7 +222,7 @@ def download_event_report_pdf(request, event_id: UUID):
     if not _can_access_od_or_report(user, event, "report.create"):
         raise HttpError(403, "Missing permission to export event report PDF.")
 
-    report = EventReport.objects.filter(event_id=event.id).first()
+    report = EventReport.objects.prefetch_related("photos").filter(event_id=event.id).first()
     breakdown = compute_attendance_breakdown(event)
     pdf_bytes = generate_event_report_pdf(event, report, breakdown)
 

@@ -57,6 +57,16 @@ export default function TicketsPage() {
   );
   const [signedOut, setSignedOut] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [isMobile, setIsMobile] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -326,12 +336,14 @@ export default function TicketsPage() {
                             <>
                               <div className="bg-white/95 rounded-[18px] border border-slate-200/80 p-3.5 flex items-center gap-3.5 shadow-sm">
                                 <div className="p-1 bg-white rounded-lg shrink-0">
-                                  <QRCodeSVG
-                                    id={`qr-svg-mobile-${reg.id}`}
-                                    value={reg.qr_token}
-                                    size={92}
-                                    level="M"
-                                  />
+                                  {isMobile && (
+                                    <QRCodeSVG
+                                      id={`qr-svg-mobile-${reg.id}`}
+                                      value={reg.qr_token}
+                                      size={92}
+                                      level="M"
+                                    />
+                                  )}
                                 </div>
                                 <div className="min-w-0 flex flex-col gap-1">
                                   <span className="text-[10.5px] font-medium text-on-surface-muted uppercase tracking-wider">
@@ -481,12 +493,14 @@ export default function TicketsPage() {
 
                           {reg.qr_token && (
                             <div className="p-2 bg-white border border-border-subtle rounded shrink-0">
-                              <QRCodeSVG
-                                id={`qr-svg-desktop-${reg.id}`}
-                                value={reg.qr_token}
-                                size={88}
-                                level="M"
-                              />
+                              {!isMobile && (
+                                <QRCodeSVG
+                                  id={`qr-svg-desktop-${reg.id}`}
+                                  value={reg.qr_token}
+                                  size={88}
+                                  level="M"
+                                />
+                              )}
                             </div>
                           )}
                         </div>

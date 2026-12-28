@@ -5,6 +5,7 @@ import secrets
 from typing import Any
 from uuid import UUID
 
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError, Q
@@ -560,7 +561,6 @@ def provision_single_account(
                 staff_id=resolved_staff_id,
                 program_level=resolved_program_level,
                 department=dept_obj,
-                department_name=dept_name,
                 year_of_study=resolved_year,
                 roll_number=resolved_roll_number,
                 base_role=assigned_base_role,
@@ -593,6 +593,8 @@ def provision_single_account(
             else:
                 user.avatar_url = avatar_url
 
+            if not generated_password:
+                validate_password(final_password, user=user)
             user.set_password(final_password)
             user.full_clean(exclude=["password"])
             user.save()
@@ -608,7 +610,7 @@ def provision_single_account(
                     user=user,
                     role=extra_role,
                     scope_type=extra_scope_type,
-                    scope_id=extra_scope_id,
+                    scope_community_id=extra_scope_id,
                 )
 
             linked_count = EventCollaborator.objects.filter(
@@ -658,12 +660,6 @@ def delete_user_account(
             reassigned_events = Event.objects.filter(created_by=target).update(
                 created_by=actor
             )
-            for comm in Community.objects.exclude(lead_user_ids=[]):
-                leads = comm.lead_user_ids or []
-                filtered = [uid for uid in leads if str(uid) != deleted_id]
-                if len(filtered) != len(leads):
-                    comm.lead_user_ids = filtered
-                    comm.save(update_fields=["lead_user_ids", "updated_at"])
             target.delete()
     except (ProtectedError, IntegrityError):
         raise AccountProvisionError(
@@ -701,6 +697,14 @@ def update_user_profile(
     if not has_permission(actor, "accounts.edit"):
         raise AccountProvisionError(
             403, "Missing required permission: accounts.edit"
+        )
+    if target.is_superuser and not actor.is_superuser:
+        raise AccountProvisionError(
+            403, "Only a superuser can edit another superuser account."
+        )
+    if is_admin(target) and not is_admin(actor):
+        raise AccountProvisionError(
+            403, "Only an Admin can edit another Admin account."
         )
 
     tracked_fields = (
@@ -753,16 +757,13 @@ def update_user_profile(
         raw_dept_id = data.get("department_id")
         raw_dept_name = _clean_str(data.get("department")) or None
         if raw_dept_id is not None:
-            dept_obj, dept_name = resolve_department(department_id=raw_dept_id)
+            dept_obj, _ = resolve_department(department_id=raw_dept_id)
             target.department = dept_obj
-            target.department_name = dept_name
         elif raw_dept_name:
-            dept_obj, dept_name = resolve_department(department_name=raw_dept_name)
+            dept_obj, _ = resolve_department(department_name=raw_dept_name)
             target.department = dept_obj
-            target.department_name = dept_name
         else:
             target.department = None
-            target.department_name = ""
 
     effective_account_type = target.account_type
     if effective_account_type == AccountType.STAFF:

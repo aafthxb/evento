@@ -106,6 +106,58 @@ function fmt(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(2);
 }
 
+function safeCssNumber(value: number, fallback = 0, min = -10000, max = 10000): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, num));
+}
+
+function safeCssColor(value: string | undefined, fallback: string): string {
+  const trimmed = String(value || "").trim();
+  if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) return trimmed;
+  if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^[a-zA-Z]{3,20}$/.test(trimmed)) return trimmed;
+  return fallback;
+}
+
+function safeCssFontWeight(value: string | number | undefined, fallback = "400"): string {
+  const trimmed = String(value ?? "").trim().toLowerCase();
+  if (/^(100|200|300|400|500|600|700|800|900|normal|bold|bolder|lighter)$/.test(trimmed)) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+function safeCssAlign(value: string | undefined): "left" | "center" | "right" {
+  if (value === "center" || value === "right") return value;
+  return "left";
+}
+
+function safeCssFontStyle(value: string | undefined): "normal" | "italic" {
+  return value === "italic" ? "italic" : "normal";
+}
+
+function safeCssLetterSpacing(value: string | undefined): string {
+  const trimmed = String(value || "normal").trim();
+  if (/^(normal|-?\d+(?:\.\d+)?(?:px|em|rem))$/.test(trimmed)) return trimmed;
+  return "normal";
+}
+
+function safeCssFontFamily(value: string | undefined): string {
+  return String(value || "Plus Jakarta Sans").replace(/[^a-zA-Z0-9 _-]/g, "").trim() || "Plus Jakarta Sans";
+}
+
+function safeImgSrc(url: string | null | undefined): string {
+  if (!url) return "";
+  const trimmed = url.trim();
+  if (/^(https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif);base64,|blob:|\/(?!\/|\\))/i.test(trimmed)) {
+    return escapeHtml(trimmed);
+  }
+  return "";
+}
+
 function buildTicketCollegiateSvg(
   w: number,
   h: number,
@@ -813,12 +865,15 @@ export function buildSamplePrintDocumentHtml({
   qrSvgMarkup,
   brandName,
 }: SamplePrintDocumentOptions): string {
-  const { width, height, preset } = config;
-  const hasImageBg = Boolean(bgUrl && !isPdfBg);
+  const width = safeCssNumber(config.width, 640, 100, 4000);
+  const height = safeCssNumber(config.height, 400, 100, 4000);
+  const preset = config.preset;
+  const safeBgSrc = safeImgSrc(bgUrl);
+  const hasImageBg = Boolean(safeBgSrc && !isPdfBg);
   const showOverlay = Boolean(config.showPresetOverlay);
 
   const artworkLayer = hasImageBg
-    ? `<img src="${escapeHtml(bgUrl!)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;" />${
+    ? `<img src="${safeBgSrc}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;" />${
         showOverlay
           ? `<div style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;">${buildPresetArtworkSvg(
               {
@@ -847,21 +902,24 @@ export function buildSamplePrintDocumentHtml({
     ? ""
     : getPresetChromeLabels(kind, preset, width, height, brandName)
         .map((label) => {
+          const align = safeCssAlign(label.align);
           const transform =
-            label.align === "center"
+            align === "center"
               ? "translateX(-50%)"
-              : label.align === "right"
+              : align === "right"
                 ? "translateX(-100%)"
                 : "none";
-          return `<div style="position:absolute;left:${label.x}px;top:${label.y}px;transform:${transform};font-family:'${escapeHtml(
+          return `<div style="position:absolute;left:${safeCssNumber(label.x)}px;top:${safeCssNumber(label.y)}px;transform:${transform};font-family:'${safeCssFontFamily(
             label.fontFamily
-          )}',sans-serif;font-size:${label.fontSize}px;font-weight:${
-            label.fontWeight
-          };font-style:${label.fontStyle || "normal"};color:${
-            label.color
-          };text-align:${label.align};letter-spacing:${
-            label.letterSpacing || "normal"
-          };white-space:nowrap;line-height:1.2;pointer-events:none;">${escapeHtml(
+          )}',sans-serif;font-size:${safeCssNumber(label.fontSize, 12, 6, 160)}px;font-weight:${safeCssFontWeight(
+            label.fontWeight,
+            "600"
+          )};font-style:${safeCssFontStyle(label.fontStyle)};color:${safeCssColor(
+            label.color,
+            "#0F172A"
+          )};text-align:${align};letter-spacing:${safeCssLetterSpacing(
+            label.letterSpacing
+          )};white-space:nowrap;line-height:1.2;pointer-events:none;">${escapeHtml(
             label.text
           )}</div>`;
         })
@@ -876,12 +934,15 @@ export function buildSamplePrintDocumentHtml({
         f.placeholder ??
         f.label;
       if ((f.key === "roll_number" || f.key === "register_no") && !String(val || "").trim()) return "";
+      const align = safeCssAlign(f.align);
       const transform =
-        f.align === "center"
+        align === "center"
           ? "translateX(-50%)"
-          : f.align === "right"
+          : align === "right"
             ? "translateX(-100%)"
             : "none";
+      const fx = safeCssNumber(f.x);
+      const fy = safeCssNumber(f.y);
       const qrBoxSize = Math.round(
         typeof f.qrSize === "number" && Number.isFinite(f.qrSize)
           ? Math.max(48, Math.min(240, f.qrSize))
@@ -897,15 +958,15 @@ export function buildSamplePrintDocumentHtml({
         const innerQr = qrSvgMarkup
           ? `<div style="width:${qrBoxSize}px;height:${qrBoxSize}px;display:flex;align-items:center;justify-content:center;">${qrSvgMarkup}</div>`
           : `<div style="width:${qrBoxSize}px;height:${qrBoxSize}px;display:flex;align-items:center;justify-content:center;font-size:11px;font-family:monospace;color:#0F172A;">[QR PASS]</div>`;
-        return `<div style="position:absolute;left:${f.x}px;top:${f.y}px;transform:${transform};padding:8px;background:#FFFFFF;border:1px solid ${qrBorder};border-radius:6px;box-shadow:0 2px 8px rgba(15,23,42,0.06);box-sizing:content-box;">${innerQr}</div>`;
+        return `<div style="position:absolute;left:${fx}px;top:${fy}px;transform:${transform};padding:8px;background:#FFFFFF;border:1px solid ${qrBorder};border-radius:6px;box-shadow:0 2px 8px rgba(15,23,42,0.06);box-sizing:content-box;">${innerQr}</div>`;
       }
-      return `<div style="position:absolute;left:${f.x}px;top:${f.y}px;transform:${transform};font-family:'${escapeHtml(
+      return `<div style="position:absolute;left:${fx}px;top:${fy}px;transform:${transform};font-family:'${safeCssFontFamily(
         f.fontFamily
-      )}',sans-serif;font-size:${f.fontSize}px;font-weight:${
+      )}',sans-serif;font-size:${safeCssNumber(f.fontSize, 14, 6, 160)}px;font-weight:${safeCssFontWeight(
         f.fontWeight
-      };color:${f.color};text-align:${
-        f.align
-      };white-space:nowrap;padding:2px 8px;">${escapeHtml(val)}</div>`;
+      )};color:${safeCssColor(f.color, "#0F172A")};text-align:${align};white-space:nowrap;padding:2px 8px;">${escapeHtml(
+        String(val ?? "")
+      )}</div>`;
     })
     .join("");
 

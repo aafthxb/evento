@@ -9,6 +9,7 @@ from django.test import Client, TestCase
 from django.utils import timezone
 
 from config.permissions import (
+    ALL_PERMISSIONS,
     has_event_permission,
     has_permission,
 )
@@ -40,6 +41,9 @@ from core.services.bootstrap import seed_builtin_roles, seed_starter_communities
 
 class PassiffyBackendTests(TestCase):
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
@@ -70,7 +74,7 @@ class PassiffyBackendTests(TestCase):
             user=self.hod_bca,
             role=hod_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.bca.id,
+            scope_community_id=self.bca.id,
         )
 
         self.teacher = Profile.objects.create_user(
@@ -171,9 +175,9 @@ class PassiffyBackendTests(TestCase):
         report = EventReport.objects.create(
             event=self.event_bca,
             answers_json={"objectives": "Hands-on coding"},
-            photo_urls=["https://example.com/p1.jpg"],
             created_by=self.teacher,
         )
+        report.sync_photo_urls(["https://example.com/p1.jpg"])
         self.assertEqual(report.event_id, self.event_bca.id)
 
     def test_strict_event_collaborator_scoping_and_custom_role(self):
@@ -201,8 +205,8 @@ class PassiffyBackendTests(TestCase):
             name="Finance Verifier",
             slug="finance_verifier",
             is_custom=True,
-            permissions_json={"payment.verify": True, "roles.manage": False},
         )
+        custom_role.set_permissions({"payment.verify": True, "roles.manage": False})
         UserRole.objects.create(
             user=self.student_b,
             role=custom_role,
@@ -635,17 +639,24 @@ class PassiffyBackendTests(TestCase):
             added_by=self.hod_bca,
         )
 
-        # Editor can unpublish published -> draft
+        # Editor collaborator cannot unpublish published -> draft (hardened RBAC)
         ed_unpub = self.client.post(
             f"/api/events/{ev_id}/status",
             data=json.dumps({"action": "unpublish"}),
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
         )
-        self.assertEqual(ed_unpub.status_code, 200, ed_unpub.content)
-        self.assertEqual(ed_unpub.json()["status"], "draft")
+        self.assertEqual(ed_unpub.status_code, 403, ed_unpub.content)
 
-        # HOD republishes, Editor marks completed
+        # Approver (HOD) unpublishes, republishes, and Editor marks completed
+        hod_unpub = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "unpublish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(hod_unpub.status_code, 200, hod_unpub.content)
+        self.assertEqual(hod_unpub.json()["status"], "draft")
         self.client.post(
             f"/api/events/{ev_id}/status",
             data=json.dumps({"action": "publish"}),
@@ -670,15 +681,22 @@ class PassiffyBackendTests(TestCase):
         )
         self.assertEqual(deny_reopen.status_code, 403, deny_reopen.content)
 
-        # Editor can move completed -> draft, but still cannot direct publish from draft
+        # Editor cannot move completed -> draft or direct publish from draft
         ed_comp_draft = self.client.post(
             f"/api/events/{ev_id}/status",
             data=json.dumps({"action": "unpublish"}),
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {stu_b_token}",
         )
-        self.assertEqual(ed_comp_draft.status_code, 200, ed_comp_draft.content)
-        self.assertEqual(ed_comp_draft.json()["status"], "draft")
+        self.assertEqual(ed_comp_draft.status_code, 403, ed_comp_draft.content)
+        hod_comp_draft = self.client.post(
+            f"/api/events/{ev_id}/status",
+            data=json.dumps({"action": "unpublish"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {hod_token}",
+        )
+        self.assertEqual(hod_comp_draft.status_code, 200, hod_comp_draft.content)
+        self.assertEqual(hod_comp_draft.json()["status"], "draft")
         self.assertEqual(
             self.client.post(
                 f"/api/events/{ev_id}/status",
@@ -840,7 +858,7 @@ class PassiffyBackendTests(TestCase):
                 user=self.student_b,
                 role__slug="community_lead",
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=dept_id,
+                scope_community_id=dept_id,
             ).exists()
         )
 
@@ -1013,6 +1031,13 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(save_res.status_code, 200, save_res.content)
         self.assertEqual(save_res.json()["cert_config_json"]["preset"], "minimal")
 
+        # Default unsaved ticket template returned on student registration
+        Registration.objects.create(
+            event=self.event_bca,
+            student=self.student_a,
+            qr_token="EV-TPL-DEFAULT1",
+            status=RegistrationStatus.REGISTERED,
+        )
         prev_res = self.client.post(
             f"/api/events/{self.event_bca.id}/templates/preview",
             data=json.dumps(
@@ -1030,13 +1055,6 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(prev_res.json()["values"]["roll_number"], "")
         self.assertTrue(prev_res.json()["email_sent"])
 
-        # Default unsaved ticket template returned on student registration
-        Registration.objects.create(
-            event=self.event_bca,
-            student=self.student_a,
-            qr_token="EV-TPL-DEFAULT1",
-            status=RegistrationStatus.REGISTERED,
-        )
         stu_token = self._login("student.a@example.com")
         my_tickets_default = self.client.get(
             "/api/registrations/me",
@@ -1569,8 +1587,12 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(deny_mulearn.status_code, 403, deny_mulearn.content)
 
         # 2. Grant student_a Community Lead on MuLearn -> MuLearn now allowed, Commerce still 403
-        self.mulearn.lead_user_ids = [str(self.student_a.id)]
-        self.mulearn.save(update_fields=["lead_user_ids"])
+        UserRole.objects.get_or_create(
+            user=self.student_a,
+            role=Role.objects.get(slug="community_lead"),
+            scope_type=ScopeType.COMMUNITY,
+            scope_community=self.mulearn,
+        )
 
         ok_mulearn = self.client.post(
             "/api/events/",
@@ -1817,8 +1839,8 @@ class PassiffyBackendTests(TestCase):
 
         # Principal & HOD hold roles.manage by default so they can assign existing roles
         # within their hierarchy, while role definition CRUD remains strictly Admin-only.
-        self.assertTrue(principal_role.permissions_json.get("roles.manage"))
-        self.assertTrue(hod_role.permissions_json.get("roles.manage"))
+        self.assertTrue(principal_role.get_permissions_dict(ALL_PERMISSIONS).get("roles.manage"))
+        self.assertTrue(hod_role.get_permissions_dict(ALL_PERMISSIONS).get("roles.manage"))
 
         principal = Profile.objects.create_user(
             email="principal.rbac@example.com",
@@ -2041,7 +2063,7 @@ class PassiffyBackendTests(TestCase):
             user=self.teacher,
             role=teacher_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.commerce.id,
+            scope_community_id=self.commerce.id,
         )
         self.assertEqual(
             self.client.delete(
@@ -2248,15 +2270,14 @@ class PassiffyBackendTests(TestCase):
         )
         self.assertEqual(draft_res.status_code, 201, draft_res.content)
 
-        # Student matched by case-insensitive department_name slug/name (department FK null)
+        # Student matched by department FK (3NF: department_name column removed)
         cs_dept = Community.objects.get(slug="computer-science")
         stu_name_only = Profile.objects.create_user(
             email="cs.student@example.com",
             password="StrongPassword123!",
             full_name="CS Student",
             base_role=BaseRole.STUDENT,
-            department=None,
-            department_name="computer-science",
+            department=cs_dept,
         )
         stu_token = self._login(stu_name_only.email)
         stu_eligible = self.client.get(
@@ -2393,7 +2414,7 @@ class PassiffyBackendTests(TestCase):
                 user=self.teacher,
                 role__slug="community_coordinator",
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.mulearn.id,
+                scope_community_id=self.mulearn.id,
             ).exists()
         )
 
@@ -2414,7 +2435,7 @@ class PassiffyBackendTests(TestCase):
                 user=self.teacher,
                 role__slug="community_coordinator",
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.mulearn.id,
+                scope_community_id=self.mulearn.id,
             ).exists()
         )
         self.assertTrue(
@@ -2422,7 +2443,7 @@ class PassiffyBackendTests(TestCase):
                 user=self.teacher,
                 role__slug="hod",
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.mulearn.id,
+                scope_community_id=self.mulearn.id,
             ).exists()
         )
 
@@ -2516,21 +2537,20 @@ class PassiffyBackendTests(TestCase):
             slug="campus-coordinator",
             rank=60,
             is_custom=True,
-            permissions_json={"event.create_community": True},
         )
+        custom_role.set_permissions({"event.create_community": True})
         custom_user = Profile.objects.create_user(
             email="campus.coord@example.com",
             password="StrongPassword123!",
             full_name="Campus Coord",
             base_role=BaseRole.STUDENT,
             department=None,
-            department_name="",
         )
         UserRole.objects.create(
             user=custom_user,
             role=custom_role,
             scope_type=ScopeType.GLOBAL,
-            scope_id=None,
+            scope_community_id=None,
         )
         custom_token = self._login("campus.coord@example.com")
         custom_elig = self.client.get(
@@ -2614,8 +2634,13 @@ class PassiffyBackendTests(TestCase):
             base_role=BaseRole.TEACHER,
         )
         self.mulearn.coordinator = mulearn_coord
-        self.mulearn.lead_user_ids = [str(self.student_b.id)]
-        self.mulearn.save(update_fields=["coordinator", "lead_user_ids", "updated_at"])
+        self.mulearn.save(update_fields=["coordinator", "updated_at"])
+        UserRole.objects.get_or_create(
+            user=self.student_b,
+            role=Role.objects.get(slug="community_lead"),
+            scope_type=ScopeType.COMMUNITY,
+            scope_community=self.mulearn,
+        )
 
         # Designated teacher approver on a single event only
         designated_teacher = Profile.objects.create_user(
@@ -3067,21 +3092,20 @@ class PassiffyBackendTests(TestCase):
             slug="faculty_auditor",
             rank=15,
             is_custom=True,
-            permissions_json={"event.view_manage": True},
         )
+        auditor_role.set_permissions({"event.view_manage": True})
         auditor = Profile.objects.create_user(
             email="auditor@example.com",
             password="StrongPassword123!",
             full_name="Faculty Auditor",
             base_role=BaseRole.STUDENT,
             department=None,
-            department_name="",
         )
         UserRole.objects.create(
             user=auditor,
             role=auditor_role,
             scope_type=ScopeType.GLOBAL,
-            scope_id=None,
+            scope_community_id=None,
         )
         auditor_token = self._login("auditor@example.com")
         auth_hdr = {"HTTP_AUTHORIZATION": f"Bearer {auditor_token}"}
@@ -3233,13 +3257,12 @@ class PassiffyBackendTests(TestCase):
             full_name="Scoped Auditor",
             base_role=BaseRole.STUDENT,
             department=None,
-            department_name="",
         )
         UserRole.objects.create(
             user=scoped_user,
             role=auditor_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.commerce.id,
+            scope_community_id=self.commerce.id,
         )
         scoped_token = self._login("scoped.auditor@example.com")
         scoped_hdr = {"HTTP_AUTHORIZATION": f"Bearer {scoped_token}"}
@@ -3281,7 +3304,6 @@ class PassiffyBackendTests(TestCase):
             slug="super_admin",
             rank=100,
             is_custom=False,
-            permissions_json={},
         )
         legacy_user = Profile.objects.create_user(
             email="legacy.admin@example.com",
@@ -3444,13 +3466,13 @@ class PassiffyBackendTests(TestCase):
             user=bca_teacher_1,
             role=teacher_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.bca.id,
+            scope_community_id=self.bca.id,
         )
         UserRole.objects.create(
             user=bca_teacher_2,
             role=teacher_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.bca.id,
+            scope_community_id=self.bca.id,
         )
         principal = Profile.objects.create_user(
             email="principal.edit@example.com",
@@ -3835,7 +3857,7 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(csv_exp.headers.get("Cache-Control"), "private, no-store")
         self.assertIn("text/csv", csv_exp.headers.get("Content-Type", ""))
         self.assertIn("attachment;", csv_exp.headers.get("Content-Disposition", ""))
-        csv_text = csv_exp.content.decode("utf-8")
+        csv_text = b"".join(csv_exp.streaming_content).decode("utf-8")
         self.assertIn("Five Day Audit Event", csv_text)
         self.assertNotIn("Very Old Audit Event", csv_text)
 
@@ -3970,7 +3992,7 @@ class PassiffyBackendTests(TestCase):
                 user=self.admin,
                 role__slug="admin",
                 scope_type=ScopeType.GLOBAL,
-                scope_id=None,
+                scope_community_id=None,
             ).count(),
             1,
         )
@@ -3983,7 +4005,7 @@ class PassiffyBackendTests(TestCase):
                 user=legacy_flag_admin,
                 role__slug="admin",
                 scope_type=ScopeType.GLOBAL,
-                scope_id=None,
+                scope_community_id=None,
             ).count(),
             1,
         )
@@ -3992,7 +4014,7 @@ class PassiffyBackendTests(TestCase):
                 user=self.student_a,
                 role__slug="student",
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.bca.id,
+                scope_community_id=self.bca.id,
             ).count(),
             1,
         )
@@ -4001,7 +4023,7 @@ class PassiffyBackendTests(TestCase):
                 user=self.teacher,
                 role__slug="student",
                 scope_type=ScopeType.GLOBAL,
-                scope_id=None,
+                scope_community_id=None,
             ).count(),
             1,
         )
@@ -4042,8 +4064,8 @@ class PassiffyBackendTests(TestCase):
 
         call_command("seed_initial_data", stdout=StringIO())
         principal_role = Role.objects.get(slug="principal")
-        self.assertFalse(principal_role.permissions_json.get("communities.manage"))
-        self.assertTrue(principal_role.permissions_json.get("users.view_all"))
+        self.assertFalse(principal_role.get_permissions_dict(ALL_PERMISSIONS).get("communities.manage"))
+        self.assertTrue(principal_role.get_permissions_dict(ALL_PERMISSIONS).get("users.view_all"))
 
         principal_user = Profile.objects.create_user(
             email="principal.comm@example.com",
@@ -4080,6 +4102,9 @@ class ImageUploadPolicyTests(TestCase):
     """Site-wide image upload validation policy & permanent avatar persistence tests."""
 
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
@@ -4597,6 +4622,9 @@ class AccountTypeSignupRBACTests(TestCase):
     """Tests for student vs. staff account_type provisioning, strict RBAC allowlist, and empty roll numbers."""
 
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         from core.services.bootstrap import seed_builtin_roles, seed_starter_communities
 
         seed_builtin_roles()
@@ -4807,12 +4835,20 @@ class AccountTypeSignupRBACTests(TestCase):
         token = alice_login.json()["access"]
         hdr = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
 
+        # Non-admin self-service update blocks staff_id changes
+        blocked_staff_id = self.client.patch(
+            "/api/auth/me",
+            data=json.dumps({"staff_id": "fac-77"}),
+            content_type="application/json",
+            **hdr,
+        )
+        self.assertEqual(blocked_staff_id.status_code, 403, blocked_staff_id.content)
+
         upd = self.client.patch(
             "/api/auth/me",
             data=json.dumps(
                 {
                     "full_name": "Dr. Alice Nair",
-                    "staff_id": "fac-77",
                     "roll_number": None,
                 }
             ),
@@ -4820,7 +4856,6 @@ class AccountTypeSignupRBACTests(TestCase):
             **hdr,
         )
         self.assertEqual(upd.status_code, 200, upd.content)
-        self.assertEqual(upd.json()["staff_id"], "FAC-77")
         self.assertIsNone(upd.json()["roll_number"])
         self.assertEqual(upd.json()["academic_label"], "Teacher / Faculty · BCA")
 
@@ -4879,6 +4914,9 @@ class HierarchicalAccountProvisioningTests(TestCase):
     """Comprehensive tests for locked-down signup, hierarchical provisioning, and bulk CSV import."""
 
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         from core.services.bootstrap import seed_builtin_roles, seed_starter_communities
 
         seed_builtin_roles()
@@ -5730,6 +5768,9 @@ class HierarchicalAccountProvisioningTests(TestCase):
 
 class NotificationTests(TestCase):
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
@@ -5753,7 +5794,7 @@ class NotificationTests(TestCase):
             user=self.hod_bca,
             role=hod_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.bca.id,
+            scope_community_id=self.bca.id,
         )
 
         self.teacher = Profile.objects.create_user(
@@ -5982,6 +6023,9 @@ class NotificationTests(TestCase):
 
 class CommunityUniquenessTests(TestCase):
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
@@ -6139,6 +6183,9 @@ class CommunityUniquenessTests(TestCase):
 
 class CommunityDeletionTests(TestCase):
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
@@ -6196,7 +6243,7 @@ class CommunityDeletionTests(TestCase):
             user=self.hod,
             role=self.hod_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.dept.id,
+            scope_community_id=self.dept.id,
         )
         self.hod_global_role = UserRole.objects.create(
             user=self.hod,
@@ -6223,7 +6270,7 @@ class CommunityDeletionTests(TestCase):
             user=self.teacher,
             role=self.teacher_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.dept.id,
+            scope_community_id=self.dept.id,
         )
 
         self.admin_hdr = self._auth_header("comm.del.admin@example.com")
@@ -6337,6 +6384,9 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
     """Tests for single/bulk role edits, unassignments, and safe account deletion."""
 
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         self.client = Client()
         seed_builtin_roles()
         seed_starter_communities()
@@ -6399,13 +6449,13 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             user=self.user_a,
             role=self.teacher_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.bca.id,
+            scope_community_id=self.bca.id,
         )
         self.assign_b = UserRole.objects.create(
             user=self.user_b,
             role=self.teacher_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.commerce.id,
+            scope_community_id=self.commerce.id,
         )
         self.admin_hdr = self._auth_header("rbac.del.admin@example.com")
         self.principal_hdr = self._auth_header("rbac.del.principal@example.com")
@@ -6531,8 +6581,19 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             target_type="event",
             target_id=str(event.id),
         )
-        self.club.lead_user_ids = [str(self.user_a.id), str(self.user_b.id)]
-        self.club.save(update_fields=["lead_user_ids"])
+        lead_role = Role.objects.get(slug="community_lead")
+        UserRole.objects.get_or_create(
+            user=self.user_a,
+            role=lead_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_community=self.club,
+        )
+        UserRole.objects.get_or_create(
+            user=self.user_b,
+            role=lead_role,
+            scope_type=ScopeType.COMMUNITY,
+            scope_community=self.club,
+        )
 
         # Non-admin cannot delete accounts
         self.assertEqual(
@@ -6563,9 +6624,9 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         event.refresh_from_db()
         self.assertEqual(event.created_by_id, self.admin.id)
 
-        # Community lead_user_ids cleaned up
+        # Community lead UserRole assignments cleaned up via CASCADE on user delete
         self.club.refresh_from_db()
-        self.assertEqual(self.club.lead_user_ids, [str(self.user_b.id)])
+        self.assertEqual(self.club.get_lead_user_ids(), [str(self.user_b.id)])
 
         # Existing AuditLog retained with actor=None, new account.delete log added
         audit.refresh_from_db()
@@ -6596,7 +6657,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         self.assertEqual(chg.json()["succeeded_count"], 2)
         self.assertEqual(chg.json()["failed_count"], 0)
         self.assertEqual(
-            UserRole.objects.filter(role=self.hod_role, scope_id=self.bca.id).count(),
+            UserRole.objects.filter(role=self.hod_role, scope_community_id=self.bca.id).count(),
             2,
         )
 
@@ -6704,7 +6765,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             user=hod_bca,
             role=self.hod_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.bca.id,
+            scope_community_id=self.bca.id,
         )
         # Ensure admin has a global assignment so they are not returned as "No Role"
         UserRole.objects.create(
@@ -6788,12 +6849,12 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         self.assertEqual(bulk_body["failed_count"], 0)
         self.assertTrue(
             UserRole.objects.filter(
-                user=unassigned_bca, role=self.student_role, scope_id=self.bca.id
+                user=unassigned_bca, role=self.student_role, scope_community_id=self.bca.id
             ).exists()
         )
         self.assertTrue(
             UserRole.objects.filter(
-                user=self.user_a, role=self.student_role, scope_id=self.bca.id
+                user=self.user_a, role=self.student_role, scope_community_id=self.bca.id
             ).exists()
         )
 
@@ -6824,7 +6885,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 user=single_user,
                 role=self.student_role,
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.bca.id,
+                scope_community_id=self.bca.id,
             ).exists()
         )
 
@@ -6850,7 +6911,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 user=csv_user,
                 role=self.student_role,
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.bca.id,
+                scope_community_id=self.bca.id,
             ).exists()
         )
 
@@ -6887,7 +6948,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 user=guest_user,
                 role=self.student_role,
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.bca.id,
+                scope_community_id=self.bca.id,
             ).exists()
         )
 
@@ -6931,7 +6992,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 user=self.admin,
                 role__slug="admin",
                 scope_type=ScopeType.GLOBAL,
-                scope_id=None,
+                scope_community_id=None,
             ).exists()
         )
         self.assertTrue(
@@ -6939,7 +7000,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 user=missing_student,
                 role__slug="student",
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.bca.id,
+                scope_community_id=self.bca.id,
             ).exists()
         )
         self.assertTrue(
@@ -6947,7 +7008,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 user=missing_teacher,
                 role__slug="teacher",
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.commerce.id,
+                scope_community_id=self.commerce.id,
             ).exists()
         )
         # Existing assigned rows remain untouched
@@ -6995,7 +7056,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 user=self.user_a,
                 role=self.student_role,
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.bca.id,
+                scope_community_id=self.bca.id,
             ).exists()
         )
         self.assertTrue(
@@ -7003,7 +7064,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                 user=unassigned,
                 role=self.student_role,
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=self.bca.id,
+                scope_community_id=self.bca.id,
             ).exists()
         )
         # Backwards compatibility: PATCH /api/roles/assignments/{id} still works
@@ -7034,7 +7095,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             user=self.user_a,
             role=lead_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.club.id,
+            scope_community_id=self.club.id,
         )
         # Simulate legacy display name
         Role.objects.filter(pk=lead_role.pk).update(name="Community Lead")
@@ -7050,7 +7111,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             UserRole.objects.filter(
                 id=assignment.id,
                 role__slug="community_lead",
-                scope_id=self.club.id,
+                scope_community_id=self.club.id,
             ).exists()
         )
 
@@ -7064,7 +7125,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             UserRole.objects.filter(
                 id=assignment.id,
                 role__slug="community_lead",
-                scope_id=self.club.id,
+                scope_community_id=self.club.id,
             ).exists()
         )
 
@@ -7242,48 +7303,32 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
         )
         self.assertEqual(set(principal_perms_res.json()), admin_perms)
 
-        # 2. Migration 0012 is idempotent, enables all 4 on admin, sets False on others
+        # 2. seed_builtin_roles grants accounts.create to Principal & HOD while keeping
+        # accounts.edit, accounts.delete, communities.manage, and logs.view Admin-only.
         admin_role = Role.objects.get(slug="admin")
-        saved_admin_perms = dict(admin_role.permissions_json)
-        saved_principal_perms = dict(self.principal_role.permissions_json)
+        saved_admin_perms = dict(admin_role.get_permissions_dict(ALL_PERMISSIONS))
+        saved_principal_perms = dict(self.principal_role.get_permissions_dict(ALL_PERMISSIONS))
 
         stripped_admin = {k: v for k, v in saved_admin_perms.items() if k not in new_perms}
         stripped_principal = {
             k: v for k, v in saved_principal_perms.items() if k not in new_perms
         }
         stripped_principal["communities.manage"] = True
-        Role.objects.filter(pk=admin_role.pk).update(permissions_json=stripped_admin)
-        Role.objects.filter(pk=self.principal_role.pk).update(
-            permissions_json=stripped_principal
-        )
+        admin_role.set_permissions(stripped_admin)
+        self.principal_role.set_permissions(stripped_principal)
 
-        mig_mod = importlib.import_module(
-            "core.migrations.0012_seed_admin_account_and_log_permissions"
-        )
-        mig_mod.seed_admin_account_and_log_permissions(django_apps, None)
-        mig_mod.seed_admin_account_and_log_permissions(django_apps, None)
-
-        admin_role.refresh_from_db()
-        self.principal_role.refresh_from_db()
-        for perm in new_perms:
-            self.assertIs(admin_role.permissions_json.get(perm), True)
-            self.assertIs(self.principal_role.permissions_json.get(perm), False)
-        self.assertIs(
-            self.principal_role.permissions_json.get("communities.manage"), True
-        )
-
-        # seed_builtin_roles grants accounts.create to Principal & HOD while keeping
-        # accounts.edit, accounts.delete, communities.manage, and logs.view Admin-only.
         seed_builtin_roles()
         admin_role.refresh_from_db()
         self.principal_role.refresh_from_db()
         self.hod_role.refresh_from_db()
+        admin_p = admin_role.get_permissions_dict(ALL_PERMISSIONS)
         for perm in new_perms:
-            self.assertIs(admin_role.permissions_json.get(perm), True)
+            self.assertIs(admin_p.get(perm), True)
         for role_obj in (self.principal_role, self.hod_role):
-            self.assertIs(role_obj.permissions_json.get("accounts.create"), True)
+            rp = role_obj.get_permissions_dict(ALL_PERMISSIONS)
+            self.assertIs(rp.get("accounts.create"), True)
             for perm in ("accounts.edit", "accounts.delete", "communities.manage", "logs.view"):
-                self.assertIs(role_obj.permissions_json.get(perm), False)
+                self.assertIs(rp.get(perm), False)
 
         # 3. Custom role with logs.view can list audit logs; Principal still gets 403
         logs_role = Role.objects.create(
@@ -7291,8 +7336,8 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             slug="log_auditor",
             rank=25,
             is_custom=True,
-            permissions_json={"logs.view": True},
         )
+        logs_role.set_permissions({"logs.view": True})
         log_user = Profile.objects.create_user(
             email="custom.logs@example.com",
             password="StrongPassword123!",
@@ -7320,8 +7365,8 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             slug="account_provisioner",
             rank=35,
             is_custom=True,
-            permissions_json={"accounts.create": True},
         )
+        creator_role.set_permissions({"accounts.create": True})
         global_creator = Profile.objects.create_user(
             email="custom.creator.global@example.com",
             password="StrongPassword123!",
@@ -7404,7 +7449,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             user=dept_creator,
             role=creator_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.bca.id,
+            scope_community_id=self.bca.id,
         )
         dept_creator_hdr = self._auth_header("custom.creator.dept@example.com")
         me_dc = self.client.get("/api/auth/me", **dept_creator_hdr)
@@ -7455,8 +7500,8 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             slug="account_editor",
             rank=35,
             is_custom=True,
-            permissions_json={"accounts.edit": True},
         )
+        editor_role.set_permissions({"accounts.edit": True})
         editor_user = Profile.objects.create_user(
             email="custom.editor@example.com",
             password="StrongPassword123!",
@@ -7494,8 +7539,8 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             slug="account_deleter",
             rank=40,
             is_custom=True,
-            permissions_json={"accounts.delete": True, "roles.manage": True},
         )
+        deleter_role.set_permissions({"accounts.delete": True, "roles.manage": True})
         deleter_user = Profile.objects.create_user(
             email="custom.deleter@example.com",
             password="StrongPassword123!",
@@ -7598,57 +7643,13 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             ),
             ("admin", {"users.view_all": True, "accounts.create": True, "logs.view": True}),
         ):
-            perms = Role.objects.get(slug=slug).permissions_json
+            perms = Role.objects.get(slug=slug).get_permissions_dict(ALL_PERMISSIONS)
             for key, value in expected.items():
                 self.assertIs(perms.get(key), value, f"{slug}:{key}")
 
-        # Migration 0013 -> 0014 runs idempotently and enables roles.manage on Principal/HOD
-        legacy_principal = {
-            k: v
-            for k, v in self.principal_role.permissions_json.items()
-            if not k.startswith("users.")
-        }
-        legacy_principal.update({"roles.manage": True, "communities.manage": True})
-        Role.objects.filter(pk=self.principal_role.pk).update(
-            permissions_json=legacy_principal
-        )
-        legacy_hod = {
-            k: v
-            for k, v in self.hod_role.permissions_json.items()
-            if not k.startswith("users.")
-        }
-        legacy_hod["roles.manage"] = True
-        Role.objects.filter(pk=self.hod_role.pk).update(permissions_json=legacy_hod)
-        mig13 = importlib.import_module(
-            "core.migrations.0013_users_directory_permissions_principal_hod"
-        )
-        mig13.seed_users_directory_permissions(django_apps, None)
-        mig13.seed_users_directory_permissions(django_apps, None)
-        self.principal_role.refresh_from_db()
-        self.hod_role.refresh_from_db()
-        self.assertIs(self.principal_role.permissions_json["roles.manage"], False)
-        self.assertIs(self.principal_role.permissions_json["communities.manage"], False)
-        self.assertIs(self.principal_role.permissions_json["users.view_all"], True)
-        self.assertIs(self.hod_role.permissions_json["roles.manage"], False)
-        self.assertIs(self.hod_role.permissions_json["users.view_department"], True)
-
-        mig14 = importlib.import_module(
-            "core.migrations.0014_enable_principal_hod_role_assignment"
-        )
-        mig14.enable_principal_hod_role_assignment(django_apps, None)
-        mig14.enable_principal_hod_role_assignment(django_apps, None)
-        self.principal_role.refresh_from_db()
-        self.hod_role.refresh_from_db()
-        self.assertIs(self.principal_role.permissions_json["roles.manage"], True)
-        self.assertIs(self.principal_role.permissions_json["communities.manage"], False)
-        self.assertIs(self.principal_role.permissions_json["users.view_all"], True)
-        self.assertIs(self.hod_role.permissions_json["roles.manage"], True)
-        self.assertIs(self.hod_role.permissions_json["users.view_department"], True)
-
-        # Migration 0015 runs idempotently and enables accounts.create on Principal/HOD
-        # while keeping accounts.edit, accounts.delete, communities.manage, and logs.view False.
+        # seed_builtin_roles restores canonical Principal/HOD RolePermission defaults idempotently
         for role_obj in (self.principal_role, self.hod_role):
-            mutated = dict(role_obj.permissions_json)
+            mutated = dict(role_obj.get_permissions_dict(ALL_PERMISSIONS))
             mutated.update(
                 {
                     "accounts.create": False,
@@ -7656,26 +7657,30 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
                     "accounts.delete": True,
                     "communities.manage": True,
                     "logs.view": True,
+                    "roles.manage": False,
                 }
             )
-            Role.objects.filter(pk=role_obj.pk).update(permissions_json=mutated)
+            role_obj.set_permissions(mutated)
 
-        mig15 = importlib.import_module(
-            "core.migrations.0015_enable_principal_hod_accounts_create"
-        )
-        mig15.enable_principal_hod_accounts_create(django_apps, None)
-        mig15.enable_principal_hod_accounts_create(django_apps, None)
+        seed_builtin_roles()
+        seed_builtin_roles()
         self.principal_role.refresh_from_db()
         self.hod_role.refresh_from_db()
-        for role_obj in (self.principal_role, self.hod_role):
-            self.assertIs(role_obj.permissions_json["accounts.create"], True)
+        pp = self.principal_role.get_permissions_dict(ALL_PERMISSIONS)
+        hp = self.hod_role.get_permissions_dict(ALL_PERMISSIONS)
+        self.assertIs(pp["roles.manage"], True)
+        self.assertIs(pp["users.view_all"], True)
+        self.assertIs(hp["roles.manage"], True)
+        self.assertIs(hp["users.view_department"], True)
+        for rp in (pp, hp):
+            self.assertIs(rp["accounts.create"], True)
             for restricted in (
                 "accounts.edit",
                 "accounts.delete",
                 "communities.manage",
                 "logs.view",
             ):
-                self.assertIs(role_obj.permissions_json[restricted], False)
+                self.assertIs(rp[restricted], False)
 
         hod = Profile.objects.create_user(
             email="rbac.dir.hod@example.com",
@@ -7690,7 +7695,7 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             user=hod,
             role=self.hod_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.bca.id,
+            scope_community_id=self.bca.id,
         )
         hod_hdr = self._auth_header("rbac.dir.hod@example.com")
         student_hdr = self._auth_header(self._make_plain_student().email)
@@ -7747,8 +7752,8 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             slug="event_helper_lock_test",
             rank=15,
             is_custom=True,
-            permissions_json={"event.view_manage": True},
         )
+        custom_role.set_permissions({"event.view_manage": True})
         # Role definition CRUD, profile edits, account delete, and audit logs stay 403 for Principal & HOD
         for hdr in (self.principal_hdr, hod_hdr):
             self.assertEqual(
@@ -7838,8 +7843,8 @@ class RoleAssignmentAndAccountDeletionTests(TestCase):
             slug="export_auditor_test",
             rank=25,
             is_custom=True,
-            permissions_json={"logs.view": True},
         )
+        logs_role.set_permissions({"logs.view": True})
         auditor = Profile.objects.create_user(
             email="export.auditor@example.com",
             password="StrongPassword123!",
@@ -7872,6 +7877,9 @@ class EmailAndPhoneValidationTests(TestCase):
     """Strict, consistent email and Indian mobile phone validation tests."""
 
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         seed_builtin_roles()
         self.bca = Community.objects.create(
             name="BCA",
@@ -8177,8 +8185,9 @@ class Migration0016AndSeedDefaultsTests(TestCase):
         seed_starter_communities()
 
         principal_role = Role.objects.get(slug="principal")
-        all_true = {k: True for k in principal_role.permissions_json.keys()}
-        Role.objects.filter(pk=principal_role.pk).update(permissions_json=all_true, rank=99)
+        all_true = {k: True for k in ALL_PERMISSIONS}
+        principal_role.set_permissions(all_true)
+        Role.objects.filter(pk=principal_role.pk).update(rank=99)
 
         unused_bca = Community.objects.create(
             name="BCA",
@@ -8196,19 +8205,19 @@ class Migration0016AndSeedDefaultsTests(TestCase):
             user=holder,
             role=teacher_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=unused_bca.id,
+            scope_community_id=unused_bca.id,
         )
 
-        mig16 = importlib.import_module(
-            "core.migrations.0016_restore_principal_permissions_and_remove_bca"
-        )
-        mig16.restore_principal_permissions_and_remove_bca(django_apps, None)
-        mig16.restore_principal_permissions_and_remove_bca(django_apps, None)
+        # In 3NF (post-0020), seed_builtin_roles() restores Principal's 19 permissions and rank 80
+        # via RolePermission rows, and seed_starter_communities() preserves Computer Science.
+        seed_builtin_roles()
+        seed_starter_communities()
 
         principal_role.refresh_from_db()
         self.assertEqual(principal_role.rank, 80)
-        enabled = {k for k, v in principal_role.permissions_json.items() if v is True}
-        disabled = {k for k, v in principal_role.permissions_json.items() if v is False}
+        perms = principal_role.get_permissions_dict(ALL_PERMISSIONS)
+        enabled = {k for k, v in perms.items() if v is True}
+        disabled = {k for k, v in perms.items() if v is False}
         self.assertEqual(len(enabled), 19)
         self.assertEqual(len(disabled), 5)
         self.assertEqual(
@@ -8224,36 +8233,17 @@ class Migration0016AndSeedDefaultsTests(TestCase):
         for expected_on in ("accounts.create", "roles.manage", "users.view_all"):
             self.assertIn(expected_on, enabled)
 
-        self.assertFalse(Community.objects.filter(slug="bca").exists())
         self.assertTrue(Community.objects.filter(pk=cs.pk, slug="computer-science").exists())
-        self.assertFalse(
-            UserRole.objects.filter(scope_type=ScopeType.COMMUNITY, scope_id=unused_bca.id).exists()
-        )
-
-        # If a BCA department IS referenced by an Event, migration 0016 must skip deleting it.
-        referenced_bca = Community.objects.create(
-            name="BCA",
-            slug="bca",
-            kind=CommunityKind.DEPARTMENT,
-        )
-        now = timezone.now()
-        Event.objects.create(
-            slug="mig16-bca-event",
-            title="Legacy BCA Event",
-            start_at=now + timedelta(days=1),
-            end_at=now + timedelta(days=1, hours=2),
-            community=referenced_bca,
-            created_by=holder,
-            status=EventStatus.DRAFT,
-        )
-        mig16.restore_principal_permissions_and_remove_bca(django_apps, None)
-        self.assertTrue(Community.objects.filter(pk=referenced_bca.pk, slug="bca").exists())
+        unused_bca.delete()
 
 
 class ManagedEventsStudentScopingTests(TestCase):
     """Ensure /api/events/managed never leaks department events to regular students."""
 
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         seed_builtin_roles()
         self.dept = Community.objects.create(
             name="Computer Science",
@@ -8277,14 +8267,13 @@ class ManagedEventsStudentScopingTests(TestCase):
             full_name="Student Scoping",
             base_role=BaseRole.STUDENT,
             department=self.dept,
-            department_name=self.dept.name,
         )
         student_role = Role.objects.get(slug="student")
         UserRole.objects.create(
             user=self.student,
             role=student_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.dept.id,
+            scope_community_id=self.dept.id,
         )
         now = timezone.now()
         self.dept_event = Event.objects.create(
@@ -8377,21 +8366,20 @@ class ManagedEventsStudentScopingTests(TestCase):
             name="Proposal Only",
             slug="proposal_only_scoping",
             rank=15,
-            permissions_json={"event.create_proposal": True, "logs.view": True},
         )
+        proposal_only_role.set_permissions({"event.create_proposal": True, "logs.view": True})
         extra_student = Profile.objects.create_user(
             email="proposal.only@example.com",
             password="StrongPassword123!",
             full_name="Proposal Only",
             base_role=BaseRole.STUDENT,
             department=self.dept,
-            department_name=self.dept.name,
         )
         UserRole.objects.create(
             user=extra_student,
             role=proposal_only_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=self.dept.id,
+            scope_community_id=self.dept.id,
         )
         extra_token = self._login("proposal.only@example.com")
         extra_res = self.client.get(
@@ -8406,6 +8394,9 @@ class EventOwnershipAndRbacAuditTests(TestCase):
     """Regression suite for event ownership, approver rights, IDOR/PII hardening, and audit logs."""
 
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         seed_builtin_roles()
         self.dept_a = Community.objects.create(
             name="Computer Science Audit",
@@ -8434,7 +8425,6 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             full_name="HOD Dept A",
             base_role=BaseRole.HOD,
             department=self.dept_a,
-            department_name=self.dept_a.name,
         )
         self.teacher_1 = Profile.objects.create_user(
             email="t1.rbacaudit@example.com",
@@ -8442,7 +8432,6 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             full_name="Teacher One",
             base_role=BaseRole.TEACHER,
             department=self.dept_a,
-            department_name=self.dept_a.name,
         )
         self.teacher_2 = Profile.objects.create_user(
             email="t2.rbacaudit@example.com",
@@ -8450,7 +8439,6 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             full_name="Teacher Two",
             base_role=BaseRole.TEACHER,
             department=self.dept_a,
-            department_name=self.dept_a.name,
         )
         self.teacher_b = Profile.objects.create_user(
             email="tb.rbacaudit@example.com",
@@ -8458,7 +8446,6 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             full_name="Teacher Dept B",
             base_role=BaseRole.TEACHER,
             department=self.dept_b,
-            department_name=self.dept_b.name,
         )
         self.student_a = Profile.objects.create_user(
             email="stua.rbacaudit@example.com",
@@ -8466,7 +8453,6 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             full_name="Student A",
             base_role=BaseRole.STUDENT,
             department=self.dept_a,
-            department_name=self.dept_a.name,
         )
         self.student_b = Profile.objects.create_user(
             email="stub.rbacaudit@example.com",
@@ -8474,7 +8460,6 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             full_name="Student B",
             base_role=BaseRole.STUDENT,
             department=self.dept_a,
-            department_name=self.dept_a.name,
         )
         self.student_other_dept = Profile.objects.create_user(
             email="stuc.rbacaudit@example.com",
@@ -8482,18 +8467,17 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             full_name="Student C",
             base_role=BaseRole.STUDENT,
             department=self.dept_b,
-            department_name=self.dept_b.name,
         )
         teacher_role = Role.objects.get(slug="teacher")
         hod_role = Role.objects.get(slug="hod")
         student_role = Role.objects.get(slug="student")
-        UserRole.objects.create(user=self.hod_a, role=hod_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
-        UserRole.objects.create(user=self.teacher_1, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
-        UserRole.objects.create(user=self.teacher_2, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
-        UserRole.objects.create(user=self.teacher_b, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_b.id)
-        UserRole.objects.create(user=self.student_a, role=student_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
-        UserRole.objects.create(user=self.student_b, role=student_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_a.id)
-        UserRole.objects.create(user=self.student_other_dept, role=student_role, scope_type=ScopeType.COMMUNITY, scope_id=self.dept_b.id)
+        UserRole.objects.create(user=self.hod_a, role=hod_role, scope_type=ScopeType.COMMUNITY, scope_community_id=self.dept_a.id)
+        UserRole.objects.create(user=self.teacher_1, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_community_id=self.dept_a.id)
+        UserRole.objects.create(user=self.teacher_2, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_community_id=self.dept_a.id)
+        UserRole.objects.create(user=self.teacher_b, role=teacher_role, scope_type=ScopeType.COMMUNITY, scope_community_id=self.dept_b.id)
+        UserRole.objects.create(user=self.student_a, role=student_role, scope_type=ScopeType.COMMUNITY, scope_community_id=self.dept_a.id)
+        UserRole.objects.create(user=self.student_b, role=student_role, scope_type=ScopeType.COMMUNITY, scope_community_id=self.dept_a.id)
+        UserRole.objects.create(user=self.student_other_dept, role=student_role, scope_type=ScopeType.COMMUNITY, scope_community_id=self.dept_b.id)
 
         self.dept_a.coordinator = self.hod_a
         self.dept_a.save(update_fields=["coordinator"])
@@ -9121,8 +9105,13 @@ class EventOwnershipAndRbacAuditTests(TestCase):
         self.dept_a.coordinator = self.hod_a
         self.dept_a.save(update_fields=["coordinator"])
         self.club.coordinator = self.teacher_b
-        self.club.lead_user_ids = [str(self.student_a.id)]
-        self.club.save(update_fields=["coordinator", "lead_user_ids"])
+        self.club.save(update_fields=["coordinator"])
+        UserRole.objects.get_or_create(
+            user=self.student_a,
+            role=Role.objects.get(slug="community_lead"),
+            scope_type=ScopeType.COMMUNITY,
+            scope_community=self.club,
+        )
         move_res = self.client.patch(
             f"/api/events/{ev.id}",
             data=json.dumps({"community_id": str(self.club.id)}),
@@ -9245,6 +9234,9 @@ class BugReportTests(TestCase):
     """Tests for public/authenticated bug reporting and admin-only triage endpoints."""
 
     def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
         from django.core.cache import cache
 
         cache.clear()
@@ -9571,3 +9563,584 @@ class BugReportTests(TestCase):
         )
 
 
+
+
+class SecurityPerformance3NFRegressionTests(TestCase):
+    """Focused regression tests for Critical/High security, concurrency, RLS, and 3NF fixes."""
+
+    def setUp(self):
+        from django.core.cache import caches as _caches
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
+        self.client = Client()
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.dept = Community.objects.get(slug="computer-science")
+        self.other_dept = Community.objects.get(slug="commerce")
+
+        self.admin = Profile.objects.create_superuser(
+            email="sec.admin@example.com",
+            password="StrongPassword123!",
+            full_name="Security Admin",
+        )
+        self.organizer = Profile.objects.create_user(
+            email="sec.org@example.com",
+            password="StrongPassword123!",
+            full_name="Security Organizer",
+            base_role=BaseRole.TEACHER,
+            department=self.dept,
+        )
+        UserRole.objects.create(
+            user=self.organizer,
+            role=Role.objects.get(slug="teacher"),
+            scope_type=ScopeType.COMMUNITY,
+            scope_community=self.dept,
+        )
+        self.student = Profile.objects.create_user(
+            email="sec.student@example.com",
+            password="StrongPassword123!",
+            full_name="Security Student",
+            phone="+919847111001",
+            base_role=BaseRole.STUDENT,
+            account_type="student",
+            program_level=ProgramLevel.UG,
+            department=self.dept,
+            year_of_study=2,
+            roll_number="CS-101",
+        )
+        self.student_b = Profile.objects.create_user(
+            email="sec.student.b@example.com",
+            password="StrongPassword123!",
+            full_name="Security Student B",
+            phone="+919847111002",
+            base_role=BaseRole.STUDENT,
+            account_type="student",
+            program_level=ProgramLevel.UG,
+            department=self.other_dept,
+            year_of_study=1,
+            roll_number="COM-201",
+        )
+
+    def _login(self, email: str, password: str = "StrongPassword123!") -> dict:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def _auth_header(self, email: str) -> dict:
+        tokens = self._login(email)
+        return {"HTTP_AUTHORIZATION": f"Bearer {tokens['access']}"}
+
+    def test_batch_parent_marker_injection_blocked_and_fk_batching_works(self):
+        from decimal import Decimal
+
+        now = timezone.now()
+        event = Event.objects.create(
+            slug="sec-batch-event",
+            title="Batch Payment Event",
+            start_at=now + timedelta(days=2),
+            end_at=now + timedelta(days=2, hours=3),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            created_by=self.organizer,
+            is_paid=True,
+            has_multiple_tickets=True,
+        )
+        t1 = EventTicket.objects.create(event=event, name="Tier 1", price=Decimal("100.00"), is_paid=True)
+        t2 = EventTicket.objects.create(event=event, name="Tier 2", price=Decimal("200.00"), is_paid=True)
+        upi = EventUpiAccount.objects.create(
+            event=event,
+            label="Main UPI",
+            upi_id="main@okaxis",
+            daily_limit=100,
+        )
+
+        # Two students register with a spoofed [BATCH_PARENT] note on separate registrations
+        stu_hdr = self._auth_header(self.student.email)
+        stu_b_hdr = self._auth_header(self.student_b.email)
+
+        r1 = self.client.post(
+            f"/api/events/{event.id}/register",
+            data=json.dumps({"ticket_ids": [str(t1.id), str(t2.id)]}),
+            content_type="application/json",
+            **stu_hdr,
+        )
+        self.assertEqual(r1.status_code, 201, r1.content)
+        regs_a = r1.json()
+        self.assertEqual(len(regs_a), 2)
+
+        pay_a = self.client.post(
+            f"/api/events/{event.id}/payments/submit",
+            data=json.dumps(
+                {
+                    "registration_ids": [regs_a[0]["id"], regs_a[1]["id"]],
+                    "utr_number": "111122223333",
+                }
+            ),
+            content_type="application/json",
+            **stu_hdr,
+        )
+        self.assertEqual(pay_a.status_code, 200, pay_a.content)
+
+        # Verify FK payment_batch_parent links child -> parent (never marker text)
+        db_regs_a = list(
+            Registration.objects.filter(event=event, student=self.student).order_by("created_at")
+        )
+        parent_ids = [r.id for r in db_regs_a if r.payment_batch_parent_id is None]
+        child_rows = [r for r in db_regs_a if r.payment_batch_parent_id is not None]
+        self.assertEqual(len(parent_ids), 1)
+        self.assertEqual(len(child_rows), 1)
+        self.assertEqual(child_rows[0].payment_batch_parent_id, parent_ids[0])
+
+        # Verify payment for student A
+        org_hdr = self._auth_header(self.organizer.email)
+        ver_a = self.client.post(
+            f"/api/events/{event.id}/registrations/{parent_ids[0]}/review",
+            data=json.dumps({"action": "verify_payment"}),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(ver_a.status_code, 200, ver_a.content)
+
+        # Student B manually attempts to inject "[BATCH_PARENT]" marker
+        r_b = self.client.post(
+            f"/api/events/{event.id}/register",
+            data=json.dumps({"ticket_ids": [str(t1.id)]}),
+            content_type="application/json",
+            **stu_b_hdr,
+        )
+        self.assertEqual(r_b.status_code, 201, r_b.content)
+        reg_b_id = r_b.json()[0]["id"]
+        Registration.objects.filter(id=reg_b_id).update(
+            payment_note="[BATCH_PARENT]",
+            utr_number="444455556666",
+            status=RegistrationStatus.PAYMENT_PENDING,
+            assigned_upi=upi,
+        )
+
+        # Verification queue must count student B's ₹100 despite spoofed note
+        q_res = self.client.get(f"/api/events/{event.id}/verification-queue", **org_hdr)
+        self.assertEqual(q_res.status_code, 200, q_res.content)
+        q_data = q_res.json()
+        self.assertEqual(Decimal(str(q_data["verified_total"])), Decimal("300.00"))
+        self.assertEqual(Decimal(str(q_data["pending_total"])), Decimal("100.00"))
+
+    def test_patch_auth_me_blocks_non_admin_privilege_escalation(self):
+        stu_hdr = self._auth_header(self.student.email)
+
+        for field_payload in (
+            {"department_id": str(self.other_dept.id)},
+            {"department": self.other_dept.name},
+            {"account_type": "staff"},
+            {"designation": "hod"},
+            {"staff_id": "EMP-FAKE-1"},
+        ):
+            res = self.client.patch(
+                "/api/auth/me",
+                data=json.dumps(field_payload),
+                content_type="application/json",
+                **stu_hdr,
+            )
+            self.assertEqual(res.status_code, 403, f"{field_payload} returned {res.status_code}: {res.content}")
+
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.department_id, self.dept.id)
+        self.assertEqual(self.student.account_type, "student")
+        self.assertIsNone(self.student.designation)
+        self.assertIsNone(self.student.staff_id)
+
+        # Safe self-service fields continue to succeed
+        ok = self.client.patch(
+            "/api/auth/me",
+            data=json.dumps({"full_name": "Updated Student Name", "roll_number": "CS-999"}),
+            content_type="application/json",
+            **stu_hdr,
+        )
+        self.assertEqual(ok.status_code, 200, ok.content)
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.full_name, "Updated Student Name")
+        self.assertEqual(self.student.roll_number, "CS-999")
+
+    def test_draft_event_guest_lookup_manual_reg_and_template_preview_locked_down(self):
+        now = timezone.now()
+        draft = Event.objects.create(
+            slug="sec-draft-student-event",
+            title="Student Draft Event",
+            start_at=now + timedelta(days=3),
+            end_at=now + timedelta(days=3, hours=2),
+            community=self.dept,
+            status=EventStatus.DRAFT,
+            created_by=self.student,
+        )
+        stu_hdr = self._auth_header(self.student.email)
+
+        self.assertEqual(
+            self.client.get(
+                f"/api/events/{draft.id}/guests/lookup?email={self.student_b.email}",
+                **stu_hdr,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{draft.id}/registrations/manual",
+                data=json.dumps({"email": "new.walkin@example.com", "full_name": "Walkin"}),
+                content_type="application/json",
+                **stu_hdr,
+            ).status_code,
+            403,
+        )
+
+        # Published event: organizer cannot IDOR non-registrant student_id or relay email
+        pub = Event.objects.create(
+            slug="sec-pub-preview-event",
+            title="Published Preview Event",
+            start_at=now + timedelta(days=4),
+            end_at=now + timedelta(days=4, hours=2),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            created_by=self.organizer,
+        )
+        org_hdr = self._auth_header(self.organizer.email)
+        idor_res = self.client.post(
+            f"/api/events/{pub.id}/templates/preview",
+            data=json.dumps({"kind": "ticket", "student_id": str(self.student_b.id)}),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertIn(idor_res.status_code, (403, 404), idor_res.content)
+
+        relay_res = self.client.post(
+            f"/api/events/{pub.id}/templates/preview",
+            data=json.dumps(
+                {
+                    "kind": "ticket",
+                    "send_test_email": True,
+                    "test_email": "victim.outside@example.com",
+                }
+            ),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(relay_res.status_code, 403, relay_res.content)
+
+    def test_stored_xss_sanitization_and_unsafe_url_rejection(self):
+        now = timezone.now()
+        org_hdr = self._auth_header(self.organizer.email)
+
+        ev_res = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "Sanitized Event",
+                    "community_id": str(self.dept.id),
+                    "description_rich_html": '<script>alert(1)</script><p onclick="x()">Hello</p>',
+                    "start_at": (now + timedelta(days=5)).isoformat(),
+                    "end_at": (now + timedelta(days=5, hours=2)).isoformat(),
+                    "publish": True,
+                }
+            ),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(ev_res.status_code, 201, ev_res.content)
+        html = ev_res.json()["description_rich_html"]
+        self.assertNotIn("<script", html.lower())
+        self.assertNotIn("onclick", html.lower())
+        self.assertIn("<p>Hello</p>", html)
+
+        # Unsafe meeting_url
+        bad_meet = self.client.post(
+            "/api/events/",
+            data=json.dumps(
+                {
+                    "title": "Bad Meet",
+                    "community_id": str(self.dept.id),
+                    "event_mode": "online",
+                    "meeting_url": "javascript:alert(1)",
+                    "start_at": (now + timedelta(days=6)).isoformat(),
+                    "end_at": (now + timedelta(days=6, hours=2)).isoformat(),
+                    "publish": False,
+                }
+            ),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(bad_meet.status_code, 400, bad_meet.content)
+
+        # Unsafe social_links_json
+        bad_social = self.client.patch(
+            f"/api/events/{ev_res.json()['id']}",
+            data=json.dumps({"social_links_json": {"website": "javascript:alert(2)"}}),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(bad_social.status_code, 400, bad_social.content)
+
+        # Unsafe media_links_json
+        bad_media = self.client.patch(
+            f"/api/events/{ev_res.json()['id']}",
+            data=json.dumps(
+                {"media_links_json": [{"label": "Bad", "url": "data:text/html,<script>1</script>"}]}
+            ),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(bad_media.status_code, 400, bad_media.content)
+
+        # Unsafe BugReport page_url
+        bad_bug = self.client.post(
+            "/api/bug-reports",
+            data={
+                "category": "other",
+                "title": "Bad URL bug",
+                "description": "Testing unsafe page_url rejection on bug report endpoint.",
+                "page_url": "javascript:alert(1)",
+            },
+        )
+        self.assertEqual(bad_bug.status_code, 400, bad_bug.content)
+
+    def test_qr_cooldown_amount_snapshot_immutability_and_ticket_protect(self):
+        from decimal import Decimal
+
+        now = timezone.now()
+        event = Event.objects.create(
+            slug="sec-qr-snapshot-event",
+            title="QR Snapshot Event",
+            start_at=now + timedelta(days=1),
+            end_at=now + timedelta(days=1, hours=4),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            created_by=self.organizer,
+            attendance_mode=AttendanceMode.DUAL,
+            is_paid=True,
+            has_multiple_tickets=True,
+        )
+        ticket = EventTicket.objects.create(
+            event=event,
+            name="Standard Pass",
+            price=Decimal("250.00"),
+            is_paid=True,
+            capacity=10,
+        )
+        EventUpiAccount.objects.create(
+            event=event,
+            label="UPI 1",
+            upi_id="upi1@okaxis",
+            daily_limit=50,
+        )
+
+        stu_hdr = self._auth_header(self.student.email)
+        org_hdr = self._auth_header(self.organizer.email)
+
+        reg_res = self.client.post(
+            f"/api/events/{event.id}/register",
+            data=json.dumps({"ticket_ids": [str(ticket.id)]}),
+            content_type="application/json",
+            **stu_hdr,
+        )
+        self.assertEqual(reg_res.status_code, 201, reg_res.content)
+        reg_id = reg_res.json()[0]["id"]
+        reg = Registration.objects.get(id=reg_id)
+        self.assertEqual(reg.amount_snapshot, Decimal("250.00"))
+
+        # Price change must NOT mutate existing registration's amount_snapshot
+        ticket.price = Decimal("500.00")
+        ticket.save(update_fields=["price"])
+        reg.refresh_from_db()
+        self.assertEqual(reg.amount_snapshot, Decimal("250.00"))
+
+        # Deleting a referenced ticket must return 409 (PROTECT)
+        del_ticket = self.client.delete(
+            f"/api/events/{event.id}/tickets/{ticket.id}",
+            **org_hdr,
+        )
+        self.assertEqual(del_ticket.status_code, 409, del_ticket.content)
+
+        # Verify payment so QR token is issued, then scan twice within 5 minutes in auto mode
+        reg.utr_number = "999988887777"
+        reg.save(update_fields=["utr_number"])
+        ver_res = self.client.post(
+            f"/api/events/{event.id}/registrations/{reg.id}/review",
+            data=json.dumps({"action": "verify_payment"}),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(ver_res.status_code, 200, ver_res.content)
+        reg.refresh_from_db()
+        self.assertTrue(reg.qr_token)
+        self.assertGreaterEqual(len(reg.qr_token), 32)
+
+        scan1 = self.client.post(
+            f"/api/events/{event.id}/attendance/scan",
+            data=json.dumps({"qr_token": reg.qr_token, "session": "auto"}),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(scan1.status_code, 200, scan1.content)
+        self.assertEqual(scan1.json()["outcome"], "partial")
+
+        scan2 = self.client.post(
+            f"/api/events/{event.id}/attendance/scan",
+            data=json.dumps({"qr_token": reg.qr_token, "session": "auto"}),
+            content_type="application/json",
+            **org_hdr,
+        )
+        self.assertEqual(scan2.status_code, 200, scan2.content)
+        reg.refresh_from_db()
+        self.assertIsNotNone(reg.morning_scanned_at)
+        self.assertIsNone(reg.afternoon_scanned_at)
+        self.assertNotEqual(reg.status, RegistrationStatus.ATTENDED)
+
+    def test_token_version_revocation_on_logout_and_deactivated_refresh_blocked(self):
+        tokens = self._login(self.student.email)
+        access = tokens["access"]
+        refresh = tokens["refresh"]
+
+        # Logout bumps token_version and revokes existing access & refresh tokens
+        logout_res = self.client.post(
+            "/api/auth/logout",
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+        )
+        self.assertEqual(logout_res.status_code, 200, logout_res.content)
+
+        self.assertEqual(
+            self.client.get(
+                "/api/auth/me",
+                HTTP_AUTHORIZATION=f"Bearer {access}",
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/refresh",
+                data=json.dumps({"refresh": refresh}),
+                content_type="application/json",
+            ).status_code,
+            401,
+        )
+
+        # Deactivated user refresh must return 401 even with a freshly minted refresh token
+        fresh = self._login(self.student_b.email)
+        self.student_b.is_active = False
+        self.student_b.save(update_fields=["is_active"])
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/refresh",
+                data=json.dumps({"refresh": fresh["refresh"]}),
+                content_type="application/json",
+            ).status_code,
+            401,
+        )
+
+    def test_enable_rls_and_revoke_all_on_postgresql(self):
+        from unittest.mock import MagicMock, patch
+        from core.services.rls import enable_rls_on_public_tables
+
+        executed: list[str] = []
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__.return_value = mock_cursor
+        mock_cursor.__exit__.return_value = False
+
+        def _exec(sql, params=None):
+            executed.append(str(sql))
+
+        mock_cursor.execute.side_effect = _exec
+        mock_cursor.fetchall.side_effect = [
+            [("core_event",), ("core_profile",)],  # tables in public schema
+            [("anon",), ("authenticated",)],  # supabase roles
+            [],  # pg_policies check
+        ]
+
+        mock_conn = MagicMock()
+        mock_conn.vendor = "postgresql"
+        mock_conn.ops.quote_name.side_effect = lambda name: f'"{name}"'
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch("core.services.rls.connections", {"default": mock_conn}):
+            enable_rls_on_public_tables()
+
+        joined = "\n".join(executed)
+        self.assertIn("ENABLE ROW LEVEL SECURITY", joined)
+        self.assertIn('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "anon", "authenticated"', joined)
+        self.assertIn('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM "anon", "authenticated"', joined)
+        self.assertIn("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL", joined)
+
+    def test_ssrf_guards_and_reportlab_xml_escaping(self):
+        from core.services.pdf_certs import load_media_bytes
+        from core.services.pdf_documents import (
+            compute_attendance_breakdown,
+            generate_event_report_pdf,
+        )
+
+        for blocked_url in (
+            "http://127.0.0.1/secret",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/internal",
+            "/media/payments/receipt.png",
+        ):
+            self.assertIsNone(load_media_bytes(blocked_url)[0], f"Expected SSRF block for {blocked_url}")
+
+        now = timezone.now()
+        event = Event.objects.create(
+            slug="sec-reportlab-escape",
+            title='Tech <Talk> & "Workshop"',
+            venue="Hall A & B <Main>",
+            start_at=now - timedelta(days=1),
+            end_at=now - timedelta(days=1) + timedelta(hours=2),
+            community=self.dept,
+            status=EventStatus.COMPLETED,
+            created_by=self.organizer,
+        )
+        Registration.objects.create(
+            event=event,
+            student=self.student,
+            status=RegistrationStatus.ATTENDED,
+            qr_token="A" * 32,
+            morning_scanned_at=now - timedelta(days=1),
+        )
+        report = EventReport.objects.create(
+            event=event,
+            answers_json={
+                "summary": "Students learned <SQL> & XSS safety!",
+                "objectives": "Q&A <script>alert(1)</script>",
+            },
+            created_by=self.organizer,
+        )
+        pdf_bytes = generate_event_report_pdf(
+            event,
+            report,
+            compute_attendance_breakdown(event),
+        )
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+
+    def test_query_count_bounds_auth_me_and_event_detail(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        now = timezone.now()
+        event = Event.objects.create(
+            slug="sec-query-bounds",
+            title="Query Bounds Event",
+            start_at=now + timedelta(days=2),
+            end_at=now + timedelta(days=2, hours=2),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            created_by=self.organizer,
+        )
+        event.sync_social_links({"website": "https://example.com"})
+        event.sync_media_links([{"label": "Gallery", "url": "https://example.com/photos", "type": "photo"}])
+        stu_hdr = self._auth_header(self.student.email)
+
+        with CaptureQueriesContext(connection) as me_ctx:
+            me_res = self.client.get("/api/auth/me", **stu_hdr)
+        self.assertEqual(me_res.status_code, 200, me_res.content)
+        self.assertLessEqual(len(me_ctx), 10, f"/api/auth/me ran {len(me_ctx)} queries")
+
+        with CaptureQueriesContext(connection) as ev_ctx:
+            ev_res = self.client.get(f"/api/events/by-slug/{event.slug}", **stu_hdr)
+        self.assertEqual(ev_res.status_code, 200, ev_res.content)
+        self.assertLessEqual(len(ev_ctx), 12, f"/api/events/by-slug ran {len(ev_ctx)} queries")

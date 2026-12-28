@@ -3,22 +3,22 @@ import json
 from math import ceil
 from uuid import UUID
 
-from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from ninja import Router
 from ninja.errors import HttpError
-from ninja_jwt.authentication import JWTAuth
 
+from config.auth import PassiffyJWTAuth
 from config.permissions import is_admin
 from config.upload_policy import BUG_REPORT_SCREENSHOT_MAX_BYTES
 from core.models import BugReport, BugReportCategory, BugReportStatus, Profile
 from core.schemas import BugReportListOut, BugReportOut, BugReportStatusUpdateIn
 from core.services.audit import log_activity
 from core.services.media_validation import read_uploaded_file_bytes
-from core.services.storage import upload_media_file
+from core.services.security import enforce_rate_limit, get_client_ip, validate_safe_url
+from core.services.storage import resolve_private_media_url, upload_media_file
 
 router = Router(tags=["Bug Reports"])
 
@@ -31,7 +31,7 @@ def _try_optional_jwt(request) -> Profile | None:
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         return None
-    authenticator = JWTAuth()
+    authenticator = PassiffyJWTAuth()
     try:
         user = authenticator(request)
         if user and getattr(user, "is_authenticated", False):
@@ -41,32 +41,7 @@ def _try_optional_jwt(request) -> Profile | None:
     return None
 
 
-def _get_client_ip(request) -> str:
-    forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if forwarded_for:
-        first_ip = forwarded_for.split(",")[0].strip()
-        if first_ip:
-            return first_ip
-    remote_addr = (request.META.get("REMOTE_ADDR") or "").strip()
-    return remote_addr or "unknown"
-
-
-def _enforce_rate_limit(ip: str) -> None:
-    key = f"bug_report_rl:{ip}"
-    cache.add(key, 0, timeout=BUG_REPORT_RATE_LIMIT_WINDOW_SECONDS)
-    try:
-        count = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, timeout=BUG_REPORT_RATE_LIMIT_WINDOW_SECONDS)
-        count = 1
-    if count > BUG_REPORT_RATE_LIMIT_MAX:
-        raise HttpError(
-            429,
-            "Too many bug reports submitted recently. Please wait a few minutes and try again.",
-        )
-
-
-def _serialize_bug_report(report: BugReport) -> BugReportOut:
+def _serialize_bug_report(report: BugReport, request=None) -> BugReportOut:
     return BugReportOut(
         id=report.id,
         reporter_id=report.reporter_id,
@@ -77,7 +52,7 @@ def _serialize_bug_report(report: BugReport) -> BugReportOut:
         description=report.description,
         page_url=report.page_url or "",
         user_agent=report.user_agent or "",
-        screenshot_url=report.screenshot_url,
+        screenshot_url=resolve_private_media_url(report.screenshot_url, request=request),
         status=report.status,
         created_at=report.created_at,
         updated_at=report.updated_at,
@@ -110,7 +85,13 @@ def create_bug_report(request):
     if honeypot_val:
         raise HttpError(400, "Invalid submission.")
 
-    _enforce_rate_limit(_get_client_ip(request))
+    enforce_rate_limit(
+        "bug_report",
+        get_client_ip(request),
+        limit=BUG_REPORT_RATE_LIMIT_MAX,
+        window_seconds=BUG_REPORT_RATE_LIMIT_WINDOW_SECONDS,
+        detail="Too many bug reports submitted recently. Please wait a few minutes and try again.",
+    )
 
     raw_category = str(data.get("category") or "").strip().lower()
     if not raw_category:
@@ -138,12 +119,16 @@ def create_bug_report(request):
         except DjangoValidationError:
             raise HttpError(400, "Enter a valid email address.")
 
-    page_url = str(data.get("page_url") or "").strip()
-    if page_url:
-        if page_url.lower().startswith("javascript:"):
-            raise HttpError(400, "Invalid page URL.")
-        if len(page_url) > 500:
-            raise HttpError(400, "Page URL must be 500 characters or fewer.")
+    raw_page_url = str(data.get("page_url") or "").strip()
+    page_url = (
+        validate_safe_url(
+            raw_page_url,
+            allow_relative=True,
+            field_label="Page URL",
+            max_length=500,
+        )
+        or ""
+    )
 
     user_agent = str(data.get("user_agent") or "").strip()
     if not user_agent:
@@ -162,7 +147,7 @@ def create_bug_report(request):
             filename=getattr(screenshot, "name", None) or "screenshot",
             content_type=getattr(screenshot, "content_type", None) or "",
             folder="bug-reports",
-            private=False,
+            private=True,
             max_bytes=BUG_REPORT_SCREENSHOT_MAX_BYTES,
             label="Screenshot",
             request=request,
@@ -197,10 +182,10 @@ def create_bug_report(request):
         },
     )
 
-    return 201, _serialize_bug_report(report)
+    return 201, _serialize_bug_report(report, request=request)
 
 
-@router.get("/bug-reports", response=BugReportListOut, auth=JWTAuth())
+@router.get("/bug-reports", response=BugReportListOut, auth=PassiffyJWTAuth())
 def list_bug_reports(
     request,
     page: int = 1,
@@ -251,7 +236,7 @@ def list_bug_reports(
 
     rows = list(qs[offset : offset + safe_page_size])
     return BugReportListOut(
-        items=[_serialize_bug_report(row) for row in rows],
+        items=[_serialize_bug_report(row, request=request) for row in rows],
         total=total,
         page=safe_page,
         page_size=safe_page_size,
@@ -259,7 +244,7 @@ def list_bug_reports(
     )
 
 
-@router.patch("/bug-reports/{report_id}", response=BugReportOut, auth=JWTAuth())
+@router.patch("/bug-reports/{report_id}", response=BugReportOut, auth=PassiffyJWTAuth())
 def update_bug_report_status(
     request,
     report_id: UUID,
@@ -286,4 +271,4 @@ def update_bug_report_status(
         },
     )
 
-    return _serialize_bug_report(report)
+    return _serialize_bug_report(report, request=request)

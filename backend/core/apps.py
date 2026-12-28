@@ -3,8 +3,6 @@ from django.db.models.signals import post_delete, post_migrate, post_save
 
 
 def _enable_rls_after_migrate(sender, using="default", **kwargs):
-    if getattr(sender, "name", None) != "core":
-        return
     from core.services.rls import enable_rls_on_public_tables
 
     enable_rls_on_public_tables(using=using)

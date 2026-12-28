@@ -5,7 +5,7 @@ from uuid import UUID
 from django.db.models import Q
 from django.utils import timezone
 from ninja import Router
-from ninja_jwt.authentication import JWTAuth
+from config.auth import PassiffyJWTAuth
 
 from core.models import Notification
 from core.schemas import (
@@ -30,7 +30,7 @@ def _serialize_notification(notification: Notification) -> NotificationOut:
     )
 
 
-@router.get("/notifications", response=NotificationListOut, auth=JWTAuth())
+@router.get("/notifications", response=NotificationListOut, auth=PassiffyJWTAuth())
 def list_notifications(request, limit: int = 20):
     """Return the signed-in user's unread and recent (last 24h) read notifications."""
     safe_limit = min(50, max(1, limit))
@@ -45,7 +45,7 @@ def list_notifications(request, limit: int = 20):
     return NotificationListOut(items=items, unread_count=unread_count)
 
 
-@router.post("/notifications/read-all", response=NotificationReadAllOut, auth=JWTAuth())
+@router.post("/notifications/read-all", response=NotificationReadAllOut, auth=PassiffyJWTAuth())
 def mark_all_notifications_read(request):
     """Mark all of the signed-in user's unread notifications as read."""
     marked_count = Notification.objects.filter(
@@ -58,7 +58,7 @@ def mark_all_notifications_read(request):
 @router.post(
     "/notifications/{notification_id}/read",
     response={200: NotificationOut, 404: MessageOut},
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 def mark_notification_read(request, notification_id: UUID):
     """Mark a single notification as read (strictly scoped to its recipient)."""

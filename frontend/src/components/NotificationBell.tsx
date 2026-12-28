@@ -19,6 +19,7 @@ import {
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import {
+  ACCESS_TOKEN_KEY,
   ApiError,
   AUTH_CLEARED_EVENT,
   CACHE_KEYS,
@@ -30,6 +31,7 @@ import {
   type NotificationListResponse,
 } from "@/lib/api";
 import { emitDataSync, useDataSync } from "@/lib/dataSync";
+import { isSafeInternalPath } from "@/lib/htmlSanitize";
 import { readMemoryCache, writeMemoryCache } from "@/lib/memoryCache";
 import {
   formatExactDateTime,
@@ -103,6 +105,11 @@ function ensureAuthListener() {
   if (authListenerAttached || typeof window === "undefined") return;
   authListenerAttached = true;
   window.addEventListener(AUTH_CLEARED_EVENT, resetStore);
+  window.addEventListener("storage", (event) => {
+    if (event.key === ACCESS_TOKEN_KEY && event.newValue !== event.oldValue) {
+      resetStore();
+    }
+  });
 }
 
 export function refreshNotifications(options?: { force?: boolean }): Promise<void> {
@@ -249,8 +256,15 @@ export function NotificationBell({
     return () => mq.removeEventListener("change", update);
   }, []);
 
+  const prevUserIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (authLoading) return;
+    const currentUserId = user?.id ?? null;
+    if (prevUserIdRef.current !== currentUserId) {
+      prevUserIdRef.current = currentUserId;
+      resetStore();
+    }
     if (!user || !getAccessToken()) {
       resetStore();
       setOpen(false);
@@ -413,7 +427,7 @@ export function NotificationBell({
           });
       }
       setOpen(false);
-      if (item.link && item.link.startsWith("/")) {
+      if (isSafeInternalPath(item.link)) {
         router.push(item.link);
       }
     },

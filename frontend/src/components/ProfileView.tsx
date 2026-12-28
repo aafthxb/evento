@@ -190,6 +190,7 @@ export function ProfileView() {
   const showCommunitiesAdmin = canManageCommunities(user);
   const showRolesAdmin = canViewUserDirectory(user);
   const showCreateAccountAdmin = canCreateAccounts(user);
+  const canEditIdentityFields = isAdmin(user);
 
   const hydrateFromProfile = useCallback((profile: Profile) => {
     setFullName(profile.full_name || "");
@@ -481,24 +482,37 @@ export function ProfileView() {
     setError(null);
 
     try {
-      const updated = await authApi.updateMe(
-        buildProfileUpdatePayload(
-          {
-            accountType,
-            fullName,
-            phone,
-            avatarUrl: photoPreview,
-            programLevel: accountType === "student" ? programLevel : null,
-            departmentId: isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
-            department: isStaffPrincipal && !department ? null : department,
-            yearOfStudy: accountType === "student" ? yearOfStudy : null,
-            rollNumber: accountType === "student" ? rollNumber : null,
-            designation: accountType === "staff" ? designation : null,
-            staffId: accountType === "staff" ? staffId : null,
-          },
-          user.avatar_url
-        )
+      const fullPayload = buildProfileUpdatePayload(
+        {
+          accountType,
+          fullName,
+          phone,
+          avatarUrl: photoPreview,
+          programLevel: accountType === "student" ? programLevel : null,
+          departmentId: isStaffPrincipal && !department ? null : selectedDeptObj?.id || null,
+          department: isStaffPrincipal && !department ? null : department,
+          yearOfStudy: accountType === "student" ? yearOfStudy : null,
+          rollNumber: accountType === "student" ? rollNumber : null,
+          designation: accountType === "staff" ? designation : null,
+          staffId: accountType === "staff" ? staffId : null,
+        },
+        user.avatar_url
       );
+      const submitPayload = canEditIdentityFields
+        ? fullPayload
+        : {
+            full_name: fullPayload.full_name,
+            phone: fullPayload.phone,
+            ...(fullPayload.avatar_url ? { avatar_url: fullPayload.avatar_url } : {}),
+            ...(accountType === "student"
+              ? {
+                  program_level: fullPayload.program_level,
+                  year_of_study: fullPayload.year_of_study,
+                  roll_number: fullPayload.roll_number,
+                }
+              : {}),
+          };
+      const updated = await authApi.updateMe(submitPayload);
       setUser(updated);
       hydrateFromProfile(updated);
       emitDataSync(["auth", "users"], {
@@ -999,27 +1013,37 @@ export function ProfileView() {
 
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[12px] font-semibold md:font-label md:text-label-md md:font-medium text-on-surface">
-                    Account Type <span className="text-primary">*</span>
+                    Account Type {!canEditIdentityFields && <span className="text-on-surface-muted font-normal">(Managed by Admin)</span>}
                   </span>
-                  <SlidingTabs
-                    role="radiogroup"
-                    ariaLabel="Account Type"
-                    fullWidth
-                    value={accountType}
-                    onChange={(nextType) => {
-                      setAccountType(nextType);
-                      setError(null);
-                    }}
-                    className="h-11 bg-slate-200/65 border border-white/80 p-1 !rounded-xl"
-                    buttonClassName="h-full font-label text-label-md !rounded-[10px]"
-                    pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-[10px]"
-                    activeTextClassName="text-[#1D4ED8] font-semibold"
-                    inactiveTextClassName="text-slate-600 hover:text-slate-900"
-                    options={[
-                      { value: "student", label: "Student" },
-                      { value: "staff", label: "Staff" },
-                    ]}
-                  />
+                  {canEditIdentityFields ? (
+                    <SlidingTabs
+                      role="radiogroup"
+                      ariaLabel="Account Type"
+                      fullWidth
+                      value={accountType}
+                      onChange={(nextType) => {
+                        setAccountType(nextType);
+                        setError(null);
+                      }}
+                      className="h-11 bg-slate-200/65 border border-white/80 p-1 !rounded-xl"
+                      buttonClassName="h-full font-label text-label-md !rounded-[10px]"
+                      pillClassName="bg-white shadow-sm ring-1 ring-slate-200/80 rounded-[10px]"
+                      activeTextClassName="text-[#1D4ED8] font-semibold"
+                      inactiveTextClassName="text-slate-600 hover:text-slate-900"
+                      options={[
+                        { value: "student", label: "Student" },
+                        { value: "staff", label: "Staff" },
+                      ]}
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      readOnly
+                      disabled
+                      value={accountType === "staff" ? "Staff" : "Student"}
+                      className="h-11 px-3.5 rounded-xl md:rounded bg-slate-100/70 md:glass-input border border-slate-200/80 md:border-border-subtle font-body text-[13px] md:text-body-sm text-on-surface-secondary opacity-85"
+                    />
+                  )}
                 </div>
 
                 {accountType === "student" ? (
@@ -1057,9 +1081,10 @@ export function ProfileView() {
                         <select
                           id="department-select"
                           required
+                          disabled={!canEditIdentityFields}
                           value={department}
                           onChange={(e) => setDepartment(e.target.value)}
-                          className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                          className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15 disabled:opacity-75 disabled:cursor-not-allowed"
                         >
                           {departments.map((dept) => (
                             <option key={dept.slug} value={dept.name}>
@@ -1122,11 +1147,12 @@ export function ProfileView() {
                       <select
                         id="designation-select"
                         required
+                        disabled={!canEditIdentityFields}
                         value={designation}
                         onChange={(e) =>
                           setDesignation(e.target.value as StaffDesignation)
                         }
-                        className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                        className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15 disabled:opacity-75 disabled:cursor-not-allowed"
                       >
                         {STAFF_DESIGNATIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -1149,9 +1175,10 @@ export function ProfileView() {
                       <select
                         id="department-select"
                         required={designation !== "principal"}
+                        disabled={!canEditIdentityFields}
                         value={department}
                         onChange={(e) => setDepartment(e.target.value)}
-                        className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                        className="h-11 px-3 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-body text-[13px] md:text-body-md font-medium text-on-surface focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15 disabled:opacity-75 disabled:cursor-not-allowed"
                       >
                         {designation === "principal" && (
                           <option value="">All Departments (Optional)</option>
@@ -1177,10 +1204,12 @@ export function ProfileView() {
                       <input
                         id="staff-id"
                         type="text"
+                        readOnly={!canEditIdentityFields}
+                        disabled={!canEditIdentityFields}
                         value={staffId}
                         onChange={(e) => setStaffId(e.target.value.toUpperCase())}
                         placeholder="Optional, e.g. EMP-042"
-                        className="h-11 px-3.5 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-mono text-[13px] md:text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15"
+                        className="h-11 px-3.5 rounded-xl md:rounded bg-white/90 md:glass-input border border-slate-200/90 md:border-border-subtle font-mono text-[13px] md:text-mono-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-[#1D4ED8]/15 disabled:opacity-75 disabled:cursor-not-allowed"
                       />
                     </div>
                   </>

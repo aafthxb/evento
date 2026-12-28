@@ -6,20 +6,16 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from ninja import Router
-from ninja_jwt.authentication import JWTAuth
 
+from config.auth import PassiffyJWTAuth
 from config.permissions import (
     ADMIN_ROLE_SLUGS,
     ALL_PERMISSIONS,
-    _is_principal,
     _resolve_role_permissions,
     _resolve_user_department_community_id,
-    can_manage_roles_in_scope,
-    get_actor_grantable_permissions,
     get_role_management_scope,
-    get_user_max_role_rank,
-    has_permission,
     get_user_directory_scope,
+    has_permission,
     is_admin,
     require_role_management,
     require_user_directory_access,
@@ -63,23 +59,24 @@ def _serialize_role(role: Role) -> RoleOut:
         slug=role.slug,
         rank=role.rank,
         is_custom=role.is_custom,
-        permissions_json=role.permissions_json or {},
+        permissions_json=role.get_permissions_dict(ALL_PERMISSIONS),
     )
 
 
-@router.get("/", response=list[RoleOut], auth=JWTAuth())
+@router.get("/", response=list[RoleOut], auth=PassiffyJWTAuth())
 @require_user_directory_access
 def list_roles(request):
-    return [_serialize_role(r) for r in Role.objects.all().order_by("-rank", "is_custom", "name")]
+    qs = Role.objects.prefetch_related("role_permissions").order_by("-rank", "is_custom", "name")
+    return [_serialize_role(r) for r in qs]
 
 
-@router.get("/permissions", response=list[str], auth=JWTAuth())
+@router.get("/permissions", response=list[str], auth=PassiffyJWTAuth())
 @require_user_directory_access
 def list_permissions(request):
     return sorted(ALL_PERMISSIONS)
 
 
-@router.post("/", response={201: RoleOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@router.post("/", response={201: RoleOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=PassiffyJWTAuth())
 @require_role_management
 def create_role(request, payload: RoleCreateIn):
     actor: Profile = request.auth
@@ -90,17 +87,19 @@ def create_role(request, payload: RoleCreateIn):
     slug = slugify(payload.slug or name).replace("-", "_").strip("_")
     if not slug:
         return 400, {"detail": "A valid role name or slug is required."}
-    if Role.objects.filter(Q(slug=slug) | Q(name__iexact=name)).exists():
+    if Role.objects.filter(Q(slug__iexact=slug) | Q(name__iexact=name)).exists():
         return 409, {"detail": "A role with this name or slug already exists."}
 
     perms = _normalize_permissions(payload.permissions_json)
-    role = Role.objects.create(
-        name=name,
-        slug=slug,
-        rank=payload.rank,
-        is_custom=True,
-        permissions_json=perms,
-    )
+    with transaction.atomic():
+        role = Role.objects.create(
+            name=name,
+            slug=slug,
+            rank=payload.rank,
+            is_custom=True,
+        )
+        role.set_permissions(perms)
+    role = Role.objects.prefetch_related("role_permissions").get(id=role.id)
     log_activity(
         actor=actor,
         action="role.create",
@@ -112,47 +111,40 @@ def create_role(request, payload: RoleCreateIn):
     return 201, _serialize_role(role)
 
 
-@router.get("/assignments", response=list[RoleAssignmentOut], auth=JWTAuth())
+@router.get("/assignments", response=list[RoleAssignmentOut], auth=PassiffyJWTAuth())
 @require_user_directory_access
-def list_role_assignments(request, role_id: UUID | None = None):
+def list_role_assignments(request, role_id: UUID | None = None, limit: int = 1000, offset: int = 0):
     """Read-only Users directory: campus-wide or scoped to the viewer's department(s)."""
     actor: Profile = request.auth
     dir_scope = get_user_directory_scope(actor)
     is_global_viewer = dir_scope["is_global"]
     allowed_comm_ids = set(dir_scope["community_ids"])
+    safe_limit = max(1, min(2000, limit))
+    safe_offset = max(0, offset)
 
     visible_user_ids: set[UUID] = set()
     if not is_global_viewer:
-        member_q = Q(department_id__in=allowed_comm_ids)
-        for dept_name in Community.objects.filter(
-            id__in=allowed_comm_ids, kind=CommunityKind.DEPARTMENT
-        ).values_list("name", flat=True):
-            member_q |= Q(department_name__iexact=dept_name)
-        member_q |= Q(
+        member_q = Q(department_id__in=allowed_comm_ids) | Q(
             role_assignments__scope_type=ScopeType.COMMUNITY,
-            role_assignments__scope_id__in=allowed_comm_ids,
+            role_assignments__scope_community_id__in=allowed_comm_ids,
         )
         visible_user_ids = set(
             Profile.objects.filter(member_q).values_list("id", flat=True)
         )
 
-    qs = UserRole.objects.select_related("user", "user__department", "role").order_by(
-        "-role__rank", "role__name", "user__full_name", "user__email"
-    )
+    qs = UserRole.objects.select_related(
+        "user", "user__department", "role", "scope_community"
+    ).order_by("-role__rank", "role__name", "user__full_name", "user__email")
     if role_id:
         qs = qs.filter(role_id=role_id)
     if not is_global_viewer:
         qs = qs.filter(user_id__in=visible_user_ids)
-    assignments = list(qs)
-    comm_ids = {a.scope_id for a in assignments if a.scope_type == ScopeType.COMMUNITY and a.scope_id}
-    comm_map = {
-        c.id: c.name for c in Community.objects.filter(id__in=comm_ids)
-    } if comm_ids else {}
+    assignments = list(qs[safe_offset : safe_offset + safe_limit])
 
     assigned_rows = [
         _serialize_assignment(
             a,
-            community_name=comm_map.get(a.scope_id) if a.scope_id else None,
+            community_name=a.scope_community.name if a.scope_community_id and a.scope_community else None,
         )
         for a in assignments
     ]
@@ -160,16 +152,11 @@ def list_role_assignments(request, role_id: UUID | None = None):
     if role_id is not None:
         return assigned_rows
 
-    unassigned_profiles = list(
-        Profile.objects.filter(role_assignments__isnull=True)
-        .select_related("department")
-        .order_by("full_name", "email")
-    )
-    unassigned_rows: list[RoleAssignmentOut] = []
-    for profile in unassigned_profiles:
-        if not is_global_viewer and profile.id not in visible_user_ids:
-            continue
-        unassigned_rows.append(_serialize_unassigned_user(profile))
+    unassigned_profiles = Profile.objects.filter(role_assignments__isnull=True).select_related("department").order_by("full_name", "email")
+    if not is_global_viewer:
+        unassigned_profiles = unassigned_profiles.filter(id__in=visible_user_ids)
+    remaining = max(0, safe_limit - len(assigned_rows))
+    unassigned_rows = [_serialize_unassigned_user(p) for p in unassigned_profiles[:remaining]]
 
     return assigned_rows + unassigned_rows
 
@@ -290,8 +277,8 @@ def _validate_revoke_permission(actor: Profile, assignment: UserRole) -> tuple[i
     if is_admin(actor):
         return None
     comm = (
-        Community.objects.filter(id=assignment.scope_id).first()
-        if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id
+        assignment.scope_community
+        if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_community_id
         else None
     )
     return validate_role_assignment_for_actor(
@@ -299,7 +286,7 @@ def _validate_revoke_permission(actor: Profile, assignment: UserRole) -> tuple[i
         role=assignment.role,
         scope_type=assignment.scope_type,
         comm=comm,
-        scope_id=assignment.scope_id,
+        scope_id=assignment.scope_community_id,
         target_user=assignment.user,
     )
 
@@ -328,9 +315,9 @@ def _apply_role_change(
             scope_type=new_scope_type,
         ).exclude(id=assignment.id)
         if new_scope_id is not None:
-            existing = dup_filter.filter(scope_id=new_scope_id).select_related("user", "role").first()
+            existing = dup_filter.filter(scope_community_id=new_scope_id).select_related("user", "role").first()
         else:
-            existing = dup_filter.filter(scope_id__isnull=True).select_related("user", "role").first()
+            existing = dup_filter.filter(scope_community__isnull=True).select_related("user", "role").first()
 
         if existing is not None:
             assignment.delete()
@@ -339,7 +326,7 @@ def _apply_role_change(
         else:
             assignment.role = new_role
             assignment.scope_type = new_scope_type
-            assignment.scope_id = new_scope_id
+            assignment.scope_community_id = new_scope_id
             assignment.save()
             resulting = assignment
             merged = False
@@ -366,7 +353,7 @@ def _apply_role_change(
     return resulting
 
 
-@router.post("/assignments", response={201: RoleAssignmentOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
+@router.post("/assignments", response={201: RoleAssignmentOut, 400: MessageOut, 403: MessageOut}, auth=PassiffyJWTAuth())
 @require_role_management
 def assign_user_role(request, payload: RoleAssignIn):
     actor: Profile = request.auth
@@ -399,7 +386,7 @@ def assign_user_role(request, payload: RoleAssignIn):
         user=user,
         role=role,
         scope_type=payload.scope_type,
-        scope_id=scope_id,
+        scope_community_id=scope_id,
     )
     log_activity(
         actor=actor,
@@ -423,7 +410,7 @@ def assign_user_role(request, payload: RoleAssignIn):
 @router.post(
     "/assignments/bulk",
     response={200: RoleAssignmentBulkOut, 400: MessageOut, 403: MessageOut},
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 @require_role_management
 def bulk_assignment_action(request, payload: RoleAssignmentBulkIn):
@@ -565,7 +552,7 @@ def bulk_assignment_action(request, payload: RoleAssignmentBulkIn):
                 user=target_user,
                 role=new_role,
                 scope_type=payload.scope_type,
-                scope_id=scope_id,
+                scope_community_id=scope_id,
             )
             log_activity(
                 actor=actor,
@@ -722,7 +709,7 @@ def bulk_assignment_action(request, payload: RoleAssignmentBulkIn):
                 user=target_user,
                 role=new_role,
                 scope_type=payload.scope_type,
-                scope_id=scope_id,
+                scope_community_id=scope_id,
             )
             log_activity(
                 actor=actor,
@@ -835,7 +822,7 @@ def bulk_assignment_action(request, payload: RoleAssignmentBulkIn):
 @router.patch(
     "/assignments/{assignment_id}",
     response={200: RoleAssignmentOut, 400: MessageOut, 403: MessageOut, 404: MessageOut},
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 @require_role_management
 def update_user_role_assignment(
@@ -878,7 +865,7 @@ def update_user_role_assignment(
     return 200, _serialize_assignment(resulting, community_name=community_name)
 
 
-@router.delete("/assignments/{assignment_id}", response={200: MessageOut, 403: MessageOut}, auth=JWTAuth())
+@router.delete("/assignments/{assignment_id}", response={200: MessageOut, 403: MessageOut}, auth=PassiffyJWTAuth())
 @require_role_management
 def revoke_user_role(request, assignment_id: UUID):
     actor: Profile = request.auth
@@ -912,7 +899,7 @@ def revoke_user_role(request, assignment_id: UUID):
     return 200, {"detail": "Role assignment removed."}
 
 
-@router.patch("/{role_id}", response={200: RoleOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@router.patch("/{role_id}", response={200: RoleOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=PassiffyJWTAuth())
 @require_role_management
 def update_role(request, role_id: UUID, payload: RoleUpdateIn):
     actor: Profile = request.auth
@@ -932,17 +919,19 @@ def update_role(request, role_id: UUID, payload: RoleUpdateIn):
         new_slug = slugify(data["slug"]).replace("-", "_").strip("_")
         if not new_slug:
             return 400, {"detail": "Slug cannot be blank."}
-        if Role.objects.filter(slug=new_slug).exclude(id=role.id).exists():
+        if Role.objects.filter(slug__iexact=new_slug).exclude(id=role.id).exists():
             return 409, {"detail": "Another role already uses this slug."}
         role.slug = new_slug
 
     if "rank" in data and data["rank"] is not None:
         role.rank = data["rank"]
 
-    if "permissions_json" in data and data["permissions_json"] is not None:
-        role.permissions_json = _normalize_permissions(data["permissions_json"])
+    with transaction.atomic():
+        role.save()
+        if "permissions_json" in data and data["permissions_json"] is not None:
+            role.set_permissions(_normalize_permissions(data["permissions_json"]))
 
-    role.save()
+    role = Role.objects.prefetch_related("role_permissions").get(id=role.id)
     log_activity(
         actor=actor,
         action="role.update",
@@ -954,7 +943,7 @@ def update_role(request, role_id: UUID, payload: RoleUpdateIn):
     return 200, _serialize_role(role)
 
 
-@router.delete("/{role_id}", response={200: MessageOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
+@router.delete("/{role_id}", response={200: MessageOut, 400: MessageOut, 403: MessageOut}, auth=PassiffyJWTAuth())
 @require_role_management
 def delete_role(request, role_id: UUID):
     actor: Profile = request.auth

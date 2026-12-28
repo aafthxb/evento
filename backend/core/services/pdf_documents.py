@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from io import BytesIO
+from xml.sax.saxutils import escape as xml_escape
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
@@ -130,6 +131,10 @@ def group_attendees_for_od(event: Event, department: str | None = None) -> list[
     return result
 
 
+def _esc(val: object) -> str:
+    return xml_escape(str(val or ""))
+
+
 def _base_styles():
     styles = getSampleStyleSheet()
     return {
@@ -235,10 +240,10 @@ def generate_od_letters_pdf(
             story.append(PageBreak())
 
         dept_name = dept["department_name"]
-        story.append(Paragraph(COLLEGE_TITLE.upper(), st["college"]))
+        story.append(Paragraph(_esc(COLLEGE_TITLE.upper()), st["college"]))
         story.append(
             Paragraph(
-                f"Organizing Community: {event.community.name}  •  On-Duty (OD) Attendance Recommendation",
+                f"Organizing Community: {_esc(event.community.name)}  •  On-Duty (OD) Attendance Recommendation",
                 st["sub"],
             )
         )
@@ -247,8 +252,8 @@ def generate_od_letters_pdf(
         meta_tbl = Table(
             [
                 [
-                    Paragraph(f"<b>Ref:</b> EV/OD/{ref_base}/{dept['department_slug'].upper()[:6]}", st["small"]),
-                    Paragraph(f"<b>Date:</b> {today_str}", ParagraphStyle("R", parent=st["small"], alignment=2)),
+                    Paragraph(f"<b>Ref:</b> EV/OD/{_esc(ref_base)}/{_esc(dept['department_slug'].upper()[:6])}", st["small"]),
+                    Paragraph(f"<b>Date:</b> {_esc(today_str)}", ParagraphStyle("R", parent=st["small"], alignment=2)),
                 ]
             ],
             colWidths=[11 * cm, 6.4 * cm],
@@ -257,11 +262,11 @@ def generate_od_letters_pdf(
         story.append(meta_tbl)
         story.append(Spacer(1, 10))
 
-        story.append(Paragraph("To,<br/><b>The Head of Department,</b><br/>Department of " + dept_name + ",<br/>" + COLLEGE_TITLE + ".", st["body"]))
+        story.append(Paragraph(f"To,<br/><b>The Head of Department,</b><br/>Department of {_esc(dept_name)},<br/>{_esc(COLLEGE_TITLE)}.", st["body"]))
         story.append(Spacer(1, 6))
         story.append(
             Paragraph(
-                f"<b>Subject:</b> Request for On-Duty (OD) Attendance — <i>{event.title}</i> ({local_start.strftime('%d %b %Y')})",
+                f"<b>Subject:</b> Request for On-Duty (OD) Attendance — <i>{_esc(event.title)}</i> ({_esc(local_start.strftime('%d %b %Y'))})",
                 st["body"],
             )
         )
@@ -270,8 +275,8 @@ def generate_od_letters_pdf(
         story.append(
             Paragraph(
                 f"This is to certify that the following <b>{dept['attendee_count']}</b> student(s) from the "
-                f"Department of <b>{dept_name}</b> actively participated in <b>{event.title}</b>, organized by "
-                f"<b>{event.community.name}</b> on <b>{date_str}</b> at <b>{venue_str}</b>. "
+                f"Department of <b>{_esc(dept_name)}</b> actively participated in <b>{_esc(event.title)}</b>, organized by "
+                f"<b>{_esc(event.community.name)}</b> on <b>{_esc(date_str)}</b> at <b>{_esc(venue_str)}</b>. "
                 f"Their attendance has been digitally verified"
                 + (" across both Morning and Afternoon sessions." if event.attendance_mode == AttendanceMode.DUAL else ".")
                 + " We kindly request you to grant them On-Duty (OD) attendance for the above period.",
@@ -328,10 +333,10 @@ def generate_od_letters_pdf(
                 table_rows.append(
                     [
                         Paragraph(str(sl), st["cell"]),
-                        Paragraph(student["full_name"], st["cell"]),
-                        Paragraph(cohort["cohort_label"], st["cell"]),
-                        Paragraph(student["roll_number"] or "", st["cell"]),
-                        Paragraph(session_note, st["cell"]),
+                        Paragraph(_esc(student["full_name"]), st["cell"]),
+                        Paragraph(_esc(cohort["cohort_label"]), st["cell"]),
+                        Paragraph(_esc(student["roll_number"] or ""), st["cell"]),
+                        Paragraph(_esc(session_note), st["cell"]),
                     ]
                 )
                 sl += 1
@@ -352,7 +357,7 @@ def generate_od_letters_pdf(
         sig_tbl = Table(
             [
                 [
-                    Paragraph(f"<b>{requester_name}</b><br/>Event Coordinator<br/>{event.community.name}", st["small"]),
+                    Paragraph(f"<b>{_esc(requester_name)}</b><br/>Event Coordinator<br/>{_esc(event.community.name)}", st["small"]),
                     Paragraph("<b>Signature of HOD / Principal</b><br/>With College Seal", ParagraphStyle("SR", parent=st["small"], alignment=2)),
                 ]
             ],
@@ -468,7 +473,7 @@ def generate_event_report_pdf(
     story = []
 
     answers = (report.answers_json if report and isinstance(report.answers_json, dict) else {}) or {}
-    photo_urls = (report.photo_urls if report and isinstance(report.photo_urls, list) else []) or []
+    photo_urls = report.get_photo_urls_list() if report is not None else []
 
     local_start = event.start_at.astimezone(IST)
     local_end = event.end_at.astimezone(IST)
@@ -482,17 +487,17 @@ def generate_event_report_pdf(
     # Event Metadata Table
     story.append(Paragraph("1. Event Overview", st["h2"]))
     meta_rows = [
-        [Paragraph("<b>Event Title</b>", st["cell_bold"]), Paragraph(event.title, st["cell"])],
-        [Paragraph("<b>Organizing Community</b>", st["cell_bold"]), Paragraph(f"{event.community.name} ({event.community.kind.title()})", st["cell"])],
-        [Paragraph("<b>Date &amp; Time</b>", st["cell_bold"]), Paragraph(f"{local_start.strftime('%d %b %Y, %I:%M %p')} – {local_end.strftime('%d %b %Y, %I:%M %p')} IST", st["cell"])],
-        [Paragraph("<b>Venue / Mode</b>", st["cell_bold"]), Paragraph(f"{venue_str} ({event.event_mode.replace('_', ' ').title()})", st["cell"])],
+        [Paragraph("<b>Event Title</b>", st["cell_bold"]), Paragraph(_esc(event.title), st["cell"])],
+        [Paragraph("<b>Organizing Community</b>", st["cell_bold"]), Paragraph(_esc(f"{event.community.name} ({event.community.kind.title()})"), st["cell"])],
+        [Paragraph("<b>Date &amp; Time</b>", st["cell_bold"]), Paragraph(_esc(f"{local_start.strftime('%d %b %Y, %I:%M %p')} – {local_end.strftime('%d %b %Y, %I:%M %p')} IST"), st["cell"])],
+        [Paragraph("<b>Venue / Mode</b>", st["cell_bold"]), Paragraph(_esc(f"{venue_str} ({event.event_mode.replace('_', ' ').title()})"), st["cell"])],
         [Paragraph("<b>Attendance Mode</b>", st["cell_bold"]), Paragraph("Dual Session (Morning + Afternoon)" if event.attendance_mode == AttendanceMode.DUAL else "Single Scan", st["cell"])],
-        [Paragraph("<b>Coordinator</b>", st["cell_bold"]), Paragraph(event.created_by.full_name, st["cell"])],
+        [Paragraph("<b>Coordinator</b>", st["cell_bold"]), Paragraph(_esc(event.created_by.full_name), st["cell"])],
     ]
     if answers.get("resource_person"):
-        meta_rows.append([Paragraph("<b>Resource Person</b>", st["cell_bold"]), Paragraph(str(answers["resource_person"]), st["cell"])])
+        meta_rows.append([Paragraph("<b>Resource Person</b>", st["cell_bold"]), Paragraph(_esc(answers["resource_person"]), st["cell"])])
     if answers.get("resource_person_designation"):
-        meta_rows.append([Paragraph("<b>Designation / Org</b>", st["cell_bold"]), Paragraph(str(answers["resource_person_designation"]), st["cell"])])
+        meta_rows.append([Paragraph("<b>Designation / Org</b>", st["cell_bold"]), Paragraph(_esc(answers["resource_person_designation"]), st["cell"])])
 
     meta_tbl = Table(meta_rows, colWidths=[4.8 * cm, 12.6 * cm])
     meta_tbl.setStyle(
@@ -552,8 +557,8 @@ def generate_event_report_pdf(
         ]]
         for item in breakdown["by_department"]:
             d_rows.append([
-                Paragraph(item["department_name"], st["cell"]),
-                Paragraph(item["cohort_label"], st["cell"]),
+                Paragraph(_esc(item["department_name"]), st["cell"]),
+                Paragraph(_esc(item["cohort_label"]), st["cell"]),
                 Paragraph(str(item["count"]), st["cell"]),
             ])
         d_tbl = Table(d_rows, colWidths=[7.4 * cm, 6.2 * cm, 3.8 * cm], repeatRows=1)
@@ -579,7 +584,7 @@ def generate_event_report_pdf(
         ]]
         for item in breakdown["by_ticket"]:
             t_rows.append([
-                Paragraph(item["ticket_name"], st["cell"]),
+                Paragraph(_esc(item["ticket_name"]), st["cell"]),
                 Paragraph(str(item["registered"]), st["cell"]),
                 Paragraph(str(item["attended"]), st["cell"]),
             ])
@@ -608,7 +613,7 @@ def generate_event_report_pdf(
         val = str(answers.get(key) or "").strip()
         if val:
             story.append(Paragraph(heading, st["h2"]))
-            story.append(Paragraph(val.replace("\n", "<br/>"), st["body"]))
+            story.append(Paragraph(_esc(val).replace("\n", "<br/>"), st["body"]))
 
     # Event Photos Grid (2 columns, up to 6 images)
     photo_flowables = []
@@ -643,9 +648,9 @@ def generate_event_report_pdf(
     sig_tbl = Table(
         [
             [
-                Paragraph(f"<b>Prepared by:</b> {event.created_by.full_name}<br/>Coordinator, {event.community.name}", st["small"]),
+                Paragraph(f"<b>Prepared by:</b> {_esc(event.created_by.full_name)}<br/>Coordinator, {_esc(event.community.name)}", st["small"]),
                 Paragraph(
-                    f"<b>Approved by:</b> {event.approver.full_name if event.approver_id else 'HOD / Principal'}<br/>Generated on {timezone.now().astimezone(IST).strftime('%d %b %Y')}",
+                    f"<b>Approved by:</b> {_esc(event.approver.full_name if event.approver_id else 'HOD / Principal')}<br/>Generated on {_esc(timezone.now().astimezone(IST).strftime('%d %b %Y'))}",
                     ParagraphStyle("RS", parent=st["small"], alignment=2),
                 ),
             ]

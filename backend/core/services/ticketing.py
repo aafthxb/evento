@@ -1,8 +1,8 @@
 """Ticketing, QR token issuance, Multi-UPI round-robin rotation, and template config defaults."""
 from decimal import Decimal
 import re
+import secrets
 from urllib.parse import quote
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
@@ -22,10 +22,10 @@ CONFIRMED_STATUSES = (
 
 
 def issue_qr_token(event_slug: str) -> str:
-    """Mint a unique, readable QR token scoped with event prefix."""
+    """Mint a unique, unguessable 128-bit QR token scoped with event prefix."""
     clean = re.sub(r"[^A-Z0-9]", "", (event_slug or "EV").upper())[:6] or "EVENT"
     while True:
-        token = f"EV-{clean}-{uuid4().hex[:8].upper()}"
+        token = f"EV-{clean}-{secrets.token_hex(16).upper()}"
         if not Registration.objects.filter(qr_token=token).exists():
             return token
 
@@ -52,6 +52,10 @@ def build_upi_deep_link(
 
 
 def registration_amount(reg: Registration) -> Decimal:
+    """Return immutable fee snapshot captured at registration time (fallback for legacy zero rows)."""
+    snapshot = getattr(reg, "amount_snapshot", None)
+    if snapshot is not None:
+        return Decimal(str(snapshot))
     if reg.ticket_id:
         return Decimal(str(reg.ticket.price or 0))
     return Decimal(str(reg.event.registration_fee or 0))
@@ -77,7 +81,7 @@ def select_next_upi_account(event: Event) -> EventUpiAccount:
         accounts = list(
             EventUpiAccount.objects.select_for_update()
             .filter(event_id=event.id, is_active=True)
-            .order_by("last_assigned_at", "created_at", "label")
+            .order_by("id")
         )
         if not accounts:
             raise HttpError(

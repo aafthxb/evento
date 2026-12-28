@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -18,8 +19,13 @@ import { ManageEventAction } from "@/components/ManageEventAction";
 import { MobileHeader } from "@/components/MobileHeader";
 import { BRAND } from "@/config/brand";
 import { serverApiFetch, type EventDetail } from "@/lib/api";
+import { safeExternalUrl, sanitizeRichHtml } from "@/lib/htmlSanitize";
 
 export const dynamic = "force-dynamic";
+
+const getEventBySlugCached = cache(async (slug: string): Promise<EventDetail | null> => {
+  return serverApiFetch<EventDetail>(`/events/by-slug/${encodeURIComponent(slug)}`);
+});
 
 function stripHtml(html: string): string {
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -47,9 +53,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const event = await serverApiFetch<EventDetail>(
-    `/events/by-slug/${encodeURIComponent(slug)}`
-  );
+  const event = await getEventBySlugCached(slug);
   if (!event) {
     return { title: `Event Not Found` };
   }
@@ -75,9 +79,7 @@ export default async function EventDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const event = await serverApiFetch<EventDetail>(
-    `/events/by-slug/${encodeURIComponent(slug)}`
-  );
+  const event = await getEventBySlugCached(slug);
   if (!event) {
     notFound();
   }
@@ -85,9 +87,14 @@ export default async function EventDetailPage({
   const socialEntries = Object.entries(event.social_links_json || {}).filter(
     ([, value]) => typeof value === "string" && value.trim().length > 0
   );
-  const mediaLinks = (event.media_links_json || []).filter(
-    (item) => item && typeof item.url === "string" && item.url.trim().length > 0
-  );
+  const mediaLinks = (event.media_links_json || [])
+    .map((item) => {
+      const safeUrl = item ? safeExternalUrl(item.url) : null;
+      return safeUrl ? { ...item, url: safeUrl } : null;
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+  const sanitizedDescriptionHtml = sanitizeRichHtml(event.description_rich_html);
+  const safeMeetingUrl = safeExternalUrl(event.meeting_url);
   const isClosed =
     event.is_registration_closed ||
     (event.reg_close_at ? new Date(event.reg_close_at) < new Date() : false);
@@ -159,10 +166,10 @@ export default async function EventDetailPage({
               {/* About Rich Text */}
               <section className="flex flex-col gap-2">
                 <h2 className="font-headline text-headline-sm text-on-surface">About</h2>
-                {event.description_rich_html ? (
+                {sanitizedDescriptionHtml ? (
                   <div
                     className="rich-content font-body text-body-md text-on-surface-secondary leading-relaxed"
-                    dangerouslySetInnerHTML={{ __html: event.description_rich_html }}
+                    dangerouslySetInnerHTML={{ __html: sanitizedDescriptionHtml }}
                   />
                 ) : (
                   <p className="font-body text-body-md text-on-surface-muted">
@@ -211,11 +218,11 @@ export default async function EventDetailPage({
                   </h2>
                   <div className="flex flex-wrap gap-2.5">
                     {socialEntries.map(([key, value]) => {
-                      const isUrl = /^https?:\/\//i.test(value);
-                      return isUrl ? (
+                      const safeSocialUrl = safeExternalUrl(value);
+                      return safeSocialUrl ? (
                         <a
                           key={key}
-                          href={value}
+                          href={safeSocialUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary capitalize"
@@ -266,9 +273,9 @@ export default async function EventDetailPage({
                     {event.venue_details && (
                       <div className="text-on-surface-muted">{event.venue_details}</div>
                     )}
-                    {event.event_mode === "online" && event.meeting_url && (
+                    {event.event_mode === "online" && safeMeetingUrl && (
                       <a
-                        href={event.meeting_url}
+                        href={safeMeetingUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-primary hover:underline inline-flex items-center gap-1 mt-0.5"

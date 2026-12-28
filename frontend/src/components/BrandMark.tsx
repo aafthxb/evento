@@ -24,6 +24,8 @@ export function BrandMark({
     <img
       src="/icons/passiffy-wordmark.png"
       alt="Passiffy"
+      width={3454}
+      height={1148}
       className={`w-auto object-contain block shrink-0 ${imgClassName ?? "h-9"}`}
     />
   );

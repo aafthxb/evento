@@ -104,6 +104,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const refreshUserRef = useRef<() => Promise<Profile | null>>(async () => null);
+
   useEffect(() => {
     const clearClientAuth = () => {
       authGenRef.current += 1;
@@ -114,10 +116,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     const handleStorage = (event: StorageEvent) => {
-      if (
-        (event.key === ACCESS_TOKEN_KEY && !event.newValue) ||
-        (event.key === AUTH_SNAPSHOT_KEY && !event.newValue)
-      ) {
+      if (event.key === ACCESS_TOKEN_KEY && event.newValue !== event.oldValue) {
+        if (!event.newValue) {
+          clearClientAuth();
+        } else {
+          void refreshUserRef.current();
+        }
+        return;
+      }
+      if (event.key === AUTH_SNAPSHOT_KEY && !event.newValue) {
         clearClientAuth();
       }
     };
@@ -170,6 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     }
   }, []);
+  refreshUserRef.current = refreshUser;
 
   const logout = useCallback(() => {
     authGenRef.current += 1;

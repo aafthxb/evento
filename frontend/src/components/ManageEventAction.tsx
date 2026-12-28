@@ -6,6 +6,7 @@ import { Settings2 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { eventsApi, getAccessToken } from "@/lib/api";
+import { swrFetch } from "@/lib/memoryCache";
 
 interface ManageEventActionProps {
   slug: string;
@@ -24,8 +25,11 @@ export function ManageEventAction({ slug, variant }: ManageEventActionProps) {
     }
 
     let active = true;
-    eventsApi
-      .getBySlug(slug, true)
+    swrFetch(
+      `/events/by-slug/${encodeURIComponent(slug)}::auth`,
+      () => eventsApi.getBySlug(slug, true),
+      { freshMs: 15_000 }
+    )
       .then((detail) => {
         if (!active) return;
         const canAccess = Boolean(

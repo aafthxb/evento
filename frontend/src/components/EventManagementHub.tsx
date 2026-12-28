@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -22,19 +23,55 @@ import {
 
 import { AdminModal } from "@/components/AdminModal";
 import { useAuth } from "@/components/AuthProvider";
-import { CollaboratorsPanel } from "@/components/CollaboratorsPanel";
-import { EventEditor } from "@/components/EventEditor";
-import { GuestsPanel } from "@/components/GuestsPanel";
-import { InsightsPanel } from "@/components/InsightsPanel";
 import { MobileHeader } from "@/components/MobileHeader";
 import { refreshNotifications } from "@/components/NotificationBell";
-import { ODAndReportsPanel } from "@/components/ODAndReportsPanel";
 import { EventManagementHubSkeleton } from "@/components/PageSkeletons";
-import { PaymentsWaitlistPanel } from "@/components/PaymentsWaitlistPanel";
-import { QRScannerPanel } from "@/components/QRScannerPanel";
-import { TemplateBuilderPanel } from "@/components/TemplateBuilderPanel";
 import { useToast } from "@/components/ToastProvider";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
+
+function HubPanelLoading() {
+  return (
+    <div className="glass-panel rounded-md p-6 flex flex-col gap-3" aria-busy="true">
+      <Skeleton className="h-6 w-48" />
+      <Skeleton className="h-4 w-72 max-w-full" />
+      <Skeleton className="h-40 w-full rounded" />
+    </div>
+  );
+}
+
+const CollaboratorsPanel = dynamic(
+  () => import("@/components/CollaboratorsPanel").then((m) => m.CollaboratorsPanel),
+  { ssr: false, loading: HubPanelLoading }
+);
+const EventEditor = dynamic(
+  () => import("@/components/EventEditor").then((m) => m.EventEditor),
+  { ssr: false, loading: HubPanelLoading }
+);
+const GuestsPanel = dynamic(
+  () => import("@/components/GuestsPanel").then((m) => m.GuestsPanel),
+  { ssr: false, loading: HubPanelLoading }
+);
+const InsightsPanel = dynamic(
+  () => import("@/components/InsightsPanel").then((m) => m.InsightsPanel),
+  { ssr: false, loading: HubPanelLoading }
+);
+const ODAndReportsPanel = dynamic(
+  () => import("@/components/ODAndReportsPanel").then((m) => m.ODAndReportsPanel),
+  { ssr: false, loading: HubPanelLoading }
+);
+const PaymentsWaitlistPanel = dynamic(
+  () => import("@/components/PaymentsWaitlistPanel").then((m) => m.PaymentsWaitlistPanel),
+  { ssr: false, loading: HubPanelLoading }
+);
+const QRScannerPanel = dynamic(
+  () => import("@/components/QRScannerPanel").then((m) => m.QRScannerPanel),
+  { ssr: false, loading: HubPanelLoading }
+);
+const TemplateBuilderPanel = dynamic(
+  () => import("@/components/TemplateBuilderPanel").then((m) => m.TemplateBuilderPanel),
+  { ssr: false, loading: HubPanelLoading }
+);
 import {
   formatEventStatusLabel,
   MANAGEMENT_HUB_TABS,

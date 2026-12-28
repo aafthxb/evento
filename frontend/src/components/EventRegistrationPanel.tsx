@@ -114,7 +114,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
 
   const tickets: EventTicket[] = useMemo(() => event.tickets || [], [event.tickets]);
 
-  const loadState = async () => {
+  const loadState = async (force = false) => {
     if (authLoading) return;
     if (!user || !getAccessToken()) {
       setMyRegs([]);
@@ -123,13 +123,9 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
     }
     setLoading(true);
     try {
-      const regs = await registrationsApi.myTickets(event.id);
-      setMyRegs(regs);
-      // Keep global offline QR pass store fresh when confirmed passes exist
-      registrationsApi
-        .myTickets()
-        .then((all) => saveOfflineTickets(all))
-        .catch(() => undefined);
+      const all = await registrationsApi.myTickets(undefined, force ? { force: true } : undefined);
+      setMyRegs(all.filter((r) => r.event_id === event.id));
+      void saveOfflineTickets(all).catch(() => undefined);
     } catch {
       setMyRegs([]);
     } finally {
@@ -172,7 +168,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
         ticket_ids: event.has_multiple_tickets ? selectedTierIds : [],
       });
       setSelectedTierIds([]);
-      await loadState();
+      await loadState(true);
       if (created.some((r) => r.status === "payment_pending")) {
         setDrawerOpen(true);
         setNotice("Slot reserved! Complete your UPI payment in the drawer to unlock QR passes.");
@@ -234,7 +230,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
       setDrawerOpen(false);
       setUtrNumber("");
       setReceiptFile(null);
-      await loadState();
+      await loadState(true);
       setNotice("Payment proof submitted! Organizer verification will issue your QR pass.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to submit payment proof.");

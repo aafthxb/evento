@@ -26,6 +26,9 @@ from config.upload_policy import (
     MIME_TO_EXTENSION,
 )
 
+# Set Pillow decompression-bomb guard once at module load (thread-safe).
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
 _DATA_URI_RE = re.compile(
     r"^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$",
     re.IGNORECASE,
@@ -143,8 +146,6 @@ def validate_image_upload(
             f"Invalid or unsupported {label.lower()} file. Allowed formats: {ALLOWED_IMAGE_FORMAT_LABEL}.",
         )
 
-    previous_max_pixels = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     try:
         with Image.open(BytesIO(file_bytes)) as img:
             fmt = (img.format or "").upper()
@@ -185,8 +186,6 @@ def validate_image_upload(
             400,
             f"Corrupt or unreadable {label.lower()} file. Please upload a valid {ALLOWED_IMAGE_FORMAT_LABEL} image.",
         )
-    finally:
-        Image.MAX_IMAGE_PIXELS = previous_max_pixels
 
     return ValidatedImage(
         raw_bytes=file_bytes,

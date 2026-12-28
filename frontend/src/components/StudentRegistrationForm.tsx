@@ -8,6 +8,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { BrandMark } from "@/components/BrandMark";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ApiError, authApi } from "@/lib/api";
+import { isSafeInternalPath } from "@/lib/htmlSanitize";
 import { getEmailError, normalizeEmail } from "@/lib/validation";
 
 export function AuthCardSkeleton() {
@@ -45,10 +46,7 @@ export function StudentRegistrationForm() {
   const { user, authLoading, setUser } = useAuth();
 
   const rawNext = searchParams.get("next")?.trim();
-  const nextPath =
-    rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
-      ? rawNext
-      : "/dashboard";
+  const nextPath = isSafeInternalPath(rawNext) ? rawNext : "/dashboard";
   const isPasswordResetFlow = Boolean(
     searchParams.get("uid") ||
       searchParams.get("token") ||

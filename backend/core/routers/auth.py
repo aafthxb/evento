@@ -1,34 +1,26 @@
-"""Authentication and student profile router (JWT via django-ninja-jwt)."""
+"""Authentication and student profile router (hardened JWT with token_version revocation)."""
 import json
 import logging
 import urllib.request
 
 from django.conf import settings
 from django.contrib.auth import authenticate
+from django.contrib.auth.models import update_last_login
+from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from ninja import File, Router, UploadedFile
 from ninja.errors import HttpError
-from ninja_jwt.authentication import JWTAuth
 from ninja_jwt.exceptions import TokenError
 from ninja_jwt.tokens import RefreshToken
 
-from config.permissions import (
-    get_account_provisioning_scope,
-    get_actor_grantable_permissions,
-    get_effective_permissions,
-    get_hod_department_ids,
-    get_role_management_scope,
-    get_user_directory_scope,
-    get_user_max_role_rank,
-    get_viewable_manage_community_ids,
-    has_global_event_view_manage_access,
-)
+from config.auth import PassiffyJWTAuth, mint_access_from_refresh, mint_token_pair
+from config.permissions import build_user_permission_context, is_admin
 from config.upload_policy import AVATAR_IMAGE_MAX_BYTES
 from core.models import (
     AccountType,
@@ -38,17 +30,6 @@ from core.models import (
     EventCollaborator,
     Profile,
     StaffDesignation,
-    UserRole,
-)
-from core.services.media_validation import (
-    read_uploaded_file_bytes,
-    validate_image_upload,
-    validate_image_url,
-)
-from core.services.storage import (
-    SupabaseStorageError,
-    is_supabase_storage_configured,
-    persist_profile_avatar,
 )
 from core.schemas import (
     AuthTokenOut,
@@ -61,6 +42,17 @@ from core.schemas import (
     TokenRefreshIn,
     TokenRefreshOut,
     UserRoleOut,
+)
+from core.services.media_validation import (
+    read_uploaded_file_bytes,
+    validate_image_upload,
+    validate_image_url,
+)
+from core.services.security import enforce_rate_limit, get_client_ip
+from core.services.storage import (
+    SupabaseStorageError,
+    is_supabase_storage_configured,
+    persist_profile_avatar,
 )
 
 logger = logging.getLogger(__name__)
@@ -97,7 +89,8 @@ def _resolve_department(department_id=None, department_name: str | None = None) 
 
 
 def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
-    assignments = UserRole.objects.filter(user=user).select_related("role")
+    """Serialize Profile using a single-pass UserPermissionContext (~3 DB queries total)."""
+    ctx = build_user_permission_context(user)
     roles_out = [
         UserRoleOut(
             id=a.id,
@@ -106,32 +99,32 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
             role_name=a.role.name,
             role_rank=a.role.rank,
             scope_type=a.scope_type,
-            scope_id=a.scope_id,
+            scope_id=a.scope_community_id,
         )
-        for a in assignments
+        for a in ctx.assignments
     ]
-    role_scope = get_role_management_scope(user)
-    provisioning_scope = get_account_provisioning_scope(user)
-    max_rank = get_user_max_role_rank(user)
+    role_scope = ctx.role_management_scope
+    provisioning_scope = ctx.account_provisioning_scope
+    directory_scope = ctx.user_directory_scope
+
     effective_dept_id = user.department_id
-    if effective_dept_id is None:
-        hod_depts = get_hod_department_ids(user)
-        if len(hod_depts) == 1:
-            effective_dept_id = next(iter(hod_depts))
-    effective_perms = get_effective_permissions(user, community_id=effective_dept_id)
+    if effective_dept_id is None and len(ctx.hod_dept_ids) == 1:
+        effective_dept_id = next(iter(ctx.hod_dept_ids))
+
+    effective_perms = ctx.effective_permissions(community_id=effective_dept_id)
     if role_scope["can_manage_roles"]:
         effective_perms = effective_perms | {"roles.manage"}
         if role_scope["is_global"]:
-            effective_perms = effective_perms | get_actor_grantable_permissions(user)
+            effective_perms = effective_perms | ctx.grantable_permissions()
     if provisioning_scope["can_create_accounts"]:
         effective_perms = effective_perms | {"accounts.create"}
-    directory_scope = get_user_directory_scope(user)
     if directory_scope["can_view"]:
         effective_perms = effective_perms | {
             "users.view_all" if directory_scope["is_global"] else "users.view_department"
         }
-    if has_global_event_view_manage_access(user) or get_viewable_manage_community_ids(user):
+    if ctx.has_global_view_manage or ctx.viewable_manage_community_ids:
         effective_perms = effective_perms | {"event.view_manage"}
+
     return ProfileOut(
         id=user.id,
         full_name=user.full_name,
@@ -143,7 +136,7 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         staff_id=user.staff_id,
         program_level=user.program_level,
         department_id=user.department_id,
-        department_name=user.department_name or (user.department.name if user.department_id else ""),
+        department_name=user.department.name if user.department_id else "",
         year_of_study=user.year_of_study,
         roll_number=user.roll_number,
         base_role=user.base_role,
@@ -156,7 +149,7 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
         account_creation_department_ids=sorted(
             provisioning_scope["department_ids"], key=str
         ),
-        max_role_rank=max_rank,
+        max_role_rank=ctx.max_role_rank,
         academic_label=user.academic_label,
         roles=roles_out,
         permissions=sorted(effective_perms),
@@ -166,10 +159,10 @@ def serialize_profile(user: Profile, linked_count: int = 0) -> ProfileOut:
 
 
 def _issue_tokens(user: Profile, linked_count: int = 0) -> AuthTokenOut:
-    refresh = RefreshToken.for_user(user)
+    access, refresh = mint_token_pair(user)
     return AuthTokenOut(
-        access=str(refresh.access_token),
-        refresh=str(refresh),
+        access=access,
+        refresh=refresh,
         user=serialize_profile(user, linked_count=linked_count),
     )
 
@@ -185,13 +178,27 @@ def signup(request):
     }
 
 
-@router.post("/login", response={200: AuthTokenOut, 401: MessageOut})
+@router.post("/login", response={200: AuthTokenOut, 401: MessageOut, 429: MessageOut})
 def login(request, payload: LoginIn):
+    ip = get_client_ip(request)
+    enforce_rate_limit(
+        "auth_login_ip",
+        ip,
+        limit=20,
+        window_seconds=300,
+        detail="Too many login attempts. Please wait a few minutes and try again.",
+    )
+    enforce_rate_limit(
+        "auth_login_acct",
+        f"{ip}:{payload.email}",
+        limit=10,
+        window_seconds=300,
+        detail="Too many login attempts for this email. Please wait a few minutes.",
+    )
     user = authenticate(request, username=payload.email, password=payload.password)
-    if user is None:
-        user = authenticate(request, email=payload.email, password=payload.password)
     if user is None or not user.is_active:
         return 401, {"detail": "Invalid email or password."}
+    update_last_login(None, user)
     linked_count = EventCollaborator.objects.filter(
         email__iexact=user.email,
         user__isnull=True,
@@ -199,17 +206,44 @@ def login(request, payload: LoginIn):
     return 200, _issue_tokens(user, linked_count=linked_count)
 
 
-@router.post("/refresh", response={200: TokenRefreshOut, 401: MessageOut})
+@router.post("/refresh", response={200: TokenRefreshOut, 401: MessageOut, 429: MessageOut})
 def refresh_token(request, payload: TokenRefreshIn):
+    enforce_rate_limit(
+        "auth_refresh",
+        get_client_ip(request),
+        limit=40,
+        window_seconds=300,
+        detail="Too many token refresh requests. Please wait a moment.",
+    )
     try:
         token = RefreshToken(payload.refresh)
-        return 200, TokenRefreshOut(access=str(token.access_token))
     except TokenError:
         return 401, {"detail": "Invalid or expired refresh token."}
 
+    user_id = token.get(settings.NINJA_JWT.get("USER_ID_CLAIM", "user_id"))
+    if not user_id:
+        return 401, {"detail": "Invalid refresh token."}
+    user = Profile.objects.filter(pk=user_id, is_active=True).first()
+    if user is None:
+        return 401, {"detail": "Account is inactive or no longer exists."}
+    try:
+        claim_tv = int(token.get("tv", 1))
+    except (TypeError, ValueError):
+        return 401, {"detail": "Invalid refresh token."}
+    if claim_tv != int(user.token_version or 1):
+        return 401, {"detail": "Session has been revoked. Please sign in again."}
+    return 200, TokenRefreshOut(access=mint_access_from_refresh(token, user))
+
+
+@router.post("/logout", response={200: MessageOut}, auth=PassiffyJWTAuth())
+def logout(request):
+    """Revoke all active JWT access and refresh tokens for the authenticated user."""
+    user: Profile = request.auth
+    Profile.objects.filter(pk=user.pk).update(token_version=F("token_version") + 1)
+    return 200, {"detail": "Signed out successfully."}
+
 
 def _send_password_reset_email(recipient: str, full_name: str, reset_url: str) -> None:
-    """Send password reset link via Resend API when configured, else Django send_mail."""
     app_name = getattr(settings, "APP_NAME", "Passiffy")
     from_email = getattr(settings, "DEFAULT_FROM_EMAIL", f"{app_name} <noreply@passiffy.local>")
     subject = f"[{app_name}] Reset your password"
@@ -258,9 +292,23 @@ def _send_password_reset_email(recipient: str, full_name: str, reset_url: str) -
     )
 
 
-@router.post("/forgot-password", response={200: MessageOut})
+@router.post("/forgot-password", response={200: MessageOut, 429: MessageOut})
 def forgot_password(request, payload: ForgotPasswordIn):
-    """Send a password reset link without revealing whether the email exists."""
+    ip = get_client_ip(request)
+    enforce_rate_limit(
+        "auth_forgot_ip",
+        ip,
+        limit=10,
+        window_seconds=900,
+        detail="Too many password reset requests. Please wait and try again.",
+    )
+    enforce_rate_limit(
+        "auth_forgot_email",
+        payload.email,
+        limit=5,
+        window_seconds=900,
+        detail="Too many password reset requests for this email. Please wait and try again.",
+    )
     generic_message = "If an account exists with that email, a reset link has been sent."
     user = Profile.objects.filter(email__iexact=payload.email, is_active=True).first()
     if user is not None:
@@ -276,12 +324,15 @@ def forgot_password(request, payload: ForgotPasswordIn):
     return 200, {"detail": generic_message}
 
 
-@router.post("/reset-password", response={200: MessageOut, 400: MessageOut})
+@router.post("/reset-password", response={200: MessageOut, 400: MessageOut, 429: MessageOut})
 def reset_password(request, payload: ResetPasswordIn):
-    """Validate uid + token and update the user's password."""
-    if len(payload.new_password) < 8:
-        return 400, {"detail": "Password must be at least 8 characters long."}
-
+    enforce_rate_limit(
+        "auth_reset",
+        get_client_ip(request),
+        limit=10,
+        window_seconds=900,
+        detail="Too many password reset attempts. Please wait and try again.",
+    )
     user = None
     try:
         user_id = force_str(urlsafe_base64_decode(payload.uid))
@@ -292,12 +343,18 @@ def reset_password(request, payload: ResetPasswordIn):
     if user is None or not default_token_generator.check_token(user, payload.token):
         return 400, {"detail": "This password reset link is invalid or has expired."}
 
+    try:
+        validate_password(payload.new_password, user=user)
+    except DjangoValidationError as exc:
+        return 400, {"detail": " ".join(exc.messages)}
+
     user.set_password(payload.new_password)
-    user.save(update_fields=["password", "updated_at"])
+    user.token_version = int(user.token_version or 1) + 1
+    user.save(update_fields=["password", "token_version", "updated_at"])
     return 200, {"detail": "Your password has been reset successfully."}
 
 
-@router.get("/me", response=ProfileOut, auth=JWTAuth())
+@router.get("/me", response=ProfileOut, auth=PassiffyJWTAuth())
 def get_me(request):
     user: Profile = request.auth
     return serialize_profile(user)
@@ -306,9 +363,10 @@ def get_me(request):
 @router.patch(
     "/me",
     response={200: ProfileOut, 400: MessageOut, 403: MessageOut, 409: MessageOut, 413: MessageOut},
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 def update_me(request, payload: ProfileUpdateIn):
+    """Self-service profile update: locks privileged identity/role/department fields."""
     user: Profile = request.auth
     data = payload.model_dump(exclude_unset=True)
 
@@ -316,12 +374,22 @@ def update_me(request, payload: ProfileUpdateIn):
         if candidate and candidate in FORBIDDEN_SELF_ASSIGN_VALUES:
             return 403, {"detail": "Admin or Super Admin cannot be self-assigned."}
 
-    if "account_type" in data and data["account_type"] is not None:
-        if data["account_type"] not in (AccountType.STUDENT, AccountType.STAFF):
-            return 400, {"detail": "Account type must be either 'student' or 'staff'."}
-        user.account_type = data["account_type"]
+    caller_is_admin = is_admin(user)
 
-    effective_account_type = user.account_type
+    # Non-admins cannot mutate account_type, designation, staff_id, or department_id/department.
+    if not caller_is_admin:
+        if "account_type" in data and data["account_type"] is not None and data["account_type"] != user.account_type:
+            return 403, {"detail": "Account type cannot be changed via self-service profile update."}
+        if "designation" in data and data["designation"] != user.designation:
+            return 403, {"detail": "Designation cannot be changed via self-service profile update."}
+        if "staff_id" in data and data["staff_id"] != user.staff_id:
+            return 403, {"detail": "Staff ID cannot be changed via self-service profile update."}
+        if "department_id" in data and data["department_id"] != user.department_id:
+            return 403, {"detail": "Department cannot be changed via self-service profile update."}
+        if "department" in data and data["department"] is not None:
+            current_dept_name = (user.department.name if user.department_id else "").strip().lower()
+            if data["department"].strip().lower() != current_dept_name:
+                return 403, {"detail": "Department cannot be changed via self-service profile update."}
 
     if "full_name" in data and data["full_name"] is not None:
         user.full_name = data["full_name"].strip()
@@ -360,46 +428,39 @@ def update_me(request, payload: ProfileUpdateIn):
         else:
             user.avatar_url = avatar_url
 
-    if "department_id" in data or "department" in data:
-        dept_obj, dept_name = _resolve_department(
-            data.get("department_id"),
-            data.get("department"),
-        )
-        user.department = dept_obj
-        user.department_name = dept_name
+    if caller_is_admin:
+        if "account_type" in data and data["account_type"] is not None:
+            if data["account_type"] not in (AccountType.STUDENT, AccountType.STAFF):
+                return 400, {"detail": "Account type must be either 'student' or 'staff'."}
+            user.account_type = data["account_type"]
+        if "department_id" in data or "department" in data:
+            dept_obj, _ = _resolve_department(
+                data.get("department_id"),
+                data.get("department"),
+            )
+            user.department = dept_obj
+        if user.account_type == AccountType.STAFF:
+            if "designation" in data:
+                desig = data["designation"]
+                if desig is not None and desig not in ALLOWED_STAFF_DESIGNATION_TO_ROLE:
+                    return 400, {
+                        "detail": "Designation must be Teacher / Faculty (teacher), HOD (hod), or Principal (principal)."
+                    }
+                user.designation = desig
+            if "staff_id" in data:
+                sid = data["staff_id"]
+                if sid and Profile.objects.filter(staff_id__iexact=sid).exclude(id=user.id).exists():
+                    return 409, {"detail": "This Staff ID is already linked to another account."}
+                user.staff_id = sid
 
-    if effective_account_type == AccountType.STAFF:
-        if "designation" in data:
-            desig = data["designation"]
-            if desig is not None and desig not in ALLOWED_STAFF_DESIGNATION_TO_ROLE:
-                return 400, {
-                    "detail": "Designation must be Teacher / Faculty (teacher), HOD (hod), or Principal (principal)."
-                }
-            user.designation = desig
-        if "staff_id" in data:
-            sid = data["staff_id"]
-            if sid and Profile.objects.filter(staff_id__iexact=sid).exclude(id=user.id).exists():
-                return 409, {"detail": "This Staff ID is already linked to another account."}
-            user.staff_id = sid
-        # Student-only fields are optional/nullable for staff
+    if user.account_type == AccountType.STAFF:
         if "program_level" in data:
             user.program_level = data["program_level"]
         if "year_of_study" in data:
             user.year_of_study = data["year_of_study"]
         if "roll_number" in data:
             user.roll_number = data["roll_number"]
-        if "account_type" in data and data["account_type"] == AccountType.STAFF:
-            # Clear stale student-only fields when switching from student to staff
-            if "program_level" not in data:
-                user.program_level = None
-            if "year_of_study" not in data:
-                user.year_of_study = None
-            if "roll_number" not in data:
-                user.roll_number = None
     else:
-        user.designation = None
-        if "staff_id" in data:
-            user.staff_id = None
         if "program_level" in data:
             user.program_level = data["program_level"]
         if "year_of_study" in data:
@@ -409,13 +470,6 @@ def update_me(request, payload: ProfileUpdateIn):
             if not reg:
                 return 400, {"detail": "Roll number is required for student accounts."}
             user.roll_number = reg
-        if "account_type" in data and data["account_type"] == AccountType.STUDENT:
-            if not user.roll_number:
-                return 400, {"detail": "Roll number is required for student accounts."}
-            if not user.program_level:
-                return 400, {"detail": "Program (UG or PG) is required for student accounts."}
-            if user.year_of_study is None:
-                return 400, {"detail": "Year of study is required for student accounts."}
 
     try:
         user.full_clean(exclude=["password"])
@@ -431,11 +485,18 @@ def update_me(request, payload: ProfileUpdateIn):
 @router.post(
     "/me/avatar",
     response={200: ProfileOut, 400: MessageOut, 413: MessageOut},
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 def upload_my_avatar(request, file: UploadedFile = File(...)):
     """Validate and permanently persist the authenticated user's profile avatar."""
     user: Profile = request.auth
+    enforce_rate_limit(
+        "avatar_upload",
+        str(user.id),
+        limit=10,
+        window_seconds=300,
+        detail="Too many avatar uploads. Please wait a few minutes.",
+    )
     raw_bytes = read_uploaded_file_bytes(
         file,
         max_bytes=AVATAR_IMAGE_MAX_BYTES,

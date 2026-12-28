@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -28,24 +29,61 @@ def _get_list(name: str, default: str = "") -> list[str]:
 
 # Brand & App Identity
 APP_NAME = os.getenv("APP_NAME", "Passiffy")
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+DEFAULT_PROD_FRONTEND_ORIGIN = "https://passiffy.vercel.app"
+DEFAULT_PROD_BACKEND_HOST = "passiffy-backend.onrender.com"
 
 # Core Security
-SECRET_KEY = os.getenv(
-    "DJANGO_SECRET_KEY",
-    "django-insecure-passiffy-dev-key-change-in-production",
+DEBUG = _get_bool("DJANGO_DEBUG", default=False)
+
+FRONTEND_URL = os.getenv(
+    "FRONTEND_URL",
+    "http://localhost:3000" if DEBUG else DEFAULT_PROD_FRONTEND_ORIGIN,
 )
-DEBUG = _get_bool("DJANGO_DEBUG", default=True)
-ALLOWED_HOSTS = _get_list(
-    "DJANGO_ALLOWED_HOSTS",
-    "localhost,127.0.0.1,.onrender.com,.vercel.app",
+
+_DEV_FALLBACK_SECRET = "django-insecure-passiffy-dev-key-change-in-production"
+_raw_secret_key = os.getenv("DJANGO_SECRET_KEY", "").strip()
+if not DEBUG:
+    if (
+        not _raw_secret_key
+        or _raw_secret_key.startswith("django-insecure-")
+        or len(_raw_secret_key) < 50
+    ):
+        raise ImproperlyConfigured(
+            "DJANGO_SECRET_KEY must be set to a random string of at least 50 characters when DJANGO_DEBUG=false."
+        )
+    SECRET_KEY = _raw_secret_key
+else:
+    SECRET_KEY = _raw_secret_key or _DEV_FALLBACK_SECRET
+
+_default_allowed_hosts = (
+    "localhost,127.0.0.1,testserver"
+    if DEBUG
+    else DEFAULT_PROD_BACKEND_HOST
 )
+ALLOWED_HOSTS = _get_list("DJANGO_ALLOWED_HOSTS", _default_allowed_hosts)
 RENDER_EXTERNAL_HOSTNAME = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
 if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = _get_bool("DJANGO_SECURE_SSL_REDIRECT", default=True)
+    SECURE_HSTS_SECONDS = int(os.getenv("DJANGO_SECURE_HSTS_SECONDS", "31536000"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = "DENY"
+    SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+else:
+    X_FRAME_OPTIONS = "DENY"
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# Rate Limiting
+RATELIMIT_ENABLED = _get_bool("RATELIMIT_ENABLED", default=True)
+TRUSTED_PROXY_COUNT = int(os.getenv("TRUSTED_PROXY_COUNT", "1"))
 
 # Application Definition
 INSTALLED_APPS = [
@@ -115,13 +153,20 @@ else:
         }
     }
 
-# Thread-safe in-process cache used only for short-TTL public read-only catalog responses.
+# Thread-safe in-process caches separated so catalog traffic can never evict rate-limit keys.
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
         "LOCATION": "passiffy-public-catalog",
         "TIMEOUT": 60,
-    }
+        "OPTIONS": {"MAX_ENTRIES": 500},
+    },
+    "ratelimit": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "passiffy-ratelimit",
+        "TIMEOUT": 900,
+        "OPTIONS": {"MAX_ENTRIES": 10000},
+    },
 }
 
 # Custom User Model
@@ -160,31 +205,44 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# CORS & CSRF
-_raw_cors_origins = _get_list(
-    "CORS_ALLOWED_ORIGINS",
-    "http://localhost:3000,http://127.0.0.1:3000",
+# CORS & CSRF — pinned strictly to configured origins (no wildcards in production)
+_default_cors_origins = (
+    "http://localhost:3000,http://127.0.0.1:3000"
+    if DEBUG
+    else DEFAULT_PROD_FRONTEND_ORIGIN
 )
+_raw_cors_origins = _get_list("CORS_ALLOWED_ORIGINS", _default_cors_origins)
 CORS_ALLOWED_ORIGINS = [origin for origin in _raw_cors_origins if "*" not in origin]
 CORS_ALLOWED_ORIGIN_REGEXES = _get_list("CORS_ALLOWED_ORIGIN_REGEXES", "")
-for _origin in _raw_cors_origins:
-    if "*" in _origin:
-        # Convert wildcard origin (e.g. https://*.vercel.app) into a regex for django-cors-headers
-        _escaped = _origin.replace(".", r"\.").replace("*", r"[^/]+")
-        CORS_ALLOWED_ORIGIN_REGEXES.append(f"^{_escaped}$")
 CORS_ALLOW_CREDENTIALS = True
 
-CSRF_TRUSTED_ORIGINS = _get_list(
-    "CSRF_TRUSTED_ORIGINS",
-    "http://localhost:3000,http://127.0.0.1:3000,https://*.vercel.app,https://*.onrender.com",
+_default_csrf_origins = (
+    "http://localhost:3000,http://127.0.0.1:3000"
+    if DEBUG
+    else f"{DEFAULT_PROD_FRONTEND_ORIGIN},https://{DEFAULT_PROD_BACKEND_HOST}"
 )
+CSRF_TRUSTED_ORIGINS = _get_list("CSRF_TRUSTED_ORIGINS", _default_csrf_origins)
 if RENDER_EXTERNAL_HOSTNAME:
     _render_origin = f"https://{RENDER_EXTERNAL_HOSTNAME}"
     if _render_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(_render_origin)
 
 # JWT Configuration (django-ninja-jwt)
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "").strip() or SECRET_KEY
+_raw_jwt_secret = os.getenv("JWT_SECRET_KEY", "").strip()
+if not DEBUG:
+    _candidate_jwt = _raw_jwt_secret or SECRET_KEY
+    if (
+        not _candidate_jwt
+        or _candidate_jwt.startswith("django-insecure-")
+        or len(_candidate_jwt) < 32
+    ):
+        raise ImproperlyConfigured(
+            "JWT_SECRET_KEY must be a strong random secret when DJANGO_DEBUG=false."
+        )
+    JWT_SECRET_KEY = _candidate_jwt
+else:
+    JWT_SECRET_KEY = _raw_jwt_secret or SECRET_KEY
+
 JWT_ACCESS_TOKEN_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_MINUTES", "60"))
 JWT_REFRESH_TOKEN_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_DAYS", "14"))
 
@@ -208,13 +266,11 @@ ALLOWED_SIGNUP_DOMAINS = [d.lower().lstrip("@") for d in _get_list("ALLOWED_SIGN
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
-# Keep SUPABASE_PUBLIC_BUCKET / SUPABASE_PRIVATE_BUCKET explicitly set to evento-public /
-# evento-private in Render and local .env until a future bucket migration.
 SUPABASE_PUBLIC_BUCKET = os.getenv("SUPABASE_PUBLIC_BUCKET", "passiffy-public")
 SUPABASE_PRIVATE_BUCKET = os.getenv("SUPABASE_PRIVATE_BUCKET", "passiffy-private")
 SUPABASE_AVATAR_DB_FALLBACK = _get_bool("SUPABASE_AVATAR_DB_FALLBACK", default=True)
 
-# Email Delivery (PRD Section 29 Default: Resend free-tier placeholder + SMTP fallback)
+# Email Delivery (Resend default + SMTP fallback)
 EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "resend").strip().lower()
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"{APP_NAME} <noreply@passiffy.local>")

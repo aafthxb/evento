@@ -5,8 +5,8 @@ from uuid import UUID
 
 from django.shortcuts import get_object_or_404
 from ninja import File, Router, UploadedFile
-from ninja_jwt.authentication import JWTAuth
 
+from config.auth import PassiffyJWTAuth
 from config.permissions import (
     get_account_provisioning_scope,
     require_account_provisioning,
@@ -34,7 +34,7 @@ from core.services.audit import log_activity
 router = Router(tags=["Accounts"])
 
 MAX_CSV_BYTES = 2 * 1024 * 1024  # 2 MB
-MAX_CSV_ROWS = 1000
+MAX_CSV_ROWS = 250
 
 
 def _normalize_row(raw_row: dict) -> dict[str, str]:
@@ -56,7 +56,7 @@ def _normalize_row(raw_row: dict) -> dict[str, str]:
         409: MessageOut,
         413: MessageOut,
     },
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 @require_account_provisioning
 def create_account(request, payload: AccountCreateIn):
@@ -98,7 +98,7 @@ def create_account(request, payload: AccountCreateIn):
         403: MessageOut,
         413: MessageOut,
     },
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 @require_account_provisioning
 def bulk_import_accounts(request, file: UploadedFile = File(...)):
@@ -240,7 +240,7 @@ def bulk_import_accounts(request, file: UploadedFile = File(...)):
         404: MessageOut,
         409: MessageOut,
     },
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 @require_permission("accounts.edit")
 def update_account_profile(request, user_id: UUID, payload: AdminProfileUpdateIn):
@@ -265,7 +265,7 @@ def update_account_profile(request, user_id: UUID, payload: AdminProfileUpdateIn
         404: MessageOut,
         409: MessageOut,
     },
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 @require_permission("accounts.delete")
 def delete_account(request, user_id: UUID):

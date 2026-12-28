@@ -16,6 +16,7 @@ from core.services.media_validation import (
     encode_validated_data_uri,
     validate_image_upload,
 )
+from core.services.security import build_signed_private_media_url
 
 logger = logging.getLogger(__name__)
 
@@ -345,10 +346,66 @@ def upload_media_file(
     target_path.parent.mkdir(parents=True, exist_ok=True)
     target_path.write_bytes(validated.raw_bytes)
 
+    if private:
+        return build_signed_private_media_url(object_path, request=request), "local"
+
     relative_url = f"{settings.MEDIA_URL.rstrip('/')}/{object_path}"
     if request is not None:
         return request.build_absolute_uri(relative_url), "local"
     return relative_url, "local"
+
+
+def create_supabase_signed_url(bucket: str, object_path: str, expires_in: int = 600) -> str | None:
+    """Generate a short-lived signed URL for a Supabase private bucket object."""
+    supabase_url = (getattr(settings, "SUPABASE_URL", "") or "").rstrip("/")
+    service_key = (getattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "") or "").strip()
+    if not supabase_url or not service_key:
+        return None
+    sign_endpoint = f"{supabase_url}/storage/v1/object/sign/{bucket}/{object_path.lstrip('/')}"
+    req = urllib.request.Request(
+        sign_endpoint,
+        data=json.dumps({"expiresIn": expires_in}).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {service_key}",
+            "apikey": service_key,
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status not in (200, 201):
+                return None
+            payload = json.loads(resp.read(8192).decode("utf-8", errors="replace"))
+            signed_path = payload.get("signedURL") or payload.get("signedUrl")
+            if isinstance(signed_path, str) and signed_path.startswith("/"):
+                return f"{supabase_url}/storage/v1{signed_path}" if not signed_path.startswith("/storage/v1/") else f"{supabase_url}{signed_path}"
+    except Exception:
+        logger.warning("Failed to create Supabase signed URL for %s/%s", bucket, object_path)
+    return None
+
+
+def resolve_private_media_url(stored_url: str | None, request=None) -> str | None:
+    """Convert stored private media reference into an expiring signed URL."""
+    if not stored_url:
+        return None
+    cleaned = stored_url.strip()
+    if not cleaned:
+        return None
+    supabase_url = (getattr(settings, "SUPABASE_URL", "") or "").rstrip("/")
+    private_bucket = getattr(settings, "SUPABASE_PRIVATE_BUCKET", "passiffy-private")
+    auth_prefix = f"{supabase_url}/storage/v1/object/authenticated/{private_bucket}/" if supabase_url else ""
+    if auth_prefix and cleaned.startswith(auth_prefix):
+        obj_path = cleaned[len(auth_prefix):]
+        signed = create_supabase_signed_url(private_bucket, obj_path)
+        return signed or cleaned
+    media_prefix = (getattr(settings, "MEDIA_URL", "/media/") or "/media/").rstrip("/") + "/"
+    if "/media/payments/" in cleaned or "/media/bug-reports/" in cleaned:
+        idx = cleaned.find(media_prefix)
+        if idx >= 0:
+            obj_path = cleaned[idx + len(media_prefix):]
+            return build_signed_private_media_url(obj_path, request=request)
+    return cleaned
 
 
 def persist_profile_avatar(

@@ -12,8 +12,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from ninja import Router
 from ninja.errors import HttpError
-from ninja_jwt.authentication import JWTAuth
-
+from config.auth import PassiffyJWTAuth
 from config.permissions import require_permission
 from core.models import Community, CommunityKind, Profile, Role, ScopeType, UserRole
 from core.schemas import (
@@ -48,11 +47,7 @@ def _serialize_community(comm: Community) -> CommunityOut:
         is_active=comm.is_active,
         coordinator_id=comm.coordinator_id,
         coordinator_name=comm.coordinator.full_name if comm.coordinator_id else None,
-        lead_user_ids=(
-            [str(uid) for uid in (comm.lead_user_ids or [])]
-            if comm.kind == CommunityKind.CLUB
-            else []
-        ),
+        lead_user_ids=comm.get_lead_user_ids(),
         created_at=comm.created_at,
         updated_at=comm.updated_at,
     )
@@ -69,7 +64,7 @@ def _parse_lead_uuids(raw_ids) -> list[UUID]:
 
 
 def _resolve_community_by_slug_or_id(slug_or_id: str) -> Community | None:
-    qs = Community.objects.select_related("coordinator")
+    qs = Community.objects.select_related("coordinator").prefetch_related("scoped_user_roles__role")
     comm = None
     try:
         comm_uuid = UUID(slug_or_id)
@@ -107,21 +102,21 @@ def _sync_leadership_roles(comm: Community, coordinator_id: UUID | None, lead_id
     UserRole.objects.filter(
         role__slug__in=["hod", "community_coordinator"],
         scope_type=ScopeType.COMMUNITY,
-        scope_id=comm.id,
+        scope_community_id=comm.id,
     ).delete()
     if coord_role and coordinator_id:
         UserRole.objects.get_or_create(
             user_id=coordinator_id,
             role=coord_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=comm.id,
+            scope_community_id=comm.id,
         )
 
     if lead_role:
         UserRole.objects.filter(
             role=lead_role,
             scope_type=ScopeType.COMMUNITY,
-            scope_id=comm.id,
+            scope_community_id=comm.id,
         ).delete()
         if comm.kind == CommunityKind.CLUB:
             for uid in lead_ids:
@@ -129,7 +124,7 @@ def _sync_leadership_roles(comm: Community, coordinator_id: UUID | None, lead_id
                     user_id=uid,
                     role=lead_role,
                     scope_type=ScopeType.COMMUNITY,
-                    scope_id=comm.id,
+                    scope_community_id=comm.id,
                 )
 
 
@@ -142,33 +137,39 @@ def list_communities(
     search: str | None = None,
 ):
     normalized_search = (search or "").strip().lower()
-    cache_key = make_catalog_key(
-        PUBLIC_COMMUNITIES_NAMESPACE,
-        op="list",
-        kind=kind,
-        active_only=active_only,
-        search=normalized_search,
+    use_cache = not normalized_search
+    cache_key = (
+        make_catalog_key(
+            PUBLIC_COMMUNITIES_NAMESPACE,
+            op="list",
+            kind=kind,
+            active_only=active_only,
+        )
+        if use_cache
+        else None
     )
-    cached = cache.get(cache_key)
-    if cached is not None:
-        response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
-        return cached
+    if cache_key:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
+            return cached
 
-    qs = Community.objects.select_related("coordinator").all()
+    qs = Community.objects.select_related("coordinator").prefetch_related("scoped_user_roles__role").all()
     if kind:
         qs = qs.filter(kind=kind)
     if active_only:
         qs = qs.filter(is_active=True)
-    if search:
+    if normalized_search:
         term = search.strip()
         qs = qs.filter(Q(name__icontains=term) | Q(slug__icontains=term) | Q(description__icontains=term))
     result = [_serialize_community(c).model_dump() for c in qs]
-    cache.set(cache_key, result, timeout=PUBLIC_COMMUNITIES_TTL)
-    response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
+    if cache_key:
+        cache.set(cache_key, result, timeout=PUBLIC_COMMUNITIES_TTL)
+        response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
     return result
 
 
-@router.get("/directory/users", response=list[UserDirectoryOut], auth=JWTAuth())
+@router.get("/directory/users", response=list[UserDirectoryOut], auth=PassiffyJWTAuth())
 @require_permission("communities.manage")
 def list_directory_users(request, search: str | None = None):
     """Admin user directory helper for one-click community leadership handovers."""
@@ -182,7 +183,7 @@ def list_directory_users(request, search: str | None = None):
             full_name=u.full_name,
             email=u.email,
             base_role=u.base_role,
-            department_name=u.department_name or (u.department.name if u.department_id else ""),
+            department_name=u.department.name if u.department_id else "",
         )
         for u in qs[:100]
     ]
@@ -190,26 +191,21 @@ def list_directory_users(request, search: str | None = None):
 
 @router.get("/{slug_or_id}", response={200: CommunityOut, 404: MessageOut})
 def get_community(request, response: HttpResponse, slug_or_id: str):
-    cache_key = make_catalog_key(
-        PUBLIC_COMMUNITIES_NAMESPACE,
-        op="detail",
-        slug_or_id=slug_or_id.strip().lower(),
-    )
-    cached = cache.get(cache_key)
-    if cached is not None:
-        response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
-        return 200, cached
-
     comm = _resolve_community_by_slug_or_id(slug_or_id)
     if comm is None:
         return 404, {"detail": "Community not found."}
     payload = _serialize_community(comm).model_dump()
+    cache_key = make_catalog_key(
+        PUBLIC_COMMUNITIES_NAMESPACE,
+        op="detail",
+        slug_or_id=comm.slug,
+    )
     cache.set(cache_key, payload, timeout=PUBLIC_COMMUNITIES_TTL)
     response["Cache-Control"] = PUBLIC_COMMUNITIES_CACHE_CONTROL
     return 200, payload
 
 
-@router.post("/", response={201: CommunityOut, 400: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@router.post("/", response={201: CommunityOut, 400: MessageOut, 409: MessageOut}, auth=PassiffyJWTAuth())
 @require_permission("communities.manage")
 def create_community(request, payload: CommunityCreateIn):
     name = payload.name.strip()
@@ -255,7 +251,6 @@ def create_community(request, payload: CommunityCreateIn):
                 logo_url=logo_url,
                 is_active=payload.is_active,
                 coordinator=coordinator,
-                lead_user_ids=[str(uid) for uid in lead_ids],
             )
             _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
     except DjangoValidationError as exc:
@@ -266,6 +261,7 @@ def create_community(request, payload: CommunityCreateIn):
             return conflict
         return 409, {"detail": "A community with this name or slug already exists."}
 
+    comm = _resolve_community_by_slug_or_id(str(comm.id)) or comm
     invalidate_public_communities_cache()
     log_activity(
         actor=request.auth,
@@ -281,7 +277,7 @@ def create_community(request, payload: CommunityCreateIn):
 @router.patch(
     "/{slug_or_id}",
     response={200: CommunityOut, 400: MessageOut, 404: MessageOut, 409: MessageOut},
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 @require_permission("communities.manage")
 def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
@@ -333,23 +329,17 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
     if "is_active" in data and data["is_active"] is not None:
         comm.is_active = data["is_active"]
 
-    if comm.kind == CommunityKind.DEPARTMENT and comm.lead_user_ids:
-        comm.lead_user_ids = []
-
     try:
         with transaction.atomic():
             comm.full_clean()
             comm.save()
             if comm.kind != previous_kind:
-                _sync_leadership_roles(
-                    comm,
-                    comm.coordinator_id,
-                    _parse_lead_uuids(comm.lead_user_ids)
+                existing_leads = (
+                    [UUID(uid) for uid in comm.get_lead_user_ids()]
                     if comm.kind == CommunityKind.CLUB
-                    else [],
+                    else []
                 )
-            if comm.kind == CommunityKind.DEPARTMENT and comm.name != previous_name:
-                Profile.objects.filter(department=comm).update(department_name=comm.name)
+                _sync_leadership_roles(comm, comm.coordinator_id, existing_leads)
     except DjangoValidationError as exc:
         return 400, {"detail": "; ".join(exc.messages)}
     except IntegrityError:
@@ -362,6 +352,7 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
             return conflict
         return 409, {"detail": "A community with this name or slug already exists."}
 
+    comm = _resolve_community_by_slug_or_id(str(comm.id)) or comm
     invalidate_public_communities_cache()
     log_activity(
         actor=request.auth,
@@ -374,7 +365,7 @@ def update_community(request, slug_or_id: str, payload: CommunityUpdateIn):
     return 200, _serialize_community(comm)
 
 
-@router.post("/{community_id}/leadership", response={200: CommunityOut, 400: MessageOut}, auth=JWTAuth())
+@router.post("/{community_id}/leadership", response={200: CommunityOut, 400: MessageOut}, auth=PassiffyJWTAuth())
 @require_permission("communities.manage")
 def assign_leadership(request, community_id: UUID, payload: CommunityLeadershipIn):
     """One-click annual handover for department HOD or club Coordinator & Leads (by UUID or email)."""
@@ -415,10 +406,10 @@ def assign_leadership(request, community_id: UUID, payload: CommunityLeadershipI
 
     with transaction.atomic():
         comm.coordinator = coordinator
-        comm.lead_user_ids = [str(uid) for uid in lead_ids]
-        comm.save(update_fields=["coordinator", "lead_user_ids", "updated_at"])
+        comm.save(update_fields=["coordinator", "updated_at"])
         _sync_leadership_roles(comm, coordinator.id if coordinator else None, lead_ids)
 
+    comm = _resolve_community_by_slug_or_id(str(comm.id)) or comm
     invalidate_public_communities_cache()
     log_activity(
         actor=request.auth,
@@ -438,7 +429,7 @@ def assign_leadership(request, community_id: UUID, payload: CommunityLeadershipI
 @router.delete(
     "/{slug_or_id}",
     response={200: MessageOut, 404: MessageOut, 409: MessageOut},
-    auth=JWTAuth(),
+    auth=PassiffyJWTAuth(),
 )
 @require_permission("communities.manage")
 def delete_community(request, slug_or_id: str):
@@ -466,11 +457,10 @@ def delete_community(request, slug_or_id: str):
         with transaction.atomic():
             removed_roles_count, _ = UserRole.objects.filter(
                 scope_type=ScopeType.COMMUNITY,
-                scope_id=comm.id,
+                scope_community_id=comm.id,
             ).delete()
             detached_profiles_count = Profile.objects.filter(department=comm).update(
                 department=None,
-                department_name="",
             )
             comm.delete()
     except ProtectedError:

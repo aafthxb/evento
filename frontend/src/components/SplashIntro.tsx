@@ -92,6 +92,8 @@ export function SplashIntro() {
       <img
         src="/icons/passiffy-wordmark.png"
         alt=""
+        width={3454}
+        height={1148}
         className="h-12 sm:h-14 md:h-16 w-auto max-w-[78vw] object-contain select-none splash-logo-pulse will-change-[transform,opacity]"
       />
     </div>

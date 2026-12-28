@@ -25,8 +25,18 @@ const PRIVATE_API_PREFIXES = [
   "/api/registrations/",
   "/api/certificates/",
   "/api/events/managed",
+  "/api/events/eligible-communities",
+  "/api/events/by-slug/",
   "/api/communities/directory/",
+  "/api/admin/",
+  "/api/accounts/",
+  "/api/notifications",
+  "/api/bug-reports",
+  "/api/media/",
 ];
+
+const PRIVATE_EVENT_SUBROUTE_RE =
+  /\/api\/events\/[^/]+\/(attendance|payments|upi-accounts|guests|verification-queue|participants|collaborators|templates|certificates|od-letters|report|registrations)(?:\/|$)/;
 
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
@@ -39,7 +49,8 @@ const serwist = new Serwist({
     {
       matcher: ({ url, request }) =>
         request.headers.has("authorization") ||
-        PRIVATE_API_PREFIXES.some((prefix) => url.pathname.includes(prefix)),
+        PRIVATE_API_PREFIXES.some((prefix) => url.pathname.includes(prefix)) ||
+        PRIVATE_EVENT_SUBROUTE_RE.test(url.pathname),
       handler: new NetworkOnly(),
     },
     // Keep /tickets and /certificates usable offline

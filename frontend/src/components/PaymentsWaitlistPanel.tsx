@@ -13,6 +13,7 @@ import {
   type PaymentQueueResponse,
   type StudentRegistration,
 } from "@/lib/api";
+import { safeExternalUrl } from "@/lib/htmlSanitize";
 
 const STATUS_BADGE: Record<string, string> = {
   registered: "bg-status-live-bg text-status-live",
@@ -38,25 +39,44 @@ export function PaymentsWaitlistPanel({
   const [selectedTicketId, setSelectedTicketId] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedReg, setSelectedReg] = useState<StudentRegistration | null>(null);
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    let active = true;
+    ticketsApi
+      .list(eventId, true)
+      .then((tierRes) => {
+        if (active) setTiers(tierRes);
+      })
+      .catch(() => {
+        if (active) setTiers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [eventId]);
+
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [queueRes, tierRes] = await Promise.all([
-        registrationsApi.verificationQueue(eventId, {
-          ticketId: selectedTicketId || undefined,
-          status: statusFilter || undefined,
-          search: search.trim() || undefined,
-        }),
-        ticketsApi.list(eventId, true),
-      ]);
+      const queueRes = await registrationsApi.verificationQueue(eventId, {
+        ticketId: selectedTicketId || undefined,
+        status: statusFilter || undefined,
+        search: debouncedSearch || undefined,
+      });
       setQueue(queueRes);
-      setTiers(tierRes);
       setSelectedReg((prev) => {
         if (prev) {
           const updated = queueRes.registrations.find((r) => r.id === prev.id);
@@ -78,7 +98,7 @@ export function PaymentsWaitlistPanel({
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventId, selectedTicketId, statusFilter, search]);
+  }, [eventId, selectedTicketId, statusFilter, debouncedSearch]);
 
   const handleReview = async (
     reg: StudentRegistration,
@@ -350,29 +370,34 @@ export function PaymentsWaitlistPanel({
                 )}
               </div>
 
-              {selectedReg.payment_screenshot_url ? (
-                <div className="border border-border-subtle rounded bg-surface/60 p-2 flex flex-col gap-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={selectedReg.payment_screenshot_url}
-                    alt={`Payment receipt for ${selectedReg.student_name}`}
-                    className="w-full max-h-60 object-contain rounded"
-                  />
-                  <a
-                    href={selectedReg.payment_screenshot_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-center font-label text-label-sm text-primary hover:underline"
-                  >
-                    Open full screenshot ↗
-                  </a>
-                </div>
-              ) : (
-                <div className="border border-dashed border-border-subtle rounded bg-surface/50 p-4 flex flex-col items-center gap-1 text-center text-on-surface-muted">
-                  <FileCheck2 className="w-5 h-5 text-primary" aria-hidden="true" />
-                  <span className="font-label text-label-sm">No screenshot attached</span>
-                </div>
-              )}
+              {(() => {
+                const safeScreenshotUrl = safeExternalUrl(selectedReg.payment_screenshot_url, {
+                  allowRelative: true,
+                });
+                return safeScreenshotUrl ? (
+                  <div className="border border-border-subtle rounded bg-surface/60 p-2 flex flex-col gap-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={safeScreenshotUrl}
+                      alt={`Payment receipt for ${selectedReg.student_name}`}
+                      className="w-full max-h-60 object-contain rounded"
+                    />
+                    <a
+                      href={safeScreenshotUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-center font-label text-label-sm text-primary hover:underline"
+                    >
+                      Open full screenshot ↗
+                    </a>
+                  </div>
+                ) : (
+                  <div className="border border-dashed border-border-subtle rounded bg-surface/50 p-4 flex flex-col items-center gap-1 text-center text-on-surface-muted">
+                    <FileCheck2 className="w-5 h-5 text-primary" aria-hidden="true" />
+                    <span className="font-label text-label-sm">No screenshot attached</span>
+                  </div>
+                );
+              })()}
 
               {!readOnly && selectedReg.status === "waitlisted" && (
                 <div className="grid grid-cols-2 gap-2.5 pt-1">

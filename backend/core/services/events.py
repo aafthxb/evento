@@ -1,4 +1,4 @@
-"""Service helpers for event timelines, slug generation, approval routing, and serialization."""
+"""Service helpers for event timelines, slug generation, approval routing, and single-pass serialization."""
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -6,13 +6,14 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.text import slugify
 
-from config.permissions import can_approve_event, has_event_permission
+from config.permissions import build_user_permission_context, get_event_permissions_for_user
 from core.models import (
     Community,
     Event,
     EventStatus,
     EventTicket,
     Profile,
+    Registration,
     RegistrationStatus,
     ScopeType,
     UserRole,
@@ -23,6 +24,7 @@ from core.schemas import (
     EventSummaryOut,
     EventTicketPublicOut,
 )
+from core.services.security import sanitize_rich_html
 
 DEFAULT_LOCAL_TZ = ZoneInfo("Asia/Kolkata")
 
@@ -56,7 +58,7 @@ def resolve_default_approver(community: Community) -> Profile | None:
     assignment = (
         UserRole.objects.filter(
             scope_type=ScopeType.COMMUNITY,
-            scope_id=community.id,
+            scope_community_id=community.id,
             role__slug__in=["hod", "community_coordinator"],
         )
         .select_related("user")
@@ -73,7 +75,7 @@ def generate_unique_slug(raw: str, exclude_event_id=None) -> str:
     qs = Event.objects.all()
     if exclude_event_id is not None:
         qs = qs.exclude(id=exclude_event_id)
-    while qs.filter(slug=candidate).exists():
+    while qs.filter(slug__iexact=candidate).exists():
         suffix = f"-{counter}"
         candidate = f"{base[: 155 - len(suffix)]}{suffix}"
         counter += 1
@@ -193,28 +195,26 @@ def serialize_event_detail(
     now: datetime | None = None,
 ) -> EventDetailOut:
     is_authed = bool(user and getattr(user, "is_authenticated", False))
-    can_edit = has_event_permission(user, event, "event.edit") if is_authed else False
-    can_delete = has_event_permission(user, event, "event.delete") if is_authed else False
-    can_approve = can_approve_event(user, event) if is_authed else False
-    can_publish_direct = (
-        has_event_permission(user, event, "event.publish_direct") if is_authed else False
-    )
-    can_manage_collaborators = (
-        has_event_permission(user, event, "event.manage_collaborators") if is_authed else False
-    )
-    can_view_manage = (
-        has_event_permission(user, event, "event.view_manage") if is_authed else False
-    )
-    can_scan = has_event_permission(user, event, "attendance.scan") if is_authed else False
-    can_verify = (
-        (
-            has_event_permission(user, event, "payment.verify")
-            or has_event_permission(user, event, "registration.approve")
-        )
-        if is_authed
-        else False
-    )
-    include_creator_details = is_authed and (
+    if is_authed:
+        ctx = build_user_permission_context(user)
+        perms = get_event_permissions_for_user(user, event, ctx=ctx)
+    else:
+        perms = set()
+
+    can_edit = "event.edit" in perms
+    can_delete = "event.delete" in perms
+    can_approve = "event.approve_community" in perms
+    can_publish_direct = "event.publish_direct" in perms
+    can_manage_collaborators = "event.manage_collaborators" in perms
+    can_view_manage = "event.view_manage" in perms
+    can_scan = "attendance.scan" in perms
+    can_verify = bool(perms & {"payment.verify", "registration.approve"})
+    can_customize_templates = bool(perms & {"ticket.customize", "certificate.manage", "event.edit"})
+    can_manage_certificates = "certificate.manage" in perms
+    can_generate_od = "od_letter.generate" in perms
+    can_create_report = "report.create" in perms
+
+    is_manager = is_authed and (
         event.created_by_id == user.id
         or can_approve
         or can_edit
@@ -223,35 +223,47 @@ def serialize_event_detail(
         or can_scan
         or can_verify
     )
+
+    # Gate meeting_url on paid online events behind confirmed registration or manager access.
+    exposed_meeting_url = event.meeting_url
+    if event.is_paid and exposed_meeting_url and not is_manager:
+        has_confirmed = is_authed and Registration.objects.filter(
+            event_id=event.id,
+            student_id=user.id,
+            status__in=COUNTED_REGISTRATION_STATUSES,
+        ).exists()
+        if not has_confirmed:
+            exposed_meeting_url = None
+
     return EventDetailOut(
         id=event.id,
         slug=event.slug,
         title=event.title,
-        description_rich_html=event.description_rich_html,
+        description_rich_html=sanitize_rich_html(event.description_rich_html),
         logo_url=event.logo_url,
         banner_url=event.banner_url,
         event_mode=event.event_mode,
         venue=event.venue,
         venue_details=event.venue_details,
-        meeting_url=event.meeting_url,
+        meeting_url=exposed_meeting_url,
         start_at=event.start_at,
         end_at=event.end_at,
         timezone=event.timezone,
         reg_open_at=event.reg_open_at,
         reg_close_at=event.reg_close_at,
         is_registration_closed=event.is_registration_closed,
-        social_links_json=event.social_links_json or {},
+        social_links_json=event.get_social_links_dict(),
         community_id=event.community_id,
         status=event.status,
         approver_id=event.approver_id,
         approved_by_id=event.approved_by_id,
-        approval_notes=event.approval_notes,
+        approval_notes=event.approval_notes if is_manager else "",
         enable_waitlist=event.enable_waitlist,
         is_paid=event.is_paid,
         has_multiple_tickets=event.has_multiple_tickets,
         registration_fee=event.registration_fee,
         attendance_mode=event.attendance_mode,
-        media_links_json=event.media_links_json or [],
+        media_links_json=event.get_media_links_list(),
         ticket_template_url=event.ticket_template_url,
         ticket_config_json=event.ticket_config_json or {},
         cert_template_url=event.cert_template_url,
@@ -264,7 +276,7 @@ def serialize_event_detail(
         community_slug=event.community.slug,
         community_kind=event.community.kind,
         created_by_name=event.created_by.full_name if event.created_by_id else "",
-        created_by=_serialize_creator(event) if include_creator_details else None,
+        created_by=_serialize_creator(event) if is_manager else None,
         approver_name=event.approver.full_name if event.approver_id else None,
         approved_by_name=event.approved_by.full_name if event.approved_by_id else None,
         registered_count=count_confirmed_registrations(event),
@@ -275,26 +287,12 @@ def serialize_event_detail(
         can_publish_direct=can_publish_direct,
         can_manage_collaborators=can_manage_collaborators,
         can_view_manage=can_view_manage,
-        can_customize_templates=(
-            (
-                has_event_permission(user, event, "ticket.customize")
-                or has_event_permission(user, event, "certificate.manage")
-                or can_edit
-            )
-            if is_authed
-            else False
-        ),
+        can_customize_templates=can_customize_templates,
         can_scan=can_scan,
         can_verify=can_verify,
-        can_manage_certificates=(
-            has_event_permission(user, event, "certificate.manage") if is_authed else False
-        ),
-        can_generate_od=(
-            has_event_permission(user, event, "od_letter.generate") if is_authed else False
-        ),
-        can_create_report=(
-            has_event_permission(user, event, "report.create") if is_authed else False
-        ),
+        can_manage_certificates=can_manage_certificates,
+        can_generate_od=can_generate_od,
+        can_create_report=can_create_report,
         submitted_at=_resolve_submitted_at(event),
         tickets=serialize_event_tickets(event) if event.has_multiple_tickets else [],
     )

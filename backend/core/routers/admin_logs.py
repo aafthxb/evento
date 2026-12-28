@@ -8,15 +8,16 @@ from typing import Literal
 from uuid import UUID
 
 from django.db.models import Q, QuerySet
-from django.http import HttpResponse
+from django.http import StreamingHttpResponse
 from django.utils import timezone
 from ninja import Query, Router
 from ninja.errors import HttpError
-from ninja_jwt.authentication import JWTAuth
 
+from config.auth import PassiffyJWTAuth
 from config.permissions import require_permission
 from core.models import AuditLog
 from core.schemas import AuditLogListOut, AuditLogOut
+from core.services.security import sanitize_csv_cell
 
 router = Router(tags=["Admin"])
 
@@ -139,7 +140,7 @@ def _filter_audit_logs_qs(
     return qs, range_slug
 
 
-@router.get("/logs", response=AuditLogListOut, auth=JWTAuth())
+@router.get("/logs", response=AuditLogListOut, auth=PassiffyJWTAuth())
 @require_permission("logs.view")
 def list_audit_logs(
     request,
@@ -203,7 +204,7 @@ def list_audit_logs(
     )
 
 
-@router.get("/logs/export", auth=JWTAuth())
+@router.get("/logs/export", auth=PassiffyJWTAuth())
 @require_permission("logs.view")
 def export_audit_logs(
     request,
@@ -216,7 +217,7 @@ def export_audit_logs(
     actor: str | None = None,
     search: str | None = None,
 ):
-    """Export filtered audit logs as CSV or JSON for users with `logs.view`."""
+    """Export filtered audit logs as streaming CSV or bounded JSON for users with `logs.view`."""
     qs, range_slug = _filter_audit_logs_qs(
         action=action,
         actor=actor,
@@ -227,15 +228,16 @@ def export_audit_logs(
         until=until,
     )
 
-    rows = list(qs)
     now = timezone.now()
     date_stamp = now.strftime("%Y%m%d")
 
     if export_format == "json":
+        rows = list(qs[:10000])
         payload = {
             "exported_at": now.isoformat(),
             "time_range": range_slug,
             "total": len(rows),
+            "truncated": len(rows) == 10000,
             "items": [
                 {
                     "id": str(row.id),
@@ -253,43 +255,52 @@ def export_audit_logs(
             ],
         }
         body = json.dumps(payload, indent=2, ensure_ascii=False)
+        from django.http import HttpResponse
         response = HttpResponse(body, content_type="application/json; charset=utf-8")
         response["Content-Disposition"] = (
             f'attachment; filename="passiffy-audit-logs-{range_slug}-{date_stamp}.json"'
         )
         return response
 
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow(
-        [
-            "id",
-            "created_at",
-            "actor_name",
-            "actor_email",
-            "action",
-            "target_type",
-            "target_id",
-            "target_label",
-            "metadata",
-        ]
-    )
-    for row in rows:
+    def _csv_stream():
+        buf = io.StringIO()
+        writer = csv.writer(buf)
         writer.writerow(
             [
-                str(row.id),
-                row.created_at.isoformat(),
-                row.actor.full_name if row.actor_id else "System",
-                row.actor.email if row.actor_id else "",
-                row.action,
-                row.target_type,
-                row.target_id,
-                row.target_label,
-                json.dumps(row.metadata or {}, ensure_ascii=False),
+                "id",
+                "created_at",
+                "actor_name",
+                "actor_email",
+                "action",
+                "target_type",
+                "target_id",
+                "target_label",
+                "metadata",
             ]
         )
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
 
-    response = HttpResponse(buf.getvalue(), content_type="text/csv; charset=utf-8")
+        for row in qs.iterator(chunk_size=500):
+            writer.writerow(
+                [
+                    str(row.id),
+                    row.created_at.isoformat(),
+                    sanitize_csv_cell(row.actor.full_name if row.actor_id else "System"),
+                    sanitize_csv_cell(row.actor.email if row.actor_id else ""),
+                    sanitize_csv_cell(row.action),
+                    sanitize_csv_cell(row.target_type),
+                    sanitize_csv_cell(row.target_id),
+                    sanitize_csv_cell(row.target_label),
+                    sanitize_csv_cell(json.dumps(row.metadata or {}, ensure_ascii=False)),
+                ]
+            )
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+
+    response = StreamingHttpResponse(_csv_stream(), content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = (
         f'attachment; filename="passiffy-audit-logs-{range_slug}-{date_stamp}.csv"'
     )

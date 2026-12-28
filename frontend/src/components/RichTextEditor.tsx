@@ -17,6 +17,8 @@ import {
   Quote,
 } from "lucide-react";
 
+import { safeExternalUrl } from "@/lib/htmlSanitize";
+
 interface RichTextEditorProps {
   value: string;
   onChange: (html: string) => void;
@@ -65,13 +67,19 @@ export function RichTextEditor({
   const setLink = () => {
     if (!editor) return;
     const previousUrl = editor.getAttributes("link").href as string | undefined;
-    const url = window.prompt("Enter link URL", previousUrl || "https://");
+    const url = window.prompt("Enter link URL (https://, http://, or mailto:)", previousUrl || "https://");
     if (url === null) return;
-    if (url.trim() === "") {
+    const trimmed = url.trim();
+    if (trimmed === "") {
       editor.chain().focus().extendMarkRange("link").unsetLink().run();
       return;
     }
-    editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
+    const safeUrl = safeExternalUrl(trimmed, { allowMailto: true });
+    if (!safeUrl) {
+      window.alert("Please enter a valid http://, https://, or mailto: URL.");
+      return;
+    }
+    editor.chain().focus().extendMarkRange("link").setLink({ href: safeUrl }).run();
   };
 
   if (!editor) {

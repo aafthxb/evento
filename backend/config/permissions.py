@@ -1,9 +1,11 @@
-"""Stacked RBAC role hierarchy, custom role flags, and strict event_id collaborator scoping."""
+"""Stacked RBAC role hierarchy, normalized RolePermission resolution, and single-pass event permission evaluation."""
+from __future__ import annotations
+
+from dataclasses import dataclass
 from functools import wraps
 from typing import Callable
 from uuid import UUID
 
-from django.utils.text import slugify
 from ninja.errors import HttpError
 
 from core.models import (
@@ -70,6 +72,8 @@ _EVENT_PERMISSIONS: frozenset[str] = (
     - _ADMIN_SYSTEM_PERMISSIONS
     - _USER_DIRECTORY_PERMISSIONS
 )
+
+_SCOPED_MANAGE_PERMISSIONS: frozenset[str] = _EVENT_PERMISSIONS - {"event.create_proposal"}
 
 ADMIN_ROLE_SLUGS: frozenset[str] = frozenset({"admin", "super_admin"})
 
@@ -166,7 +170,6 @@ BUILTIN_ROLES: dict[str, dict] = {
 }
 
 # Event-scoped collaborator role mapping (PRD Section 8)
-# NOTE: Editors explicitly cannot delete the event or manage/remove creator/approver.
 EVENT_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     CollaboratorRole.EDITOR: frozenset(
         {
@@ -215,116 +218,412 @@ def _normalize_uuid(value) -> UUID | None:
         return None
 
 
-def _extract_permissions_from_json(permissions_json: dict | list | None) -> set[str]:
-    """Support both {'key': True/False} dict flags and ['key', ...] list formats."""
-    if not permissions_json:
-        return set()
-    if isinstance(permissions_json, list):
-        return {str(item) for item in permissions_json if str(item) in ALL_PERMISSIONS}
-    if isinstance(permissions_json, dict):
-        return {
-            key
-            for key, enabled in permissions_json.items()
-            if enabled is True and key in ALL_PERMISSIONS
-        }
-    return set()
-
-
-def _extract_role_overrides(permissions_json: dict | None) -> set[str]:
-    """Keys explicitly set to False on a custom role dict (informational)."""
-    if not isinstance(permissions_json, dict):
-        return set()
-    return {key for key, enabled in permissions_json.items() if enabled is False}
-
-
-def _user_role_slugs(user, community_id=None) -> set[str]:
-    if not user or not getattr(user, "is_authenticated", False):
-        return set()
-    slugs: set[str] = set()
-    if getattr(user, "base_role", None):
-        slugs.add(user.base_role)
-    cid = _normalize_uuid(community_id)
-    assignments = UserRole.objects.filter(user=user).select_related("role")
-    for assignment in assignments:
-        if assignment.scope_type == ScopeType.GLOBAL:
-            slugs.add(assignment.role.slug)
-        elif cid and assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id == cid:
-            slugs.add(assignment.role.slug)
-    if cid:
-        community = Community.objects.filter(id=cid).only("kind", "coordinator_id", "lead_user_ids").first()
-        if community:
-            if community.coordinator_id == user.id:
-                slugs.add("community_coordinator")
-            if community.kind == CommunityKind.CLUB:
-                lead_ids = {str(x) for x in (community.lead_user_ids or [])}
-                if str(user.id) in lead_ids:
-                    slugs.add("community_lead")
-    return slugs
-
-
 def _resolve_role_permissions(role) -> set[str]:
-    """Return enabled permissions for a Role model instance.
-
-    Only falls back to BUILTIN_ROLES when permissions_json is empty/None.
-    """
-    raw = getattr(role, "permissions_json", None)
-    if raw:
-        return _extract_permissions_from_json(raw)
+    """Return enabled permissions for a Role instance from normalized RolePermission rows."""
+    if role is None:
+        return set()
     slug = getattr(role, "slug", None)
     if slug in ADMIN_ROLE_SLUGS:
         return set(ALL_PERMISSIONS)
+    if hasattr(role, "get_enabled_permission_keys"):
+        enabled = role.get_enabled_permission_keys()
+        if enabled:
+            return {p for p in enabled if p in ALL_PERMISSIONS}
+        # Custom roles with zero rows intentionally have zero permissions.
+        if getattr(role, "is_custom", False):
+            return set()
     if slug in BUILTIN_ROLES:
         return set(BUILTIN_ROLES[slug]["permissions"])
     return set()
 
 
-def _compact_identifier(value: str) -> str:
-    return "".join(ch for ch in value.lower() if ch.isalnum())
-
-
-def _matches_user_department(user, community: Community) -> bool:
-    """Return True when `user` belongs to the given department `community`."""
-    if community is None or community.kind != CommunityKind.DEPARTMENT:
-        return False
-    user_dept_id = getattr(user, "department_id", None)
-    if user_dept_id:
-        return user_dept_id == community.id
-
-    raw_dept = (getattr(user, "department_name", "") or "").strip()
-    if not raw_dept:
-        return False
-
-    raw_lower = raw_dept.lower()
-    comm_name_lower = (community.name or "").strip().lower()
-    comm_slug_lower = (community.slug or "").strip().lower()
-    if raw_lower in {comm_name_lower, comm_slug_lower}:
-        return True
-    if slugify(raw_dept) and slugify(raw_dept) == comm_slug_lower:
-        return True
-
-    raw_compact = _compact_identifier(raw_dept)
-    if raw_compact and raw_compact in {
-        _compact_identifier(community.name or ""),
-        _compact_identifier(community.slug or ""),
-    }:
-        return True
-    return False
-
-
 def _resolve_user_department_community_id(user) -> UUID | None:
-    user_dept_id = getattr(user, "department_id", None)
-    if user_dept_id:
-        return user_dept_id
-    raw_dept = (getattr(user, "department_name", "") or "").strip()
-    if not raw_dept:
-        return None
-    for dept in Community.objects.filter(
-        kind=CommunityKind.DEPARTMENT,
-        is_active=True,
-    ).only("id", "name", "slug", "kind"):
-        if _matches_user_department(user, dept):
-            return dept.id
-    return None
+    return getattr(user, "department_id", None)
+
+
+def _user_assignments_queryset(user):
+    return (
+        UserRole.objects.filter(user=user)
+        .select_related("role", "scope_community")
+        .prefetch_related("role__role_permissions")
+    )
+
+
+@dataclass
+class UserPermissionContext:
+    """Single-pass permission snapshot avoiding repeated DB queries per request."""
+
+    user: object
+    assignments: list[UserRole]
+    coordinated_dept_ids: set[UUID]
+    coordinated_club_ids: set[UUID]
+    is_admin: bool
+    is_principal: bool
+    is_teacher: bool
+    teacher_dept_ids: set[UUID]
+    hod_dept_ids: set[UUID]
+    max_role_rank: int
+    role_management_scope: dict
+    account_provisioning_scope: dict
+    user_directory_scope: dict
+    has_global_view_manage: bool
+    has_global_approval: bool
+    viewable_manage_community_ids: set[UUID]
+    scoped_manage_community_ids: set[UUID]
+    approvable_comm_ids: set[UUID]
+    club_lead_comm_ids: set[UUID]
+
+    def effective_permissions(self, community_id=None) -> set[str]:
+        if self.is_admin:
+            return set(ALL_PERMISSIONS)
+        cid = _normalize_uuid(community_id)
+        user_dept_id = _resolve_user_department_community_id(self.user)
+        effective: set[str] = set()
+
+        if self.is_principal:
+            effective.update(BUILTIN_ROLES["principal"]["permissions"])
+
+        base = getattr(self.user, "base_role", None)
+        if base == BaseRole.STUDENT:
+            if cid is None or (user_dept_id is not None and cid == user_dept_id):
+                effective.add("event.create_proposal")
+        elif base == BaseRole.TEACHER:
+            effective.update({"event.view_manage", "attendance.view_all_past"})
+            if cid is not None and user_dept_id is not None and cid == user_dept_id:
+                effective.update(BUILTIN_ROLES["teacher"]["permissions"])
+        elif base == BaseRole.HOD:
+            effective.add("attendance.view_all_past")
+            if cid is not None and user_dept_id is not None and cid == user_dept_id:
+                effective.update(BUILTIN_ROLES["hod"]["permissions"])
+        elif base in BUILTIN_ROLES:
+            effective.update(BUILTIN_ROLES[base]["permissions"])
+
+        if cid is not None:
+            if cid in self.coordinated_dept_ids:
+                effective.update(BUILTIN_ROLES["hod"]["permissions"])
+            if cid in self.coordinated_club_ids:
+                effective.update(BUILTIN_ROLES["community_coordinator"]["permissions"])
+            if cid in self.club_lead_comm_ids:
+                effective.update(BUILTIN_ROLES["community_lead"]["permissions"])
+
+        for a in self.assignments:
+            slug = a.role.slug
+            is_global = a.scope_type == ScopeType.GLOBAL
+            matches_comm = (
+                cid is not None
+                and a.scope_type == ScopeType.COMMUNITY
+                and a.scope_community_id == cid
+            )
+            if slug in ADMIN_ROLE_SLUGS and is_global:
+                return set(ALL_PERMISSIONS)
+            elif slug == "principal" and is_global:
+                effective.update(BUILTIN_ROLES["principal"]["permissions"])
+                effective.update(_resolve_role_permissions(a.role))
+            elif slug == "teacher":
+                effective.update({"event.view_manage", "attendance.view_all_past"})
+                if matches_comm or (is_global and cid is not None and cid == user_dept_id):
+                    effective.update(BUILTIN_ROLES["teacher"]["permissions"])
+            elif slug == "hod":
+                effective.add("attendance.view_all_past")
+                if matches_comm or (is_global and cid is not None and cid == user_dept_id):
+                    effective.update(BUILTIN_ROLES["hod"]["permissions"])
+            elif slug == "community_lead":
+                if matches_comm and a.scope_community_id in self.club_lead_comm_ids:
+                    effective.update(BUILTIN_ROLES["community_lead"]["permissions"])
+            elif slug == "community_coordinator":
+                if matches_comm:
+                    effective.update(BUILTIN_ROLES["community_coordinator"]["permissions"])
+            elif slug == "student":
+                if (
+                    is_global and (cid is None or (user_dept_id is not None and cid == user_dept_id))
+                ) or matches_comm:
+                    effective.add("event.create_proposal")
+            else:
+                if is_global or matches_comm:
+                    effective.update(_resolve_role_permissions(a.role))
+
+        if "users.view_all" in effective:
+            effective.add("users.view_department")
+        return effective
+
+    def grantable_permissions(self, community_id=None) -> set[str]:
+        if self.is_admin:
+            return set(ALL_PERMISSIONS)
+        cid = _normalize_uuid(community_id)
+        perms = self.effective_permissions(community_id=cid)
+        if cid is None:
+            for a in self.assignments:
+                if a.scope_type == ScopeType.COMMUNITY:
+                    role_perms = _resolve_role_permissions(a.role)
+                    if "roles.manage" in role_perms:
+                        perms.update(role_perms)
+            if self.coordinated_dept_ids:
+                perms.update(BUILTIN_ROLES["hod"]["permissions"])
+        return perms
+
+
+def build_user_permission_context(user) -> UserPermissionContext:
+    """Compute a user's complete RBAC context in just 2 database queries."""
+    if not user or not getattr(user, "is_authenticated", False):
+        empty_scope = {"can_manage_roles": False, "is_global": False, "community_ids": set()}
+        empty_prov = {
+            "can_create_accounts": False,
+            "tier": None,
+            "allowed_roles": [],
+            "is_department_scoped": False,
+            "department_ids": set(),
+        }
+        empty_dir = {"can_view": False, "is_global": False, "community_ids": set()}
+        return UserPermissionContext(
+            user=user,
+            assignments=[],
+            coordinated_dept_ids=set(),
+            coordinated_club_ids=set(),
+            is_admin=False,
+            is_principal=False,
+            is_teacher=False,
+            teacher_dept_ids=set(),
+            hod_dept_ids=set(),
+            max_role_rank=0,
+            role_management_scope=empty_scope,
+            account_provisioning_scope=empty_prov,
+            user_directory_scope=empty_dir,
+            has_global_view_manage=False,
+            has_global_approval=False,
+            viewable_manage_community_ids=set(),
+            scoped_manage_community_ids=set(),
+            approvable_comm_ids=set(),
+            club_lead_comm_ids=set(),
+        )
+
+    assignments = list(_user_assignments_queryset(user))
+    coordinated = list(
+        Community.objects.filter(coordinator_id=user.id).values_list("id", "kind")
+    )
+    coordinated_dept_ids = {cid for cid, kind in coordinated if kind == CommunityKind.DEPARTMENT}
+    coordinated_club_ids = {cid for cid, kind in coordinated if kind == CommunityKind.CLUB}
+
+    base = getattr(user, "base_role", None)
+    user_dept_id = _resolve_user_department_community_id(user)
+
+    is_admin_flag = bool(
+        getattr(user, "is_superuser", False) or base in (BaseRole.ADMIN, "super_admin")
+    )
+    is_principal_flag = base == BaseRole.PRINCIPAL
+    has_global_teacher = base == BaseRole.TEACHER
+    has_global_hod = base == BaseRole.HOD
+    is_teacher_flag = base == BaseRole.TEACHER
+
+    teacher_dept_ids: set[UUID] = set()
+    hod_dept_ids: set[UUID] = set(coordinated_dept_ids)
+    club_lead_comm_ids: set[UUID] = set()
+    role_mgmt_global = False
+    role_mgmt_comm_ids: set[UUID] = set(coordinated_dept_ids)
+    has_global_accounts_create = False
+    custom_create_dept_ids: set[UUID] = set()
+    has_global_users_view_all = False
+    has_global_users_view_dept = False
+    users_view_dept_comm_ids: set[UUID] = set()
+    has_global_view_manage = False
+    has_global_approval = False
+    viewable_manage_comm_ids: set[UUID] = set()
+    scoped_manage_comm_ids: set[UUID] = set()
+    approvable_comm_ids: set[UUID] = set(coordinated_dept_ids) | set(coordinated_club_ids)
+    max_rank = ROLE_DEFAULT_RANKS.get(base, 0) if base else 0
+
+    for a in assignments:
+        slug = a.role.slug
+        role_rank = int(getattr(a.role, "rank", 0) or 0)
+        if role_rank > max_rank:
+            max_rank = role_rank
+
+        is_global = a.scope_type == ScopeType.GLOBAL
+        scid = a.scope_community_id
+        s_kind = a.scope_community.kind if a.scope_community_id and a.scope_community else None
+
+        if slug in ADMIN_ROLE_SLUGS and is_global:
+            is_admin_flag = True
+        if slug == "principal" and is_global:
+            is_principal_flag = True
+            role_mgmt_global = True
+        if slug == "teacher":
+            is_teacher_flag = True
+            if is_global:
+                has_global_teacher = True
+            elif scid:
+                teacher_dept_ids.add(scid)
+                approvable_comm_ids.add(scid)
+                viewable_manage_comm_ids.add(scid)
+        if slug == "hod":
+            if is_global:
+                has_global_hod = True
+            elif scid:
+                hod_dept_ids.add(scid)
+                role_mgmt_comm_ids.add(scid)
+                approvable_comm_ids.add(scid)
+                scoped_manage_comm_ids.add(scid)
+                viewable_manage_comm_ids.add(scid)
+        if slug == "community_lead" and scid and s_kind == CommunityKind.CLUB:
+            club_lead_comm_ids.add(scid)
+            viewable_manage_comm_ids.add(scid)
+            max_rank = max(max_rank, ROLE_DEFAULT_RANKS["community_lead"])
+        if slug == "community_coordinator" and scid:
+            approvable_comm_ids.add(scid)
+            scoped_manage_comm_ids.add(scid)
+            viewable_manage_comm_ids.add(scid)
+
+        perms = _resolve_role_permissions(a.role)
+        if is_global:
+            if "roles.manage" in perms and slug not in ("teacher", "hod"):
+                role_mgmt_global = True
+            if "accounts.create" in perms and slug not in ("teacher", "hod"):
+                has_global_accounts_create = True
+            if "users.view_all" in perms:
+                has_global_users_view_all = True
+            if "users.view_department" in perms:
+                has_global_users_view_dept = True
+            if "event.approve_community" in perms and slug not in ("teacher", "hod"):
+                has_global_approval = True
+            if "event.view_manage" in perms and slug not in ("teacher", "hod"):
+                has_global_view_manage = True
+        elif scid:
+            if "roles.manage" in perms:
+                role_mgmt_comm_ids.add(scid)
+            if "accounts.create" in perms and s_kind == CommunityKind.DEPARTMENT:
+                custom_create_dept_ids.add(scid)
+            if "users.view_department" in perms:
+                users_view_dept_comm_ids.add(scid)
+            if "event.approve_community" in perms:
+                approvable_comm_ids.add(scid)
+            if "event.view_manage" in perms:
+                viewable_manage_comm_ids.add(scid)
+            if slug != "student" and (perms & _SCOPED_MANAGE_PERMISSIONS):
+                scoped_manage_comm_ids.add(scid)
+
+    if has_global_teacher and user_dept_id:
+        teacher_dept_ids.add(user_dept_id)
+        approvable_comm_ids.add(user_dept_id)
+    if has_global_hod and user_dept_id:
+        hod_dept_ids.add(user_dept_id)
+        role_mgmt_comm_ids.add(user_dept_id)
+        approvable_comm_ids.add(user_dept_id)
+    if coordinated_dept_ids:
+        max_rank = max(max_rank, ROLE_DEFAULT_RANKS["hod"])
+    if coordinated_club_ids:
+        max_rank = max(max_rank, ROLE_DEFAULT_RANKS["community_coordinator"])
+
+    if is_admin_flag:
+        max_rank = 100
+        role_mgmt_scope = {"can_manage_roles": True, "is_global": True, "community_ids": set()}
+        prov_scope = {
+            "can_create_accounts": True,
+            "tier": "admin",
+            "allowed_roles": ["student", "teacher", "hod", "principal"],
+            "is_department_scoped": False,
+            "department_ids": set(),
+        }
+        dir_scope = {"can_view": True, "is_global": True, "community_ids": set()}
+        has_global_view_manage = True
+        has_global_approval = True
+    else:
+        is_global_rm = is_principal_flag or role_mgmt_global
+        role_mgmt_scope = {
+            "can_manage_roles": is_global_rm or bool(role_mgmt_comm_ids),
+            "is_global": is_global_rm,
+            "community_ids": role_mgmt_comm_ids,
+        }
+        if is_principal_flag:
+            prov_scope = {
+                "can_create_accounts": True,
+                "tier": "principal",
+                "allowed_roles": ["student", "teacher", "hod", "principal"],
+                "is_department_scoped": False,
+                "department_ids": set(),
+            }
+        elif has_global_accounts_create:
+            prov_scope = {
+                "can_create_accounts": True,
+                "tier": "custom",
+                "allowed_roles": ["student", "teacher", "hod", "principal"],
+                "is_department_scoped": False,
+                "department_ids": set(),
+            }
+        else:
+            combined_dept_ids = hod_dept_ids | custom_create_dept_ids
+            if combined_dept_ids:
+                prov_scope = {
+                    "can_create_accounts": True,
+                    "tier": "hod" if hod_dept_ids else "custom",
+                    "allowed_roles": ["student", "teacher", "hod"],
+                    "is_department_scoped": True,
+                    "department_ids": combined_dept_ids,
+                }
+            else:
+                prov_scope = {
+                    "can_create_accounts": False,
+                    "tier": None,
+                    "allowed_roles": [],
+                    "is_department_scoped": False,
+                    "department_ids": set(),
+                }
+
+        if is_global_rm or has_global_users_view_all:
+            dir_scope = {"can_view": True, "is_global": True, "community_ids": set()}
+        else:
+            dir_comm_ids = set(role_mgmt_comm_ids) | set(hod_dept_ids) | set(users_view_dept_comm_ids)
+            if has_global_users_view_dept and user_dept_id:
+                dir_comm_ids.add(user_dept_id)
+            dir_scope = {
+                "can_view": bool(dir_comm_ids),
+                "is_global": False,
+                "community_ids": dir_comm_ids,
+            }
+
+        has_global_approval = is_principal_flag or has_global_approval
+        has_global_view_manage = is_principal_flag or has_global_view_manage
+
+    return UserPermissionContext(
+        user=user,
+        assignments=assignments,
+        coordinated_dept_ids=coordinated_dept_ids,
+        coordinated_club_ids=coordinated_club_ids,
+        is_admin=is_admin_flag,
+        is_principal=is_principal_flag,
+        is_teacher=is_teacher_flag,
+        teacher_dept_ids=teacher_dept_ids,
+        hod_dept_ids=hod_dept_ids,
+        max_role_rank=max_rank,
+        role_management_scope=role_mgmt_scope,
+        account_provisioning_scope=prov_scope,
+        user_directory_scope=dir_scope,
+        has_global_view_manage=has_global_view_manage,
+        has_global_approval=has_global_approval,
+        viewable_manage_community_ids=viewable_manage_comm_ids,
+        scoped_manage_community_ids=scoped_manage_comm_ids,
+        approvable_comm_ids=approvable_comm_ids,
+        club_lead_comm_ids=club_lead_comm_ids,
+    )
+
+
+def _user_role_slugs(user, community_id=None) -> set[str]:
+    if not user or not getattr(user, "is_authenticated", False):
+        return set()
+    ctx = build_user_permission_context(user)
+    slugs: set[str] = set()
+    if getattr(user, "base_role", None):
+        slugs.add(user.base_role)
+    cid = _normalize_uuid(community_id)
+    for a in ctx.assignments:
+        if a.scope_type == ScopeType.GLOBAL:
+            slugs.add(a.role.slug)
+        elif cid and a.scope_type == ScopeType.COMMUNITY and a.scope_community_id == cid:
+            slugs.add(a.role.slug)
+    if cid:
+        if cid in ctx.coordinated_dept_ids or cid in ctx.coordinated_club_ids:
+            slugs.add("community_coordinator")
+        if cid in ctx.club_lead_comm_ids:
+            slugs.add("community_lead")
+    return slugs
 
 
 def is_admin(user) -> bool:
@@ -343,7 +642,6 @@ def is_admin(user) -> bool:
     ).exists()
 
 
-# Backwards-compatible aliases
 _is_admin = is_admin
 is_super_admin = is_admin
 
@@ -364,7 +662,6 @@ is_principal = _is_principal
 
 
 def is_teacher(user) -> bool:
-    """Return True when `user` has base_role Teacher or any Teacher UserRole assignment."""
     if not user or not getattr(user, "is_authenticated", False):
         return False
     if getattr(user, "base_role", None) == BaseRole.TEACHER:
@@ -373,201 +670,74 @@ def is_teacher(user) -> bool:
 
 
 def get_teacher_department_ids(user) -> set[UUID]:
-    """Return department UUIDs where `user` holds Teacher authority."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return set()
-    dept_ids: set[UUID] = set()
-    has_global_teacher = getattr(user, "base_role", None) == BaseRole.TEACHER
-    assignments = UserRole.objects.filter(
-        user=user,
-        role__slug="teacher",
-    ).values_list("scope_type", "scope_id")
-    for scope_type, scope_id in assignments:
-        if scope_type == ScopeType.COMMUNITY and scope_id is not None:
-            dept_ids.add(scope_id)
-        elif scope_type == ScopeType.GLOBAL:
-            has_global_teacher = True
-    if has_global_teacher:
-        user_dept_id = _resolve_user_department_community_id(user)
-        if user_dept_id is not None:
-            dept_ids.add(user_dept_id)
-    return dept_ids
+    return build_user_permission_context(user).teacher_dept_ids
 
 
 def get_hod_department_ids(user) -> set[UUID]:
-    """Return department UUIDs where `user` holds HOD authority."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return set()
-    dept_ids: set[UUID] = set()
-    has_global_hod = getattr(user, "base_role", None) == BaseRole.HOD
-    assignments = UserRole.objects.filter(
-        user=user,
-        role__slug="hod",
-    ).values_list("scope_type", "scope_id")
-    for scope_type, scope_id in assignments:
-        if scope_type == ScopeType.COMMUNITY and scope_id is not None:
-            dept_ids.add(scope_id)
-        elif scope_type == ScopeType.GLOBAL:
-            has_global_hod = True
-    for coord_dept_id in Community.objects.filter(
-        coordinator_id=user.id,
-        kind=CommunityKind.DEPARTMENT,
-    ).values_list("id", flat=True):
-        dept_ids.add(coord_dept_id)
-    if has_global_hod:
-        user_dept_id = _resolve_user_department_community_id(user)
-        if user_dept_id is not None:
-            dept_ids.add(user_dept_id)
-    return dept_ids
+    return build_user_permission_context(user).hod_dept_ids
 
 
 def is_hod_only_role_manager(user) -> bool:
-    """Return True if `user` can manage roles solely as a department-scoped HOD."""
     if not user or not getattr(user, "is_authenticated", False):
         return False
-    if is_admin(user) or _is_principal(user):
+    ctx = build_user_permission_context(user)
+    if ctx.is_admin or ctx.is_principal:
         return False
-    scope = get_role_management_scope(user)
-    return bool(scope["can_manage_roles"] and not scope["is_global"] and get_hod_department_ids(user))
+    return bool(
+        ctx.role_management_scope["can_manage_roles"]
+        and not ctx.role_management_scope["is_global"]
+        and ctx.hod_dept_ids
+    )
 
 
 def get_user_max_role_rank(user, community_id=None) -> int:
-    """Compute actor's highest effective role rank (optionally scoped to a community)."""
     if not user or not getattr(user, "is_authenticated", False):
         return 0
-    if is_admin(user):
+    ctx = build_user_permission_context(user)
+    if ctx.is_admin:
         return 100
-
     cid = _normalize_uuid(community_id)
-    max_rank = 0
-    user_dept_id = _resolve_user_department_community_id(user) if cid is not None else None
+    if cid is None:
+        return ctx.max_role_rank
 
+    max_rank = 0
+    user_dept_id = _resolve_user_department_community_id(user)
     base = getattr(user, "base_role", None)
     if base in ROLE_DEFAULT_RANKS:
-        if cid is None:
-            max_rank = max(max_rank, ROLE_DEFAULT_RANKS[base])
-        elif base in (BaseRole.ADMIN, "super_admin", BaseRole.PRINCIPAL):
+        if base in (BaseRole.ADMIN, "super_admin", BaseRole.PRINCIPAL):
             max_rank = max(max_rank, ROLE_DEFAULT_RANKS[base])
         elif base in (BaseRole.HOD, BaseRole.TEACHER, BaseRole.STUDENT) and user_dept_id == cid:
             max_rank = max(max_rank, ROLE_DEFAULT_RANKS[base])
 
-    assignments = UserRole.objects.filter(user=user).select_related("role")
-    for assignment in assignments:
-        role_rank = int(getattr(assignment.role, "rank", 0) or 0)
-        if cid is None:
+    for a in ctx.assignments:
+        role_rank = int(getattr(a.role, "rank", 0) or 0)
+        if a.scope_type == ScopeType.GLOBAL:
             max_rank = max(max_rank, role_rank)
-        elif assignment.scope_type == ScopeType.GLOBAL:
-            max_rank = max(max_rank, role_rank)
-        elif assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id == cid:
+        elif a.scope_type == ScopeType.COMMUNITY and a.scope_community_id == cid:
             max_rank = max(max_rank, role_rank)
 
-    comm_qs = Community.objects.all()
-    if cid is not None:
-        comm_qs = comm_qs.filter(id=cid)
-    for comm in comm_qs.only("id", "kind", "coordinator_id", "lead_user_ids"):
-        if comm.coordinator_id == user.id:
-            coord_rank = (
-                ROLE_DEFAULT_RANKS["hod"]
-                if comm.kind == CommunityKind.DEPARTMENT
-                else ROLE_DEFAULT_RANKS["community_coordinator"]
-            )
-            max_rank = max(max_rank, coord_rank)
-        if comm.kind == CommunityKind.CLUB:
-            lead_ids = {str(x) for x in (comm.lead_user_ids or [])}
-            if str(user.id) in lead_ids:
-                max_rank = max(max_rank, ROLE_DEFAULT_RANKS["community_lead"])
-
+    if cid in ctx.coordinated_dept_ids:
+        max_rank = max(max_rank, ROLE_DEFAULT_RANKS["hod"])
+    if cid in ctx.coordinated_club_ids:
+        max_rank = max(max_rank, ROLE_DEFAULT_RANKS["community_coordinator"])
+    if cid in ctx.club_lead_comm_ids:
+        max_rank = max(max_rank, ROLE_DEFAULT_RANKS["community_lead"])
     return max_rank
 
 
 def get_role_management_scope(user) -> dict:
-    """Return whether and where `user` is permitted to manage roles."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return {
-            "can_manage_roles": False,
-            "is_global": False,
-            "community_ids": set(),
-        }
-    if is_admin(user):
-        return {
-            "can_manage_roles": True,
-            "is_global": True,
-            "community_ids": set(),
-        }
-
-    is_global = _is_principal(user)
-    community_ids: set[UUID] = set(get_hod_department_ids(user))
-
-    assignments = UserRole.objects.filter(user=user).select_related("role")
-    for assignment in assignments:
-        slug = assignment.role.slug
-        if slug in ADMIN_ROLE_SLUGS and assignment.scope_type == ScopeType.GLOBAL:
-            is_global = True
-            continue
-        if slug == "principal" and assignment.scope_type == ScopeType.GLOBAL:
-            is_global = True
-            continue
-        if slug == "hod":
-            if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
-                community_ids.add(assignment.scope_id)
-            else:
-                own_dept_id = _resolve_user_department_community_id(user)
-                if own_dept_id is not None:
-                    community_ids.add(own_dept_id)
-            continue
-        perms = _resolve_role_permissions(assignment.role)
-        if "roles.manage" not in perms:
-            continue
-        if assignment.scope_type == ScopeType.GLOBAL:
-            is_global = True
-        elif assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
-            community_ids.add(assignment.scope_id)
-
-    return {
-        "can_manage_roles": is_global or bool(community_ids),
-        "is_global": is_global,
-        "community_ids": community_ids,
-    }
+    return build_user_permission_context(user).role_management_scope
 
 
 def get_user_directory_scope(user) -> dict:
-    """Return read-only Users directory visibility for `user`.
-
-    - Admin / superuser / `roles.manage` (global) / `users.view_all` -> campus-wide.
-    - `users.view_department` (HOD etc.) and community-scoped `roles.manage` -> only
-      users belonging to the returned `community_ids`.
-    """
-    empty = {"can_view": False, "is_global": False, "community_ids": set()}
-    if not user or not getattr(user, "is_authenticated", False):
-        return empty
-    role_scope = get_role_management_scope(user)
-    if is_admin(user) or role_scope["is_global"] or has_permission(user, "users.view_all"):
-        return {"can_view": True, "is_global": True, "community_ids": set()}
-
-    community_ids: set[UUID] = set(role_scope["community_ids"])
-    community_ids |= get_hod_department_ids(user)
-    for assignment in UserRole.objects.filter(user=user).select_related("role"):
-        if "users.view_department" not in _resolve_role_permissions(assignment.role):
-            continue
-        if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
-            community_ids.add(assignment.scope_id)
-        elif assignment.scope_type == ScopeType.GLOBAL:
-            own_dept_id = _resolve_user_department_community_id(user)
-            if own_dept_id is not None:
-                community_ids.add(own_dept_id)
-    return {
-        "can_view": bool(community_ids),
-        "is_global": False,
-        "community_ids": community_ids,
-    }
+    return build_user_permission_context(user).user_directory_scope
 
 
 def can_manage_roles_in_scope(user, scope_type: str, scope_id: UUID | None) -> bool:
-    """Return True if `user` can manage roles within `(scope_type, scope_id)`."""
     scope = get_role_management_scope(user)
     if not scope["can_manage_roles"]:
         return False
-    if is_admin(user) or scope["is_global"]:
+    if scope["is_global"]:
         return True
     normalized_scope_id = _normalize_uuid(scope_id)
     return (
@@ -578,65 +748,27 @@ def can_manage_roles_in_scope(user, scope_type: str, scope_id: UUID | None) -> b
 
 
 def get_actor_grantable_permissions(user, community_id=None) -> set[str]:
-    """Return the set of permissions the actor possesses and may grant to lower roles."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return set()
-    if is_admin(user):
-        return set(ALL_PERMISSIONS)
-
-    cid = _normalize_uuid(community_id)
-    perms = get_effective_permissions(user, community_id=cid)
-
-    if cid is None:
-        assignments = UserRole.objects.filter(
-            user=user,
-            scope_type=ScopeType.COMMUNITY,
-        ).select_related("role")
-        for assignment in assignments:
-            role_perms = _resolve_role_permissions(assignment.role)
-            if "roles.manage" in role_perms:
-                perms.update(role_perms)
-        if Community.objects.filter(
-            coordinator_id=user.id,
-            kind=CommunityKind.DEPARTMENT,
-        ).exists():
-            perms.update(BUILTIN_ROLES["hod"]["permissions"])
-
-    return perms
+    return build_user_permission_context(user).grantable_permissions(community_id=community_id)
 
 
 def _has_global_event_creation_access(user) -> bool:
-    """Return True if `user` holds campus-wide authority to draft events in any community."""
-    if is_admin(user) or _is_principal(user):
+    ctx = build_user_permission_context(user)
+    if ctx.is_admin or ctx.is_principal:
         return True
-    for assignment in UserRole.objects.filter(
-        user=user,
-        scope_type=ScopeType.GLOBAL,
-    ).select_related("role"):
-        slug = assignment.role.slug
+    for a in ctx.assignments:
+        if a.scope_type != ScopeType.GLOBAL:
+            continue
+        slug = a.role.slug
         if slug in ADMIN_ROLE_SLUGS or slug == "principal":
             return True
-        # Teacher and HOD global roles remain scoped to their own department.
         if slug in ("teacher", "hod"):
             continue
-        role_perms = _resolve_role_permissions(assignment.role)
-        if role_perms & {"communities.manage", "event.create_community"}:
+        if _resolve_role_permissions(a.role) & {"communities.manage", "event.create_community"}:
             return True
     return False
 
 
 def can_create_event_for_community(user, community: Community) -> bool:
-    """Return True if user is authorized to draft/create an event under `community`.
-
-    Authorized when user is:
-    - Admin, Principal, or holds a global role granting `communities.manage` /
-      `event.create_community` (excluding dept-scoped teacher/hod), OR
-    - Department HOD / Teacher for their respective department(s), OR
-    - Community coordinator (Teacher in Charge) for the community, OR
-    - Club Lead for an assigned CLUB (`kind == "club"` only), OR
-    - Holds a community-scoped UserRole granting event creation/editing on `community`, OR
-    - A member whose profile department matches an active department community.
-    """
     if (
         not user
         or not getattr(user, "is_authenticated", False)
@@ -645,200 +777,103 @@ def can_create_event_for_community(user, community: Community) -> bool:
     ):
         return False
 
-    if _has_global_event_creation_access(user):
+    ctx = build_user_permission_context(user)
+    if ctx.is_admin or ctx.is_principal:
         return True
+    for a in ctx.assignments:
+        if a.scope_type == ScopeType.GLOBAL and a.role.slug not in ("teacher", "hod"):
+            if _resolve_role_permissions(a.role) & {"communities.manage", "event.create_community"}:
+                return True
 
     if community.coordinator_id == user.id:
         return True
-
-    if community.kind == CommunityKind.CLUB:
-        lead_ids = {str(x) for x in (community.lead_user_ids or [])}
-        if str(user.id) in lead_ids:
-            return True
-
-    if community.kind == CommunityKind.DEPARTMENT:
-        if community.id in get_hod_department_ids(user) or community.id in get_teacher_department_ids(user):
-            return True
-
-    assignments = UserRole.objects.filter(
-        user=user,
-        scope_type=ScopeType.COMMUNITY,
-        scope_id=community.id,
-    ).select_related("role")
-    for assignment in assignments:
-        # Club Lead is strictly valid for clubs only
-        if assignment.role.slug == "community_lead" and community.kind != CommunityKind.CLUB:
-            continue
-        role_perms = _resolve_role_permissions(assignment.role)
-        if role_perms & {"event.create_proposal", "event.create_community", "event.edit"}:
-            return True
-
-    if _matches_user_department(user, community):
+    if community.kind == CommunityKind.CLUB and community.id in ctx.club_lead_comm_ids:
+        return True
+    if community.kind == CommunityKind.DEPARTMENT and (
+        community.id in ctx.hod_dept_ids or community.id in ctx.teacher_dept_ids
+    ):
         return True
 
+    for a in ctx.assignments:
+        if a.scope_type == ScopeType.COMMUNITY and a.scope_community_id == community.id:
+            if a.role.slug == "community_lead" and community.kind != CommunityKind.CLUB:
+                continue
+            if _resolve_role_permissions(a.role) & {
+                "event.create_proposal",
+                "event.create_community",
+                "event.edit",
+            }:
+                return True
+
+    if (
+        community.kind == CommunityKind.DEPARTMENT
+        and getattr(user, "department_id", None) == community.id
+    ):
+        return True
     return False
 
 
 def get_eligible_communities_for_event_creation(user) -> list[Community]:
-    """Return all active communities for which `user` can create an event draft."""
     if not user or not getattr(user, "is_authenticated", False):
         return []
 
     active_communities = list(
-        Community.objects.select_related("coordinator").filter(is_active=True)
+        Community.objects.select_related("coordinator")
+        .prefetch_related("scoped_user_roles__role")
+        .filter(is_active=True)
     )
-    if _has_global_event_creation_access(user):
+    ctx = build_user_permission_context(user)
+    if ctx.is_admin or ctx.is_principal:
         return active_communities
+    for a in ctx.assignments:
+        if a.scope_type == ScopeType.GLOBAL and a.role.slug not in ("teacher", "hod"):
+            if _resolve_role_permissions(a.role) & {"communities.manage", "event.create_community"}:
+                return active_communities
 
-    hod_dept_ids = get_hod_department_ids(user)
-    teacher_dept_ids = get_teacher_department_ids(user)
     eligible_role_comm_ids: set[UUID] = set()
-    eligible_club_lead_ids: set[UUID] = set()
+    for a in ctx.assignments:
+        if a.scope_type == ScopeType.COMMUNITY and a.scope_community_id:
+            if a.role.slug == "community_lead":
+                continue
+            if _resolve_role_permissions(a.role) & {
+                "event.create_proposal",
+                "event.create_community",
+                "event.edit",
+            }:
+                eligible_role_comm_ids.add(a.scope_community_id)
 
-    for assignment in UserRole.objects.filter(
-        user=user,
-        scope_type=ScopeType.COMMUNITY,
-        scope_id__isnull=False,
-    ).select_related("role"):
-        if assignment.role.slug == "community_lead":
-            eligible_club_lead_ids.add(assignment.scope_id)
-            continue
-        role_perms = _resolve_role_permissions(assignment.role)
-        if role_perms & {
-            "event.create_proposal",
-            "event.create_community",
-            "event.edit",
-        }:
-            eligible_role_comm_ids.add(assignment.scope_id)
-
-    user_id_str = str(user.id)
+    user_dept_id = getattr(user, "department_id", None)
     eligible: list[Community] = []
     for comm in active_communities:
-        lead_ids = (
-            {str(x) for x in (comm.lead_user_ids or [])}
-            if comm.kind == CommunityKind.CLUB
-            else set()
-        )
-        is_club_lead = comm.kind == CommunityKind.CLUB and (
-            user_id_str in lead_ids or comm.id in eligible_club_lead_ids
-        )
+        is_club_lead = comm.kind == CommunityKind.CLUB and comm.id in ctx.club_lead_comm_ids
         is_dept_faculty = comm.kind == CommunityKind.DEPARTMENT and (
-            comm.id in hod_dept_ids or comm.id in teacher_dept_ids
+            comm.id in ctx.hod_dept_ids or comm.id in ctx.teacher_dept_ids
         )
+        is_member_dept = comm.kind == CommunityKind.DEPARTMENT and user_dept_id == comm.id
         if (
             comm.coordinator_id == user.id
             or is_club_lead
             or is_dept_faculty
             or comm.id in eligible_role_comm_ids
-            or _matches_user_department(user, comm)
+            or is_member_dept
         ):
             eligible.append(comm)
     return eligible
 
 
 def get_effective_permissions(user, community_id=None) -> set[str]:
-    """Resolve effective permission keys as the union of all stacked roles for `user`."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return set()
-    if is_admin(user):
-        return set(ALL_PERMISSIONS)
-
-    cid = _normalize_uuid(community_id)
-    user_dept_id = _resolve_user_department_community_id(user)
-    effective: set[str] = set()
-
-    if _is_principal(user):
-        effective.update(BUILTIN_ROLES["principal"]["permissions"])
-
-    base = getattr(user, "base_role", None)
-    if base == BaseRole.STUDENT:
-        if cid is None or (user_dept_id is not None and cid == user_dept_id):
-            effective.add("event.create_proposal")
-    elif base == BaseRole.TEACHER:
-        effective.update({"event.view_manage", "attendance.view_all_past"})
-        if cid is not None and user_dept_id is not None and cid == user_dept_id:
-            effective.update(BUILTIN_ROLES["teacher"]["permissions"])
-    elif base == BaseRole.HOD:
-        effective.add("attendance.view_all_past")
-        if cid is not None and user_dept_id is not None and cid == user_dept_id:
-            effective.update(BUILTIN_ROLES["hod"]["permissions"])
-    elif base in BUILTIN_ROLES:
-        effective.update(BUILTIN_ROLES[base]["permissions"])
-
-    target_comm_kind: str | None = None
-    if cid is not None:
-        target_comm = Community.objects.filter(id=cid).only(
-            "kind", "coordinator_id", "lead_user_ids"
-        ).first()
-        if target_comm:
-            target_comm_kind = target_comm.kind
-            if target_comm.coordinator_id == user.id:
-                coord_key = (
-                    "hod"
-                    if target_comm.kind == CommunityKind.DEPARTMENT
-                    else "community_coordinator"
-                )
-                effective.update(BUILTIN_ROLES[coord_key]["permissions"])
-            if target_comm.kind == CommunityKind.CLUB:
-                lead_ids = {str(x) for x in (target_comm.lead_user_ids or [])}
-                if str(user.id) in lead_ids:
-                    effective.update(BUILTIN_ROLES["community_lead"]["permissions"])
-
-    assignments = UserRole.objects.filter(user=user).select_related("role")
-    for assignment in assignments:
-        role = assignment.role
-        slug = role.slug
-        is_global = assignment.scope_type == ScopeType.GLOBAL
-        matches_community = (
-            cid is not None
-            and assignment.scope_type == ScopeType.COMMUNITY
-            and assignment.scope_id == cid
-        )
-
-        if slug in ADMIN_ROLE_SLUGS and is_global:
-            return set(ALL_PERMISSIONS)
-        elif slug == "principal" and is_global:
-            effective.update(BUILTIN_ROLES["principal"]["permissions"])
-            effective.update(_resolve_role_permissions(role))
-        elif slug == "teacher":
-            effective.update({"event.view_manage", "attendance.view_all_past"})
-            if matches_community or (is_global and cid is not None and cid == user_dept_id):
-                effective.update(BUILTIN_ROLES["teacher"]["permissions"])
-        elif slug == "hod":
-            effective.add("attendance.view_all_past")
-            if matches_community or (is_global and cid is not None and cid == user_dept_id):
-                effective.update(BUILTIN_ROLES["hod"]["permissions"])
-        elif slug == "community_lead":
-            if matches_community and target_comm_kind == CommunityKind.CLUB:
-                effective.update(BUILTIN_ROLES["community_lead"]["permissions"])
-        elif slug == "community_coordinator":
-            if matches_community:
-                effective.update(BUILTIN_ROLES["community_coordinator"]["permissions"])
-        elif slug == "student":
-            if (is_global and (cid is None or (user_dept_id is not None and cid == user_dept_id))) or matches_community:
-                effective.add("event.create_proposal")
-        else:
-            if is_global or matches_community:
-                effective.update(_resolve_role_permissions(role))
-
-    # `users.view_all` implies read access to a single department's users.
-    if "users.view_all" in effective:
-        effective.add("users.view_department")
-
-    return effective
+    return build_user_permission_context(user).effective_permissions(community_id=community_id)
 
 
 def has_permission(user, permission: str, community_id=None) -> bool:
-    """Check whether user holds a global or community-scoped permission."""
     if not user or not getattr(user, "is_authenticated", False):
         return False
-    if is_admin(user):
-        return True
     if permission not in ALL_PERMISSIONS:
         return False
-
-    cid = _normalize_uuid(community_id)
-    return permission in get_effective_permissions(user, community_id=cid)
+    ctx = build_user_permission_context(user)
+    if ctx.is_admin:
+        return True
+    return permission in ctx.effective_permissions(community_id=community_id)
 
 
 def _resolve_event(event_or_id) -> Event | None:
@@ -852,362 +887,143 @@ def _resolve_event(event_or_id) -> Event | None:
     return None
 
 
-def _get_event_access_snapshot(user) -> dict:
-    """Fetch a user's role assignments & coordinator communities in minimal queries."""
-    assignments = list(
-        UserRole.objects.filter(user=user).select_related("role")
-    )
-    is_admin_flag = bool(
-        getattr(user, "is_superuser", False)
-        or getattr(user, "base_role", None) in (BaseRole.ADMIN, "super_admin")
-    )
-    is_principal_flag = getattr(user, "base_role", None) == BaseRole.PRINCIPAL
-    has_global_approval = False
-    has_global_view_manage = getattr(user, "base_role", None) == BaseRole.TEACHER
-    has_global_hod = getattr(user, "base_role", None) == BaseRole.HOD
-    has_global_teacher = getattr(user, "base_role", None) == BaseRole.TEACHER
-    approvable_comm_ids: set[UUID] = set()
-
-    for assignment in assignments:
-        slug = assignment.role.slug
-        is_global = assignment.scope_type == ScopeType.GLOBAL
-        if slug in ADMIN_ROLE_SLUGS and is_global:
-            is_admin_flag = True
-        elif slug == "principal" and is_global:
-            is_principal_flag = True
-        elif slug == "teacher":
-            has_global_view_manage = True
-            if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
-                approvable_comm_ids.add(assignment.scope_id)
-            elif is_global:
-                has_global_teacher = True
-        elif slug == "hod":
-            if assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
-                approvable_comm_ids.add(assignment.scope_id)
-            elif is_global:
-                has_global_hod = True
-        else:
-            perms = _resolve_role_permissions(assignment.role)
-            if is_global:
-                if "event.approve_community" in perms:
-                    has_global_approval = True
-                if "event.view_manage" in perms:
-                    has_global_view_manage = True
-            elif assignment.scope_type == ScopeType.COMMUNITY and assignment.scope_id:
-                if "event.approve_community" in perms:
-                    approvable_comm_ids.add(assignment.scope_id)
-
-    for comm_id in Community.objects.filter(coordinator_id=user.id).values_list("id", flat=True):
-        approvable_comm_ids.add(comm_id)
-
-    if has_global_hod or has_global_teacher:
-        dept_id = _resolve_user_department_community_id(user)
-        if dept_id is not None:
-            approvable_comm_ids.add(dept_id)
-
-    return {
-        "is_admin": is_admin_flag,
-        "is_principal": is_principal_flag,
-        "has_global_approval": is_admin_flag or is_principal_flag or has_global_approval,
-        "has_global_view_manage": is_admin_flag or is_principal_flag or has_global_view_manage,
-        "approvable_comm_ids": approvable_comm_ids,
-        "assignments": assignments,
-    }
-
-
 def has_global_event_approval_access(user) -> bool:
-    """Return True if `user` can approve events campus-wide across all communities."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return False
-    if getattr(user, "is_superuser", False) or getattr(user, "base_role", None) in (
-        BaseRole.ADMIN,
-        "super_admin",
-        BaseRole.PRINCIPAL,
-    ):
-        return True
-    for assignment in UserRole.objects.filter(
-        user=user,
-        scope_type=ScopeType.GLOBAL,
-    ).select_related("role"):
-        slug = assignment.role.slug
-        if slug in ADMIN_ROLE_SLUGS or slug == "principal":
-            return True
-        if slug in ("teacher", "hod"):
-            continue
-        if "event.approve_community" in _resolve_role_permissions(assignment.role):
-            return True
-    return False
+    return build_user_permission_context(user).has_global_approval
 
 
 def has_global_event_view_manage_access(user) -> bool:
-    """Return True if `user` holds global read-only access to event management."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return False
-    if getattr(user, "is_superuser", False) or getattr(user, "base_role", None) in (
-        BaseRole.ADMIN,
-        "super_admin",
-        BaseRole.PRINCIPAL,
-    ):
-        return True
-    for assignment in UserRole.objects.filter(user=user).select_related("role"):
-        slug = assignment.role.slug
-        if slug in ADMIN_ROLE_SLUGS and assignment.scope_type == ScopeType.GLOBAL:
-            return True
-        if slug == "principal" and assignment.scope_type == ScopeType.GLOBAL:
-            return True
-        if slug in ("hod", "teacher"):
-            continue
-        if (
-            assignment.scope_type == ScopeType.GLOBAL
-            and "event.view_manage" in _resolve_role_permissions(assignment.role)
-        ):
-            return True
-    return False
-
-
-_SCOPED_MANAGE_PERMISSIONS: frozenset[str] = (
-    _EVENT_PERMISSIONS - {"event.create_proposal"}
-)
+    return build_user_permission_context(user).has_global_view_manage
 
 
 def get_scoped_manage_community_ids(user) -> set[UUID]:
-    """Return community UUIDs where `user` holds a scoped role with event management permissions beyond proposals."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return set()
-    community_ids: set[UUID] = set()
-    for assignment in UserRole.objects.filter(
-        user=user,
-        scope_type=ScopeType.COMMUNITY,
-        scope_id__isnull=False,
-    ).select_related("role"):
-        if assignment.role.slug == "student":
-            continue
-        if _resolve_role_permissions(assignment.role) & _SCOPED_MANAGE_PERMISSIONS:
-            community_ids.add(assignment.scope_id)
-    return community_ids
+    return build_user_permission_context(user).scoped_manage_community_ids
 
 
 def get_viewable_manage_community_ids(user) -> set[UUID]:
-    """Return community UUIDs where `user` holds community-scoped `event.view_manage`."""
-    if not user or not getattr(user, "is_authenticated", False):
-        return set()
-    community_ids: set[UUID] = set()
-    for assignment in UserRole.objects.filter(
-        user=user,
-        scope_type=ScopeType.COMMUNITY,
-        scope_id__isnull=False,
-    ).select_related("role"):
-        if "event.view_manage" in _resolve_role_permissions(assignment.role):
-            community_ids.add(assignment.scope_id)
-    return community_ids
+    return build_user_permission_context(user).viewable_manage_community_ids
 
 
 def get_approvable_community_ids(user) -> set[UUID]:
-    """Return community UUIDs where `user` holds scoped `event.approve_community`."""
+    return build_user_permission_context(user).approvable_comm_ids
+
+
+def get_event_permissions_for_user(
+    user,
+    event_or_id,
+    *,
+    ctx: UserPermissionContext | None = None,
+) -> set[str]:
+    """Compute the full set of allowed permissions for `user` on a single `event` in one pass."""
     if not user or not getattr(user, "is_authenticated", False):
         return set()
-    return _get_event_access_snapshot(user)["approvable_comm_ids"]
+    event = _resolve_event(event_or_id)
+    if event is None:
+        return set()
+
+    # Fast-path admin/principal flags before querying DB
+    if getattr(user, "is_superuser", False) or getattr(user, "base_role", None) in (
+        BaseRole.ADMIN,
+        "super_admin",
+    ):
+        return set(ALL_PERMISSIONS)
+
+    perm_ctx = ctx if ctx is not None else build_user_permission_context(user)
+    if perm_ctx.is_admin:
+        return set(ALL_PERMISSIONS)
+
+    allowed: set[str] = set()
+    if perm_ctx.is_principal:
+        allowed.update(_EVENT_PERMISSIONS)
+
+    community = event.community
+    cid = event.community_id
+
+    # HOD for their department -> all event permissions
+    if cid in perm_ctx.hod_dept_ids:
+        allowed.update(_EVENT_PERMISSIONS)
+
+    # Club Coordinator for their club
+    if community.kind == CommunityKind.CLUB and (
+        cid in perm_ctx.coordinated_club_ids
+        or any(
+            a.role.slug == "community_coordinator"
+            and a.scope_type == ScopeType.COMMUNITY
+            and a.scope_community_id == cid
+            for a in perm_ctx.assignments
+        )
+    ):
+        allowed.update(BUILTIN_ROLES["community_coordinator"]["permissions"])
+
+    # Approving or assigned approver on this event
+    teacher_perms = BUILTIN_ROLES["teacher"]["permissions"]
+    if event.approved_by_id == user.id or event.approver_id == user.id:
+        allowed.update(teacher_perms | {"event.view_manage"})
+
+    # Department Teacher
+    if perm_ctx.is_teacher:
+        if cid in perm_ctx.teacher_dept_ids:
+            allowed.update(
+                {
+                    "event.approve_community",
+                    "event.publish_direct",
+                    "event.create_community",
+                    "event.create_proposal",
+                    "event.view_manage",
+                    "attendance.view_all_past",
+                }
+            )
+            if event.created_by_id == user.id:
+                allowed.update(teacher_perms)
+        else:
+            allowed.add("attendance.view_all_past")
+            if event.status in (EventStatus.PUBLISHED, EventStatus.COMPLETED):
+                allowed.add("event.view_manage")
+            if not perm_ctx.teacher_dept_ids and event.created_by_id == user.id:
+                allowed.update(teacher_perms)
+
+    # Event creator — editable/deletable only in draft or rejected
+    if event.created_by_id == user.id:
+        allowed.add("event.view_manage")
+        if event.status in _DRAFT_EDITABLE_STATUSES:
+            allowed.update({"event.edit", "event.delete", "ticket.customize"})
+
+    # Club Lead (clubs only)
+    if community.kind == CommunityKind.CLUB and cid in perm_ctx.club_lead_comm_ids:
+        allowed.update({"event.create_proposal", "event.view_manage"})
+
+    # Custom stacked UserRole assignments
+    for a in perm_ctx.assignments:
+        if not a.role.is_custom:
+            continue
+        is_global = a.scope_type == ScopeType.GLOBAL
+        matches_comm = a.scope_type == ScopeType.COMMUNITY and a.scope_community_id == cid
+        if is_global or matches_comm:
+            allowed.update(_resolve_role_permissions(a.role))
+
+    # Faculty read-only past-event participant list
+    eff = perm_ctx.effective_permissions(community_id=cid)
+    if "attendance.view_all_past" in eff:
+        allowed.add("attendance.view_all_past")
+
+    # Strict per-event collaborator check
+    for collab_role in EventCollaborator.objects.filter(
+        event_id=event.id, user_id=user.id
+    ).values_list("event_role", flat=True):
+        allowed.update(EVENT_ROLE_PERMISSIONS.get(collab_role, frozenset()))
+
+    return allowed & ALL_PERMISSIONS
 
 
 def can_approve_event(user, event_or_id) -> bool:
-    """Return True if `user` is authorized to approve or reject the given event."""
     return has_event_permission(user, event_or_id, "event.approve_community")
 
 
 def has_event_permission(user, event_or_id, permission: str) -> bool:
-    """Strictly check permissions for a SINGLE event using stacked RBAC union semantics.
-
-    Evaluation order:
-    1. Admin (superuser / admin / super_admin global role) -> all permissions.
-    2. Principal (global) -> all event permissions.
-    3. HOD (for their department) -> all event permissions.
-    4. Club Coordinator (for their club) -> community_coordinator permissions.
-    5. Approving or Assigned Approver (`event.approved_by_id == user.id` or `event.approver_id == user.id`)
-       -> teacher permissions + view_manage on this specific event (no event.delete).
-    6. Department Teacher:
-       - own department: create/approve/publish/view_manage/attendance.view_all_past, plus full
-         teacher perms if they created the event.
-       - other departments/communities: read-only `event.view_manage` ONLY on published/completed
-         events, plus `attendance.view_all_past` (and creator edit if unassigned teacher with zero
-         teacher departments).
-    7. Event creator (`event.created_by_id == user.id`): always `event.view_manage`; edit/delete/
-       ticket.customize ONLY while `status in (draft, rejected)`.
-    8. Club Lead (clubs only `kind == "club"`): `event.create_proposal` & `event.view_manage`.
-    9. Custom stacked `UserRole` assignments (global or matching `event.community_id`).
-    10. Faculty read-only past event list (`attendance.view_all_past`).
-    11. Strict per-event collaborator (`EventCollaborator` matching both `event_id` and `user_id`).
-    """
     if not user or not getattr(user, "is_authenticated", False):
         return False
     if permission not in ALL_PERMISSIONS:
         return False
-
-    event = _resolve_event(event_or_id)
-    if event is None:
-        return False
-
-    # Fast-path admin / principal flags before hitting UserRole
-    if getattr(user, "is_superuser", False) or getattr(user, "base_role", None) in (
-        BaseRole.ADMIN,
-        "super_admin",
-    ):
-        return True
-    if permission in _EVENT_PERMISSIONS and getattr(user, "base_role", None) == BaseRole.PRINCIPAL:
-        return True
-
-    # Fetch user's assignments once for all stacked role checks
-    assignments = list(UserRole.objects.filter(user=user).select_related("role"))
-
-    # 1. Admin via global UserRole
-    if any(
-        a.role.slug in ADMIN_ROLE_SLUGS and a.scope_type == ScopeType.GLOBAL
-        for a in assignments
-    ):
-        return True
-
-    # 2. Principal via global UserRole
-    if permission in _EVENT_PERMISSIONS and any(
-        a.role.slug == "principal" and a.scope_type == ScopeType.GLOBAL
-        for a in assignments
-    ):
-        return True
-
-    community = event.community
-
-    # 3. HOD for their department
-    if permission in _EVENT_PERMISSIONS:
-        is_hod_for_event = any(
-            a.role.slug == "hod"
-            and a.scope_type == ScopeType.COMMUNITY
-            and a.scope_id == event.community_id
-            for a in assignments
-        ) or (
-            community.kind == CommunityKind.DEPARTMENT and community.coordinator_id == user.id
-        )
-        if not is_hod_for_event:
-            has_global_hod = getattr(user, "base_role", None) == BaseRole.HOD or any(
-                a.role.slug == "hod" and a.scope_type == ScopeType.GLOBAL
-                for a in assignments
-            )
-            if has_global_hod and _resolve_user_department_community_id(user) == event.community_id:
-                is_hod_for_event = True
-        if is_hod_for_event:
-            return True
-
-    # 4. Club Coordinator
-    if community.kind == CommunityKind.CLUB:
-        is_club_coord = community.coordinator_id == user.id or any(
-            a.role.slug == "community_coordinator"
-            and a.scope_type == ScopeType.COMMUNITY
-            and a.scope_id == event.community_id
-            for a in assignments
-        )
-        if is_club_coord and permission in BUILTIN_ROLES["community_coordinator"]["permissions"]:
-            return True
-
-    # 5. Approving / Assigned Approver (approved_by_id or approver_id)
-    teacher_perms = BUILTIN_ROLES["teacher"]["permissions"]
-    if (
-        event.approved_by_id == user.id or event.approver_id == user.id
-    ) and permission in (teacher_perms | {"event.view_manage"}):
-        return True
-
-    # 6. Department Teacher
-    user_is_teacher = getattr(user, "base_role", None) == BaseRole.TEACHER or any(
-        a.role.slug == "teacher" for a in assignments
-    )
-    if user_is_teacher:
-        teacher_dept_ids = {
-            a.scope_id
-            for a in assignments
-            if a.role.slug == "teacher"
-            and a.scope_type == ScopeType.COMMUNITY
-            and a.scope_id is not None
-        }
-        has_global_teacher = getattr(user, "base_role", None) == BaseRole.TEACHER or any(
-            a.role.slug == "teacher" and a.scope_type == ScopeType.GLOBAL
-            for a in assignments
-        )
-        if has_global_teacher:
-            user_dept_id = _resolve_user_department_community_id(user)
-            if user_dept_id is not None:
-                teacher_dept_ids.add(user_dept_id)
-
-        if event.community_id in teacher_dept_ids:
-            if permission in {
-                "event.approve_community",
-                "event.publish_direct",
-                "event.create_community",
-                "event.create_proposal",
-                "event.view_manage",
-                "attendance.view_all_past",
-            }:
-                return True
-            if event.created_by_id == user.id and permission in teacher_perms:
-                return True
-        else:
-            if permission == "attendance.view_all_past":
-                return True
-            if (
-                permission == "event.view_manage"
-                and event.status in (EventStatus.PUBLISHED, EventStatus.COMPLETED)
-            ):
-                return True
-            if (
-                not teacher_dept_ids
-                and event.created_by_id == user.id
-                and permission in teacher_perms
-            ):
-                return True
-
-    # 7. Event creator (Student / Club Lead / general) — editable only in draft or rejected
-    if event.created_by_id == user.id:
-        if permission == "event.view_manage":
-            return True
-        if event.status in _DRAFT_EDITABLE_STATUSES and permission in {
-            "event.edit",
-            "event.delete",
-            "ticket.customize",
-        }:
-            return True
-
-    # 9. Club Lead (clubs only)
-    if community.kind == CommunityKind.CLUB:
-        lead_ids = {str(x) for x in (community.lead_user_ids or [])}
-        is_club_lead = str(user.id) in lead_ids or any(
-            a.role.slug == "community_lead"
-            and a.scope_type == ScopeType.COMMUNITY
-            and a.scope_id == event.community_id
-            for a in assignments
-        )
-        if is_club_lead and permission in {"event.create_proposal", "event.view_manage"}:
-            return True
-
-    # 10. Custom stacked UserRole assignments (global or matching event.community_id)
-    for assignment in assignments:
-        if not assignment.role.is_custom:
-            continue
-        is_global = assignment.scope_type == ScopeType.GLOBAL
-        matches_comm = (
-            assignment.scope_type == ScopeType.COMMUNITY
-            and assignment.scope_id == event.community_id
-        )
-        if (is_global or matches_comm) and permission in _resolve_role_permissions(assignment.role):
-            return True
-
-    # 11. Faculty read-only past-event participant list
-    if permission == "attendance.view_all_past":
-        if permission in get_effective_permissions(user, community_id=event.community_id):
-            return True
-
-    # 12. Strict per-event collaborator check (MUST match BOTH event_id and user_id)
-    collab_qs = EventCollaborator.objects.filter(event_id=event.id, user_id=user.id)
-    for collab in collab_qs:
-        allowed = EVENT_ROLE_PERMISSIONS.get(collab.event_role, frozenset())
-        if permission in allowed:
-            return True
-
-    return False
+    return permission in get_event_permissions_for_user(user, event_or_id)
 
 
 def _get_request_user(request):
@@ -1221,8 +1037,6 @@ def _get_request_user(request):
 
 
 def require_admin(func: Callable) -> Callable:
-    """Django Ninja endpoint decorator restricted strictly to Admin users."""
-
     @wraps(func)
     def wrapper(request, *args, **kwargs):
         user = _get_request_user(request)
@@ -1236,73 +1050,7 @@ def require_admin(func: Callable) -> Callable:
 
 
 def get_account_provisioning_scope(user) -> dict:
-    """Return hierarchical account provisioning permissions and department scope."""
-    empty = {
-        "can_create_accounts": False,
-        "tier": None,
-        "allowed_roles": [],
-        "is_department_scoped": False,
-        "department_ids": set(),
-    }
-    if not user or not getattr(user, "is_authenticated", False):
-        return empty
-    if is_admin(user):
-        return {
-            "can_create_accounts": True,
-            "tier": "admin",
-            "allowed_roles": ["student", "teacher", "hod", "principal"],
-            "is_department_scoped": False,
-            "department_ids": set(),
-        }
-    if _is_principal(user):
-        return {
-            "can_create_accounts": True,
-            "tier": "principal",
-            "allowed_roles": ["student", "teacher", "hod", "principal"],
-            "is_department_scoped": False,
-            "department_ids": set(),
-        }
-    if has_permission(user, "accounts.create"):
-        return {
-            "can_create_accounts": True,
-            "tier": "custom",
-            "allowed_roles": ["student", "teacher", "hod", "principal"],
-            "is_department_scoped": False,
-            "department_ids": set(),
-        }
-    hod_dept_ids = get_hod_department_ids(user)
-    custom_scope_ids: set[UUID] = set()
-    for assignment in UserRole.objects.filter(
-        user=user,
-        scope_type=ScopeType.COMMUNITY,
-        scope_id__isnull=False,
-    ).select_related("role"):
-        if "accounts.create" in _resolve_role_permissions(assignment.role):
-            custom_scope_ids.add(assignment.scope_id)
-    custom_dept_ids: set[UUID] = set()
-    if custom_scope_ids:
-        custom_dept_ids = set(
-            Community.objects.filter(
-                id__in=custom_scope_ids,
-                kind=CommunityKind.DEPARTMENT,
-            ).values_list("id", flat=True)
-        )
-    combined_dept_ids = hod_dept_ids | custom_dept_ids
-    if combined_dept_ids:
-        return {
-            "can_create_accounts": True,
-            "tier": "hod" if hod_dept_ids else "custom",
-            "allowed_roles": ["student", "teacher", "hod"],
-            "is_department_scoped": True,
-            "department_ids": combined_dept_ids,
-        }
-    return {
-        "can_create_accounts": False,
-        "tier": None,
-        "allowed_roles": [],
-        "is_department_scoped": False,
-        "department_ids": set(),
-    }
+    return build_user_permission_context(user).account_provisioning_scope
 
 
 def validate_role_assignment_for_actor(
@@ -1315,11 +1063,7 @@ def validate_role_assignment_for_actor(
     target_department_id: UUID | None = None,
     allow_equal_rank_for_hod: bool = False,
 ) -> tuple[int, str] | None:
-    """Validate whether `actor` may assign/revoke `role` in `(scope_type, scope_id)` for `target_user`.
-
-    Returns `None` when allowed, or `(http_status_code, error_detail)`.
-    """
-    # Club Lead is strictly valid for club communities only (all actors).
+    """Validate whether `actor` may assign/revoke `role` in `(scope_type, scope_id)` for `target_user`."""
     if role.slug == "community_lead" and (
         scope_type != ScopeType.COMMUNITY
         or comm is None
@@ -1327,30 +1071,30 @@ def validate_role_assignment_for_actor(
     ):
         return 400, "Club Lead role can only be assigned to club communities."
 
-    if is_admin(actor):
+    ctx = build_user_permission_context(actor)
+    if ctx.is_admin:
         return None
 
-    # Non-Admins can never assign Admin roles or modify Admin accounts.
     if role.slug in ADMIN_ROLE_SLUGS:
         return 403, "Only Admin can assign or remove Admin roles."
     if target_user is not None and is_admin(target_user):
         return 403, "You cannot modify roles for an Admin."
 
-    scope = get_role_management_scope(actor)
+    scope = ctx.role_management_scope
     if not scope["can_manage_roles"]:
         return 403, "You do not have permission to assign roles."
 
     if scope["is_global"]:
         comm_scope = scope_id if scope_type == ScopeType.COMMUNITY else None
         actor_rank = get_user_max_role_rank(actor, community_id=comm_scope)
-        if _is_principal(actor):
+        if ctx.is_principal:
             if role.rank > actor_rank:
                 return 403, f"You can only assign roles equal to or below your rank ({actor_rank})."
         else:
             if role.rank >= actor_rank:
                 return 403, f"You can only assign roles with a rank strictly below your rank ({actor_rank})."
         target_perms = _resolve_role_permissions(role)
-        actor_perms = get_actor_grantable_permissions(actor, community_id=comm_scope)
+        actor_perms = ctx.grantable_permissions(community_id=comm_scope)
         disallowed = target_perms - actor_perms
         if disallowed:
             return (
@@ -1368,8 +1112,18 @@ def validate_role_assignment_for_actor(
         if comm.id not in allowed_dept_ids:
             return 403, "HODs can only assign roles within their own department."
     elif comm.kind == CommunityKind.CLUB:
-        if role.slug not in {"community_lead", "community_coordinator"} and not role.is_custom:
-            return 403, f"The '{role.name}' role cannot be assigned to a club community by an HOD."
+        # HODs may only assign Club Lead (or Coordinator strictly on a club they coordinate).
+        if role.slug == "community_lead":
+            pass
+        elif role.slug == "community_coordinator" and comm.id in ctx.coordinated_club_ids:
+            pass
+        elif role.is_custom and comm.id in allowed_dept_ids:
+            pass
+        else:
+            return (
+                403,
+                f"The '{role.name}' role cannot be assigned to an unrelated club community by an HOD.",
+            )
     else:
         return 403, "You do not have permission to assign roles in this scope."
 
@@ -1400,7 +1154,7 @@ def validate_role_assignment_for_actor(
         else (next(iter(allowed_dept_ids)) if allowed_dept_ids else None)
     )
     target_perms = _resolve_role_permissions(role)
-    actor_perms = get_actor_grantable_permissions(actor, community_id=perm_dept_id)
+    actor_perms = ctx.grantable_permissions(community_id=perm_dept_id)
     disallowed = target_perms - actor_perms
     if disallowed:
         return (
@@ -1411,8 +1165,6 @@ def validate_role_assignment_for_actor(
 
 
 def require_account_provisioning(func: Callable) -> Callable:
-    """Django Ninja endpoint decorator requiring HOD, Principal, Admin, or `accounts.create`."""
-
     @wraps(func)
     def wrapper(request, *args, **kwargs):
         user = _get_request_user(request)
@@ -1429,8 +1181,6 @@ def require_account_provisioning(func: Callable) -> Callable:
 
 
 def require_user_directory_access(func: Callable) -> Callable:
-    """Endpoint decorator allowing `roles.manage`, `users.view_all`, or `users.view_department`."""
-
     @wraps(func)
     def wrapper(request, *args, **kwargs):
         user = _get_request_user(request)
@@ -1447,8 +1197,6 @@ def require_user_directory_access(func: Callable) -> Callable:
 
 
 def require_role_management(func: Callable) -> Callable:
-    """Django Ninja endpoint decorator requiring Admin or scoped `roles.manage`."""
-
     @wraps(func)
     def wrapper(request, *args, **kwargs):
         user = _get_request_user(request)
@@ -1462,8 +1210,6 @@ def require_role_management(func: Callable) -> Callable:
 
 
 def require_permission(permission: str, community_kwarg: str | None = None) -> Callable:
-    """Django Ninja endpoint decorator enforcing global or community-scoped permission."""
-
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(request, *args, **kwargs):
@@ -1481,8 +1227,6 @@ def require_permission(permission: str, community_kwarg: str | None = None) -> C
 
 
 def require_event_permission(permission: str, event_kwarg: str = "event_id") -> Callable:
-    """Django Ninja endpoint decorator enforcing strict event_id-scoped permission."""
-
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(request, *args, **kwargs):
@@ -1502,7 +1246,6 @@ def require_event_permission(permission: str, event_kwarg: str = "event_id") -> 
 
 
 def require_roles(*role_slugs: str) -> Callable:
-    """Django Ninja endpoint decorator requiring at least one of the listed role slugs."""
     allowed = set(role_slugs)
 
     def decorator(func: Callable) -> Callable:

@@ -218,6 +218,9 @@ export function clearTokens(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(ACCESS_TOKEN_KEY);
   window.localStorage.removeItem(REFRESH_TOKEN_KEY);
+  import("@/lib/offline-qr")
+    .then((mod) => mod.clearOfflineTickets())
+    .catch(() => undefined);
   window.dispatchEvent(new Event(AUTH_CLEARED_EVENT));
 }
 
@@ -337,6 +340,14 @@ export const authApi = {
       body: payload,
     });
     clearMemoryCache();
+    if (typeof window !== "undefined") {
+      try {
+        const mod = await import("@/lib/offline-qr");
+        await mod.clearOfflineTickets();
+      } catch {
+        // ignore offline cache cleanup errors
+      }
+    }
     setTokens(res.access, res.refresh);
     return res;
   },
@@ -393,13 +404,28 @@ export const authApi = {
   },
 
   logout(): void {
+    const token = getAccessToken();
+    if (token && typeof window !== "undefined") {
+      fetch(`${API_BASE_URL}/auth/logout`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+    }
     clearTokens();
-    if (typeof window !== "undefined") {
-      import("@/lib/offline-qr")
-        .then((mod) => mod.clearOfflineTickets())
-        .catch(() => undefined);
-      if ("caches" in window) {
-        window.caches.delete("evento-api-tickets").catch(() => undefined);
+    if (typeof window !== "undefined" && "caches" in window) {
+      const cacheNames = [
+        "evento-api-tickets",
+        "passiffy-pages-offline",
+        "pages",
+        "pages-rsc",
+        "pages-rsc-prefetch",
+        "apis",
+        "cross-origin",
+        "others",
+      ];
+      for (const name of cacheNames) {
+        window.caches.delete(name).catch(() => undefined);
       }
     }
   },
@@ -2231,18 +2257,28 @@ export const bugReportsApi = {
       formData.append("screenshot", input.screenshot);
     }
 
-    const headers = new Headers();
-    const token = getAccessToken();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
-    }
+    const send = async (retryOnUnauthorized: boolean): Promise<Response> => {
+      const headers = new Headers();
+      const token = getAccessToken();
+      if (token) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+      const res = await fetch(`${API_BASE_URL}/bug-reports`, {
+        method: "POST",
+        headers,
+        body: formData,
+        cache: "no-store",
+      });
+      if (res.status === 401 && retryOnUnauthorized && token) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed) {
+          return send(false);
+        }
+      }
+      return res;
+    };
 
-    const response = await fetch(`${API_BASE_URL}/bug-reports`, {
-      method: "POST",
-      headers,
-      body: formData,
-      cache: "no-store",
-    });
+    const response = await send(true);
 
     const text = await response.text();
     let parsed: unknown = null;

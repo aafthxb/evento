@@ -10,20 +10,15 @@ from django.utils import timezone
 from django.utils.text import slugify
 from ninja import File, Form, Router, UploadedFile
 from ninja.errors import HttpError
-from ninja_jwt.authentication import JWTAuth
 
+from config.auth import PassiffyJWTAuth
 from config.permissions import (
-    _is_admin,
+    build_user_permission_context,
     can_approve_event,
     can_create_event_for_community,
-    get_approvable_community_ids,
     get_eligible_communities_for_event_creation,
-    get_scoped_manage_community_ids,
     has_event_permission,
-    has_global_event_approval_access,
-    has_global_event_view_manage_access,
     has_permission,
-    is_teacher,
     require_event_permission,
 )
 from config.upload_policy import GENERAL_IMAGE_MAX_BYTES
@@ -69,6 +64,7 @@ from core.services.events import (
     serialize_event_summary,
 )
 from core.services.media_validation import read_uploaded_file_bytes, validate_image_url
+from core.services.security import sanitize_rich_html, validate_safe_url
 from core.services.notifications import (
     notify_event_approved,
     notify_event_pending_approval,
@@ -86,12 +82,48 @@ _VERIFIED_PARTICIPANT_STATUSES = (
 )
 
 
+def _sanitize_social_links(raw: dict | None) -> dict[str, str]:
+    cleaned: dict[str, str] = {}
+    for k, v in (raw or {}).items():
+        key = str(k or "").strip()[:64]
+        val = str(v or "").strip()
+        if not key or not val:
+            continue
+        if "://" in val or val.lower().startswith(("javascript:", "data:", "vbscript:")):
+            safe = validate_safe_url(val, field_label=f"Social link ({key})")
+            if safe:
+                cleaned[key] = safe
+        else:
+            cleaned[key] = val[:500]
+    return cleaned
+
+
+def _sanitize_media_links(raw: list | None) -> list[dict]:
+    cleaned: list[dict] = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url:
+            continue
+        safe = validate_safe_url(url, field_label="Media link URL")
+        if safe:
+            cleaned.append(
+                {
+                    "label": str(item.get("label") or "").strip()[:160],
+                    "url": safe,
+                    "type": str(item.get("type") or "link").strip()[:64],
+                }
+            )
+    return cleaned
+
+
 def _try_optional_jwt(request) -> Profile | None:
     """Resolve authenticated user if a valid Bearer token is present, without blocking public reads."""
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         return None
-    authenticator = JWTAuth()
+    authenticator = PassiffyJWTAuth()
     try:
         user = authenticator(request)
         if user and getattr(user, "is_authenticated", False):
@@ -102,10 +134,14 @@ def _try_optional_jwt(request) -> Profile | None:
 
 
 def _base_event_queryset():
-    return Event.objects.select_related("community", "created_by", "approver", "approved_by").annotate(
-        confirmed_count=Count(
-            "registrations",
-            filter=Q(registrations__status__in=COUNTED_REGISTRATION_STATUSES),
+    return (
+        Event.objects.select_related("community", "created_by", "approver", "approved_by")
+        .prefetch_related("links")
+        .annotate(
+            confirmed_count=Count(
+                "registrations",
+                filter=Q(registrations__status__in=COUNTED_REGISTRATION_STATUSES),
+            )
         )
     )
 
@@ -137,19 +173,29 @@ def list_public_events(
     community: str | None = None,
     free_only: bool = False,
     search: str | None = None,
+    limit: int = 200,
+    offset: int = 0,
 ):
     """Public discovery list of published and completed events."""
-    cache_key = make_catalog_key(
-        PUBLIC_EVENTS_NAMESPACE,
-        timeline=timeline,
-        community=(community or "").strip().lower(),
-        free_only=free_only,
-        search=(search or "").strip().lower(),
+    safe_limit = max(1, min(200, limit))
+    safe_offset = max(0, offset)
+    norm_search = (search or "").strip().lower()
+    use_cache = not norm_search and safe_offset == 0 and safe_limit == 200
+    cache_key = (
+        make_catalog_key(
+            PUBLIC_EVENTS_NAMESPACE,
+            timeline=timeline,
+            community=(community or "").strip().lower(),
+            free_only=free_only,
+        )
+        if use_cache
+        else None
     )
-    cached = cache.get(cache_key)
-    if cached is not None:
-        response["Cache-Control"] = PUBLIC_EVENTS_CACHE_CONTROL
-        return cached
+    if cache_key:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            response["Cache-Control"] = PUBLIC_EVENTS_CACHE_CONTROL
+            return cached
 
     now = timezone.now()
     qs = _base_event_queryset().filter(status__in=_PUBLIC_STATUSES)
@@ -165,7 +211,7 @@ def list_public_events(
     if free_only:
         qs = qs.filter(is_paid=False)
 
-    if search:
+    if norm_search:
         term = search.strip()
         qs = qs.filter(
             Q(title__icontains=term)
@@ -180,34 +226,39 @@ def list_public_events(
     if timeline != "all":
         summaries = [item for item in summaries if item.timeline_bucket == timeline]
 
-    result = [item.model_dump() for item in summaries]
-    cache.set(cache_key, result, timeout=PUBLIC_EVENTS_TTL)
-    response["Cache-Control"] = PUBLIC_EVENTS_CACHE_CONTROL
+    result = [item.model_dump() for item in summaries[safe_offset : safe_offset + safe_limit]]
+    if cache_key:
+        cache.set(cache_key, result, timeout=PUBLIC_EVENTS_TTL)
+        response["Cache-Control"] = PUBLIC_EVENTS_CACHE_CONTROL
     return result
 
 
-@router.get("/managed", response=list[EventSummaryOut], auth=JWTAuth())
+@router.get("/managed", response=list[EventSummaryOut], auth=PassiffyJWTAuth())
 def list_managed_events(
     request,
     status: str | None = None,
     approvable_only: bool = False,
+    limit: int = 200,
+    offset: int = 0,
 ):
     """Return events the authenticated user owns, approves, oversees by community, or collaborates on."""
     user: Profile = request.auth
     now = timezone.now()
+    safe_limit = max(1, min(300, limit))
+    safe_offset = max(0, offset)
+    ctx = build_user_permission_context(user)
     qs = _base_event_queryset()
 
     if status:
         qs = qs.filter(status=status)
 
-    has_global_approval = has_global_event_approval_access(user)
-    if _is_admin(user) or has_global_approval:
+    if ctx.is_admin or ctx.has_global_approval:
         return [
             serialize_event_summary(ev, now=now, can_approve=True, include_creator=True)
-            for ev in qs.order_by("-updated_at")
+            for ev in qs.order_by("-updated_at")[safe_offset : safe_offset + safe_limit]
         ]
 
-    approvable_comm_ids = get_approvable_community_ids(user)
+    approvable_comm_ids = ctx.approvable_comm_ids
     if approvable_only:
         approval_filter = Q(approver_id=user.id)
         if approvable_comm_ids:
@@ -215,10 +266,10 @@ def list_managed_events(
         qs = qs.filter(approval_filter).distinct()
         return [
             serialize_event_summary(ev, now=now, can_approve=True, include_creator=True)
-            for ev in qs.order_by("-updated_at")
+            for ev in qs.order_by("-updated_at")[safe_offset : safe_offset + safe_limit]
         ]
 
-    if has_global_event_view_manage_access(user):
+    if ctx.has_global_view_manage:
         return [
             serialize_event_summary(
                 ev,
@@ -230,24 +281,19 @@ def list_managed_events(
                 ),
                 include_creator=True,
             )
-            for ev in qs.order_by("-updated_at")
+            for ev in qs.order_by("-updated_at")[safe_offset : safe_offset + safe_limit]
         ]
 
     collab_event_ids = set(
         EventCollaborator.objects.filter(user_id=user.id).values_list("event_id", flat=True)
     )
-    scoped_community_ids = get_scoped_manage_community_ids(user)
-    user_id_str = str(user.id)
-    coord_community_ids: set[UUID] = set()
-    lead_community_ids: set[UUID] = set()
-    for comm in Community.objects.only("id", "kind", "coordinator_id", "lead_user_ids"):
-        if comm.coordinator_id == user.id:
-            coord_community_ids.add(comm.id)
-        if comm.kind == CommunityKind.CLUB and user_id_str in {
-            str(x) for x in (comm.lead_user_ids or [])
-        }:
-            lead_community_ids.add(comm.id)
-    all_comm_ids = scoped_community_ids | coord_community_ids | lead_community_ids | approvable_comm_ids
+    all_comm_ids = (
+        ctx.scoped_manage_community_ids
+        | ctx.coordinated_dept_ids
+        | ctx.coordinated_club_ids
+        | ctx.club_lead_comm_ids
+        | approvable_comm_ids
+    )
 
     manage_filter = (
         Q(created_by_id=user.id)
@@ -256,7 +302,7 @@ def list_managed_events(
         | Q(id__in=collab_event_ids)
         | Q(community_id__in=all_comm_ids)
     )
-    if is_teacher(user):
+    if ctx.is_teacher:
         manage_filter |= Q(status__in=_PUBLIC_STATUSES)
 
     qs = qs.filter(manage_filter).distinct()
@@ -272,11 +318,11 @@ def list_managed_events(
             ),
             include_creator=True,
         )
-        for ev in qs.order_by("-updated_at")
+        for ev in qs.order_by("-updated_at")[safe_offset : safe_offset + safe_limit]
     ]
 
 
-@router.get("/eligible-communities", response=list[CommunityOut], auth=JWTAuth())
+@router.get("/eligible-communities", response=list[CommunityOut], auth=PassiffyJWTAuth())
 def list_eligible_communities(request):
     """Return active communities for which the authenticated user can create an event draft."""
     user: Profile = request.auth
@@ -292,7 +338,7 @@ def list_eligible_communities(request):
             is_active=c.is_active,
             coordinator_id=c.coordinator_id,
             coordinator_name=c.coordinator.full_name if c.coordinator_id else None,
-            lead_user_ids=[str(uid) for uid in (c.lead_user_ids or [])],
+            lead_user_ids=c.get_lead_user_ids(),
             created_at=c.created_at,
             updated_at=c.updated_at,
         )
@@ -331,7 +377,7 @@ def get_event_by_slug(request, slug: str):
 # ---------------------------------------------------------------------------
 
 
-@router.post("/", response={201: EventDetailOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
+@router.post("/", response={201: EventDetailOut, 400: MessageOut, 403: MessageOut}, auth=PassiffyJWTAuth())
 def create_event(request, payload: EventCreateIn):
     """Create a draft event, publish directly (if permitted), or route for approval."""
     user: Profile = request.auth
@@ -369,24 +415,27 @@ def create_event(request, payload: EventCreateIn):
         field_label="Event banner URL",
         allow_data_uri=False,
     )
+    safe_meeting_url = validate_safe_url(payload.meeting_url, field_label="Meeting URL")
+    safe_html = sanitize_rich_html(payload.description_rich_html)
+    safe_social = _sanitize_social_links(payload.social_links_json)
+    safe_media = _sanitize_media_links(payload.media_links_json)
 
     event = Event.objects.create(
         slug=slug,
         title=payload.title.strip(),
-        description_rich_html=payload.description_rich_html,
+        description_rich_html=safe_html,
         logo_url=logo_url,
         banner_url=banner_url,
         event_mode=payload.event_mode,
         venue=payload.venue.strip(),
         venue_details=payload.venue_details.strip(),
-        meeting_url=payload.meeting_url or None,
+        meeting_url=safe_meeting_url,
         start_at=payload.start_at,
         end_at=payload.end_at,
         timezone=payload.timezone or "Asia/Kolkata",
         reg_open_at=payload.reg_open_at,
         reg_close_at=payload.reg_close_at,
         is_registration_closed=payload.is_registration_closed,
-        social_links_json=payload.social_links_json or {},
         community=community,
         status=initial_status,
         approver=approver,
@@ -394,12 +443,13 @@ def create_event(request, payload: EventCreateIn):
         enable_waitlist=payload.enable_waitlist,
         is_paid=payload.is_paid,
         has_multiple_tickets=payload.has_multiple_tickets if payload.is_paid else False,
-        registration_fee=payload.registration_fee if payload.is_paid else 0,
+        registration_fee=max(0, payload.registration_fee) if payload.is_paid else 0,
         attendance_mode=payload.attendance_mode,
-        media_links_json=payload.media_links_json or [],
         max_seats=payload.max_seats,
         created_by=user,
     )
+    event.sync_social_links(safe_social)
+    event.sync_media_links(safe_media)
     event = _base_event_queryset().get(id=event.id)
     invalidate_public_events_cache()
     log_activity(
@@ -415,7 +465,7 @@ def create_event(request, payload: EventCreateIn):
     return 201, serialize_event_detail(event, user=user)
 
 
-@router.patch("/{event_id}", response={200: EventDetailOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=JWTAuth())
+@router.patch("/{event_id}", response={200: EventDetailOut, 400: MessageOut, 403: MessageOut, 409: MessageOut}, auth=PassiffyJWTAuth())
 @require_event_permission("event.edit", event_kwarg="event_id")
 def update_event(request, event_id: UUID, payload: EventUpdateIn):
     """Update Event Editor fields (strictly scoped to event_id)."""
@@ -461,19 +511,19 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
         "reg_open_at",
         "reg_close_at",
         "is_registration_closed",
-        "social_links_json",
         "enable_waitlist",
         "is_paid",
         "has_multiple_tickets",
         "registration_fee",
         "attendance_mode",
-        "media_links_json",
         "max_seats",
     )
     for field in simple_fields:
         if field in data:
             val = data[field]
-            if field == "logo_url":
+            if field == "description_rich_html":
+                val = sanitize_rich_html(val)
+            elif field == "logo_url":
                 val, _ = validate_image_url(
                     val,
                     field_label="Event logo URL",
@@ -485,18 +535,27 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
                     field_label="Event banner URL",
                     allow_data_uri=False,
                 )
-            elif field == "meeting_url" and val == "":
-                val = None
+            elif field == "meeting_url":
+                val = validate_safe_url(val, field_label="Meeting URL") if val else None
+            elif field == "registration_fee" and val is not None and val < 0:
+                return 400, {"detail": "Registration fee cannot be negative."}
             setattr(event, field, val)
 
     if event.end_at <= event.start_at:
         return 400, {"detail": "End time must be after start time."}
+
+    if event.reg_open_at and event.reg_close_at and event.reg_close_at < event.reg_open_at:
+        return 400, {"detail": "Registration close time must be after open time."}
 
     if not event.is_paid:
         event.has_multiple_tickets = False
         event.registration_fee = 0
 
     event.save()
+    if "social_links_json" in data:
+        event.sync_social_links(_sanitize_social_links(data["social_links_json"]))
+    if "media_links_json" in data:
+        event.sync_media_links(_sanitize_media_links(data["media_links_json"]))
     invalidate_public_events_cache()
     log_activity(
         actor=user,
@@ -510,7 +569,7 @@ def update_event(request, event_id: UUID, payload: EventUpdateIn):
     return 200, serialize_event_detail(event, user=user)
 
 
-@router.post("/{event_id}/media/upload", response=UploadResultOut, auth=JWTAuth())
+@router.post("/{event_id}/media/upload", response=UploadResultOut, auth=PassiffyJWTAuth())
 @require_event_permission("event.edit", event_kwarg="event_id")
 def upload_event_media(
     request,
@@ -538,7 +597,7 @@ def upload_event_media(
     return UploadResultOut(url=url, storage_backend=backend)
 
 
-@router.post("/{event_id}/status", response={200: EventDetailOut, 400: MessageOut, 403: MessageOut}, auth=JWTAuth())
+@router.post("/{event_id}/status", response={200: EventDetailOut, 400: MessageOut, 403: MessageOut}, auth=PassiffyJWTAuth())
 def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
     """Transition event status with strict RBAC checks."""
     user: Profile = request.auth
@@ -614,7 +673,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
 
     elif action == "unpublish":
         if event.status in (EventStatus.PUBLISHED, EventStatus.COMPLETED):
-            if not can_edit:
+            if not (can_edit and (can_approve or has_event_permission(user, event, "event.delete"))):
                 return 403, {"detail": "You do not have permission to unpublish this event."}
         else:
             return 400, {"detail": f"Cannot unpublish an event currently in '{event.status}' status."}
@@ -680,7 +739,7 @@ def update_event_status(request, event_id: UUID, payload: EventApprovalIn):
     return 200, serialize_event_detail(event, user=user)
 
 
-@router.delete("/{event_id}", response={200: MessageOut}, auth=JWTAuth())
+@router.delete("/{event_id}", response={200: MessageOut}, auth=PassiffyJWTAuth())
 @require_event_permission("event.delete", event_kwarg="event_id")
 def delete_event(request, event_id: UUID):
     """Permanently delete an event (editors are explicitly blocked by permissions.py)."""
@@ -707,7 +766,7 @@ def delete_event(request, event_id: UUID):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{event_id}/collaborators", response=list[CollaboratorOut], auth=JWTAuth())
+@router.get("/{event_id}/collaborators", response=list[CollaboratorOut], auth=PassiffyJWTAuth())
 def list_collaborators(request, event_id: UUID):
     user: Profile = request.auth
     event = get_object_or_404(Event, id=event_id)
@@ -725,7 +784,7 @@ def list_collaborators(request, event_id: UUID):
     return [_serialize_collaborator(c) for c in collabs]
 
 
-@router.post("/{event_id}/collaborators", response={201: CollaboratorOut, 200: CollaboratorOut}, auth=JWTAuth())
+@router.post("/{event_id}/collaborators", response={201: CollaboratorOut, 200: CollaboratorOut}, auth=PassiffyJWTAuth())
 @require_event_permission("event.manage_collaborators", event_kwarg="event_id")
 def invite_collaborator(request, event_id: UUID, payload: CollaboratorInviteIn):
     """Invite a student/faculty member by email strictly for this event_id.
@@ -757,7 +816,7 @@ def invite_collaborator(request, event_id: UUID, payload: CollaboratorInviteIn):
     return (201 if created else 200), _serialize_collaborator(collab)
 
 
-@router.delete("/{event_id}/collaborators/{collaborator_id}", response={200: MessageOut}, auth=JWTAuth())
+@router.delete("/{event_id}/collaborators/{collaborator_id}", response={200: MessageOut}, auth=PassiffyJWTAuth())
 @require_event_permission("event.manage_collaborators", event_kwarg="event_id")
 def remove_collaborator(request, event_id: UUID, collaborator_id: UUID):
     """Remove a collaborator strictly matching BOTH event_id and collaborator_id."""
@@ -783,7 +842,7 @@ def remove_collaborator(request, event_id: UUID, collaborator_id: UUID):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{event_id}/participants", response=list[PastParticipantOut], auth=JWTAuth())
+@router.get("/{event_id}/participants", response=list[PastParticipantOut], auth=PassiffyJWTAuth())
 def list_event_participants(
     request,
     event_id: UUID,
@@ -794,6 +853,8 @@ def list_event_participants(
     status: str | None = None,
     ticket_id: UUID | None = None,
     verified_only: bool = False,
+    limit: int = 500,
+    offset: int = 0,
 ):
     """Read-only participant lookup.
 
@@ -802,7 +863,9 @@ def list_event_participants(
     - Event organizers / scanners / report creators can also access their own event's list.
     """
     user: Profile = request.auth
-    event = get_object_or_404(Event, id=event_id)
+    event = get_object_or_404(Event.objects.select_related("community"), id=event_id)
+    safe_limit = max(1, min(1000, limit))
+    safe_offset = max(0, offset)
     is_past = compute_timeline_bucket(event) == "past"
 
     can_faculty_read_past = is_past and has_permission(user, "attendance.view_all_past")
@@ -828,7 +891,6 @@ def list_event_participants(
         qs = qs.filter(
             Q(student__department__name__iexact=department.strip())
             | Q(student__department__slug__iexact=department.strip())
-            | Q(student__department_name__iexact=department.strip())
         )
     if year_of_study:
         qs = qs.filter(student__year_of_study=year_of_study)
@@ -862,5 +924,5 @@ def list_event_participants(
             afternoon_scanned_at=reg.afternoon_scanned_at,
             certificate_sent_at=reg.certificate_sent_at,
         )
-        for reg in qs.order_by("student__full_name")
+        for reg in qs.order_by("student__full_name")[safe_offset : safe_offset + safe_limit]
     ]

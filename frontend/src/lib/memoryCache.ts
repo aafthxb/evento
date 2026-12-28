@@ -12,6 +12,7 @@ export const AUTH_CLEARED_EVENT = "evento:auth-cleared";
 
 export const DEFAULT_FRESH_MS = 30_000;
 export const DEFAULT_MAX_STALE_MS = 30 * 60_000;
+const MAX_CACHE_ENTRIES = 200;
 
 interface CacheEntry<T> {
   data: T;
@@ -101,6 +102,18 @@ export function invalidateMemoryCache(keyPrefix?: string): void {
   }
 }
 
+function setCacheEntry(scopedKey: string, data: unknown): void {
+  if (cache.has(scopedKey)) {
+    cache.delete(scopedKey);
+  } else if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(scopedKey, { data, updatedAt: Date.now() });
+}
+
 export function readMemoryCache<T>(
   key: string,
   options: MemoryCacheReadOptions = {}
@@ -120,6 +133,10 @@ export function readMemoryCache<T>(
     return null;
   }
 
+  // Refresh LRU order on read
+  cache.delete(scopedKey);
+  cache.set(scopedKey, entry);
+
   return {
     data: entry.data,
     isFresh: age < freshMs,
@@ -130,10 +147,7 @@ export function readMemoryCache<T>(
 export function writeMemoryCache<T>(key: string, data: T): void {
   const scope = getActiveAuthScope();
   if (!scope) return;
-  cache.set(makeScopedKey(scope, key), {
-    data,
-    updatedAt: Date.now(),
-  });
+  setCacheEntry(makeScopedKey(scope, key), data);
 }
 
 export function swrFetch<T>(
@@ -167,7 +181,7 @@ export function swrFetch<T>(
   const promise = fetcher()
     .then((data) => {
       if (getActiveAuthScope() === scopeAtStart && inFlight.get(scopedKey) === promise) {
-        cache.set(scopedKey, { data, updatedAt: Date.now() });
+        setCacheEntry(scopedKey, data);
         onRevalidated?.(data);
       }
       return data;

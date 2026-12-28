@@ -21,6 +21,7 @@ import {
   type BugReportItem,
   type BugReportStatus,
 } from "@/lib/api";
+import { safeExternalUrl } from "@/lib/htmlSanitize";
 
 const CATEGORY_LABELS: Record<BugReportCategory, string> = {
   ui_layout: "UI / Layout",
@@ -297,28 +298,38 @@ export function BugReportsAdminPanel() {
                           {report.description}
                         </p>
                         <div className="flex flex-wrap items-center gap-3 mt-1">
-                          {report.page_url && (
-                            <a
-                              href={report.page_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-label text-[11px] text-primary hover:underline"
-                            >
-                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                              <span>Page</span>
-                            </a>
-                          )}
-                          {report.screenshot_url && (
-                            <a
-                              href={report.screenshot_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-label text-[11px] text-primary hover:underline"
-                            >
-                              <ImageIcon className="w-3 h-3" aria-hidden="true" />
-                              <span>Screenshot</span>
-                            </a>
-                          )}
+                          {(() => {
+                            const safePageUrl = safeExternalUrl(report.page_url, {
+                              allowRelative: true,
+                            });
+                            return safePageUrl ? (
+                              <a
+                                href={safePageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-label text-[11px] text-primary hover:underline"
+                              >
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                <span>Page</span>
+                              </a>
+                            ) : null;
+                          })()}
+                          {(() => {
+                            const safeScreenshotUrl = safeExternalUrl(report.screenshot_url, {
+                              allowRelative: true,
+                            });
+                            return safeScreenshotUrl ? (
+                              <a
+                                href={safeScreenshotUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-label text-[11px] text-primary hover:underline"
+                              >
+                                <ImageIcon className="w-3 h-3" aria-hidden="true" />
+                                <span>Screenshot</span>
+                              </a>
+                            ) : null;
+                          })()}
                         </div>
                       </div>
                     </td>

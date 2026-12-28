@@ -1,14 +1,32 @@
 /**
- * Offline QR ticket cache backed by IndexedDB with automatic localStorage fallback.
- * Ensures confirmed passes stay readable at campus gates with spotty/no connectivity.
+ * Offline QR ticket cache backed by IndexedDB partitioned by active auth scope.
+ * Avoids mirroring PII to plain localStorage so tickets cannot leak across accounts.
  */
 import type { StudentRegistration } from "@/lib/api";
+import { getActiveAuthScope } from "@/lib/memoryCache";
 
 const DB_NAME = "evento-offline-db";
-const DB_VERSION = 1;
-const STORE_NAME = "tickets";
-const LOCAL_STORAGE_KEY = "evento_offline_tickets_v1";
-const SYNCED_AT_KEY = "evento_offline_tickets_synced_at";
+const DB_VERSION = 2;
+const STORE_NAME = "tickets_by_scope";
+const LEGACY_STORE_NAME = "tickets";
+const LEGACY_LOCAL_STORAGE_KEY = "evento_offline_tickets_v1";
+const LEGACY_SYNCED_AT_KEY = "evento_offline_tickets_synced_at";
+const SYNCED_AT_PREFIX = "evento_offline_tickets_synced_at::";
+
+interface ScopedTicketRecord {
+  scope: string;
+  tickets: StudentRegistration[];
+  syncedAt: string;
+}
+
+function purgeLegacyStorage(): void {
+  try {
+    window.localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_SYNCED_AT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -19,8 +37,11 @@ function openDb(): Promise<IDBDatabase> {
     const request = window.indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
+      if (db.objectStoreNames.contains(LEGACY_STORE_NAME)) {
+        db.deleteObjectStore(LEGACY_STORE_NAME);
+      }
       if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: "id" });
+        db.createObjectStore(STORE_NAME, { keyPath: "scope" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -28,72 +49,72 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-function saveToLocalStorage(tickets: StudentRegistration[], syncedAt: string): void {
-  try {
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(tickets));
-    window.localStorage.setItem(SYNCED_AT_KEY, syncedAt);
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function loadFromLocalStorage(): StudentRegistration[] {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StudentRegistration[]) : [];
-  } catch {
-    return [];
-  }
+function currentUserScope(): string | null {
+  const scope = getActiveAuthScope();
+  if (!scope || scope === "anon") return null;
+  return scope;
 }
 
 export async function saveOfflineTickets(tickets: StudentRegistration[]): Promise<void> {
   if (typeof window === "undefined") return;
+  purgeLegacyStorage();
+  const scope = currentUserScope();
+  if (!scope) return;
+
   const syncedAt = new Date().toISOString();
-  saveToLocalStorage(tickets, syncedAt);
+  try {
+    window.localStorage.setItem(`${SYNCED_AT_PREFIX}${scope}`, syncedAt);
+  } catch {
+    // ignore storage errors
+  }
 
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
       const store = tx.objectStore(STORE_NAME);
-      store.clear();
-      for (const ticket of tickets) {
-        store.put(ticket);
-      }
+      const record: ScopedTicketRecord = { scope, tickets, syncedAt };
+      store.put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error("IndexedDB write failed"));
     });
     db.close();
   } catch {
-    // localStorage mirror already saved
+    // IndexedDB unavailable; do not fall back to plain localStorage for PII
   }
 }
 
 export async function loadOfflineTickets(): Promise<StudentRegistration[]> {
   if (typeof window === "undefined") return [];
+  purgeLegacyStorage();
+  const scope = currentUserScope();
+  if (!scope) return [];
+
   try {
     const db = await openDb();
-    const rows = await new Promise<StudentRegistration[]>((resolve, reject) => {
+    const record = await new Promise<ScopedTicketRecord | undefined>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readonly");
       const store = tx.objectStore(STORE_NAME);
-      const req = store.getAll();
-      req.onsuccess = () => resolve((req.result || []) as StudentRegistration[]);
+      const req = store.get(scope);
+      req.onsuccess = () => resolve(req.result as ScopedTicketRecord | undefined);
       req.onerror = () => reject(req.error || new Error("IndexedDB read failed"));
     });
     db.close();
-    if (rows.length > 0) return rows;
+    if (record && record.scope === scope && Array.isArray(record.tickets)) {
+      return record.tickets;
+    }
   } catch {
-    // fall through to localStorage
+    // ignore IndexedDB errors
   }
-  return loadFromLocalStorage();
+  return [];
 }
 
 export function getOfflineLastSyncedAt(): string | null {
   if (typeof window === "undefined") return null;
+  const scope = currentUserScope();
+  if (!scope) return null;
   try {
-    return window.localStorage.getItem(SYNCED_AT_KEY);
+    return window.localStorage.getItem(`${SYNCED_AT_PREFIX}${scope}`);
   } catch {
     return null;
   }
@@ -101,9 +122,18 @@ export function getOfflineLastSyncedAt(): string | null {
 
 export async function clearOfflineTickets(): Promise<void> {
   if (typeof window === "undefined") return;
+  purgeLegacyStorage();
   try {
-    window.localStorage.removeItem(LOCAL_STORAGE_KEY);
-    window.localStorage.removeItem(SYNCED_AT_KEY);
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(SYNCED_AT_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.localStorage.removeItem(key);
+    }
   } catch {
     // ignore
   }

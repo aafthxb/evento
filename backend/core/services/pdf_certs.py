@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import base64
 from io import BytesIO
+import ipaddress
 import json
+import logging
 import math
 from pathlib import Path
 import re
+import socket
 import time
 from urllib.parse import urlparse
 import urllib.error
@@ -15,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.mail import EmailMessage
+from django.db import transaction
 from django.utils import timezone
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
@@ -60,8 +64,68 @@ def build_cert_id(reg: Registration) -> str:
     return f"EV-CERT-{clean_slug}-{short_id}"
 
 
+logger = logging.getLogger(__name__)
+
+_MAX_MEDIA_FETCH_BYTES = 5 * 1024 * 1024  # 5 MB
+_PRIVATE_MEDIA_SUBDIRS = ("payments/", "bug-reports/")
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _is_public_routable_url(raw_url: str) -> bool:
+    """Allow only HTTPS URLs targeting configured Supabase public storage or globally routable hosts."""
+    parsed = urlparse(raw_url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return False
+
+    hostname = parsed.hostname.lower().strip()
+    supabase_url = (getattr(settings, "SUPABASE_URL", "") or "").rstrip("/")
+    public_bucket = getattr(settings, "SUPABASE_PUBLIC_BUCKET", "passiffy-public")
+    if supabase_url:
+        supa_prefix = f"{supabase_url}/storage/v1/object/public/{public_bucket}/"
+        if raw_url.startswith(supa_prefix):
+            return True
+        if parsed.hostname.lower() == (urlparse(supabase_url).hostname or "").lower():
+            # Block private/authenticated Supabase bucket paths from arbitrary template fetches
+            return False
+
+    if scheme != "https" and not getattr(settings, "DEBUG", False):
+        return False
+
+    # Reject literal private/loopback/link-local IPs
+    try:
+        ip = ipaddress.ip_address(hostname)
+        return ip.is_global
+    except ValueError:
+        pass
+
+    if hostname in ("localhost", "metadata.google.internal", "metadata"):
+        return False
+
+    try:
+        addr_infos = socket.getaddrinfo(hostname, parsed.port or (443 if scheme == "https" else 80))
+    except socket.gaierror:
+        return False
+
+    if not addr_infos:
+        return False
+    for info in addr_infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+            if not ip.is_global:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
 def load_media_bytes(url: str | None) -> tuple[bytes | None, str]:
-    """Load bytes from local MEDIA_ROOT (avoids self-HTTP deadlock) or remote HTTP(S) URL."""
+    """Load bytes from safe local MEDIA_ROOT subdirs or SSRF-checked remote HTTP(S) URLs."""
     if not url:
         return (None, "")
     raw = url.strip()
@@ -84,13 +148,19 @@ def load_media_bytes(url: str | None) -> tuple[bytes | None, str]:
             rel_path = parsed.path[len(media_prefix) :]
 
     if rel_path is not None:
+        normalized_rel = rel_path.lstrip("/").replace("\\", "/")
+        if any(normalized_rel.startswith(prefix) for prefix in _PRIVATE_MEDIA_SUBDIRS):
+            logger.warning("Blocked local private media path in PDF loader: %s", normalized_rel)
+            return (None, "")
         media_root = Path(settings.MEDIA_ROOT).resolve()
-        candidate = (media_root / rel_path.lstrip("/")).resolve()
+        candidate = (media_root / normalized_rel).resolve()
         try:
             candidate.relative_to(media_root)
         except ValueError:
             return (None, "")
         if candidate.is_file():
+            if candidate.stat().st_size > _MAX_MEDIA_FETCH_BYTES:
+                return (None, "")
             ext = candidate.suffix.lower()
             ctype = {
                 ".pdf": "application/pdf",
@@ -103,11 +173,19 @@ def load_media_bytes(url: str | None) -> tuple[bytes | None, str]:
         return (None, "")
 
     if raw.startswith("http://") or raw.startswith("https://"):
+        if not _is_public_routable_url(raw):
+            logger.warning("Blocked disallowed remote media URL in PDF loader: %s", raw[:160])
+            return (None, "")
         try:
+            opener = urllib.request.build_opener(_NoRedirectHandler())
             req = urllib.request.Request(raw, headers={"User-Agent": "Passiffy-PDF/1.0"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            with opener.open(req, timeout=8) as resp:
                 ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                return (resp.read(), ctype)
+                data = resp.read(_MAX_MEDIA_FETCH_BYTES + 1)
+                if len(data) > _MAX_MEDIA_FETCH_BYTES:
+                    logger.warning("Remote media exceeded size limit in PDF loader: %s", raw[:160])
+                    return (None, "")
+                return (data, ctype)
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError):
             return (None, "")
 
@@ -614,7 +692,11 @@ def _stamp_fields(
             c.drawString(x_pt, y_pt, text)
 
 
-def generate_certificate_pdf(reg: Registration) -> bytes:
+def generate_certificate_pdf(
+    reg: Registration,
+    *,
+    cached_template: tuple[bytes | None, str] | None = None,
+) -> bytes:
     """Render a Landscape A4 certificate PDF for an eligible attended registration."""
     event = reg.event
     student = reg.student
@@ -639,7 +721,11 @@ def generate_certificate_pdf(reg: Registration) -> bytes:
         "signature_seal": "Principal · Coordinator",
     }
 
-    template_bytes, template_ctype = load_media_bytes(event.cert_template_url)
+    template_bytes, template_ctype = (
+        cached_template
+        if cached_template is not None
+        else load_media_bytes(event.cert_template_url)
+    )
     is_pdf_template = bool(
         template_bytes
         and (
@@ -758,70 +844,80 @@ def send_certificate_email_batch(
         )
 
     total_eligible = eligible_qs.count()
-    total_sent_before = eligible_qs.filter(certificate_sent_at__isnull=False).count()
-
     target_qs = eligible_qs if resend_already_sent else eligible_qs.filter(certificate_sent_at__isnull=True)
-    chunk = list(target_qs[:safe_batch])
+    with transaction.atomic():
+        chunk = list(target_qs.select_for_update(skip_locked=True)[:safe_batch])
+        # Fetch template bytes ONCE per batch instead of per student
+        cached_template = load_media_bytes(event.cert_template_url) if chunk else (None, "")
 
-    sent_emails: list[str] = []
-    errors: list[dict[str, str]] = []
-    sent_count = 0
-    failed_count = 0
+        sent_emails: list[str] = []
+        errors: list[dict[str, str]] = []
+        sent_regs: list[Registration] = []
+        sent_count = 0
+        failed_count = 0
 
-    use_resend = (
-        getattr(settings, "EMAIL_PROVIDER", "resend").strip().lower() == "resend"
-        and bool((getattr(settings, "RESEND_API_KEY", "") or "").strip())
-    )
-
-    for idx, reg in enumerate(chunk):
-        ok, reason = is_certificate_eligible(reg)
-        if not ok:
-            failed_count += 1
-            errors.append({"email": reg.student.email, "error": reason})
-            continue
-
-        cert_id = build_cert_id(reg)
-        filename = f"certificate-{event.slug}-{cert_id}.pdf"
-        subject = f"[{settings.APP_NAME}] Participation Certificate — {event.title}"
-        body = (
-            f"Dear {reg.student.full_name},\n\n"
-            f"Thank you for participating in {event.title} organized by {event.community.name}.\n"
-            f"Please find your verified Certificate of Participation attached.\n\n"
-            f"Certificate ID: {cert_id}\n"
-            f"You can also download it anytime from the Certificates tab in {settings.APP_NAME}.\n\n"
-            f"Regards,\n{COLLEGE_TITLE}"
+        use_resend = (
+            getattr(settings, "EMAIL_PROVIDER", "resend").strip().lower() == "resend"
+            and bool((getattr(settings, "RESEND_API_KEY", "") or "").strip())
         )
 
-        try:
-            pdf_bytes = generate_certificate_pdf(reg)
-            if use_resend:
-                _send_via_resend(
-                    recipient=reg.student.email,
-                    subject=subject,
-                    text_body=body,
-                    filename=filename,
-                    pdf_bytes=pdf_bytes,
-                )
-            else:
-                msg = EmailMessage(
-                    subject=subject,
-                    body=body,
-                    from_email=settings.DEFAULT_FROM_EMAIL,
-                    to=[reg.student.email],
-                )
-                msg.attach(filename, pdf_bytes, "application/pdf")
-                msg.send(fail_silently=False)
+        for idx, reg in enumerate(chunk):
+            ok, reason = is_certificate_eligible(reg)
+            if not ok:
+                failed_count += 1
+                errors.append({"email": reg.student.email, "error": reason})
+                continue
 
-            reg.certificate_sent_at = timezone.now()
-            reg.save(update_fields=["certificate_sent_at", "updated_at"])
-            sent_count += 1
-            sent_emails.append(reg.student.email)
-        except Exception as exc:
-            failed_count += 1
-            errors.append({"email": reg.student.email, "error": str(exc)})
+            cert_id = build_cert_id(reg)
+            filename = f"certificate-{event.slug}-{cert_id}.pdf"
+            subject = f"[{settings.APP_NAME}] Participation Certificate — {event.title}"
+            body = (
+                f"Dear {reg.student.full_name},\n\n"
+                f"Thank you for participating in {event.title} organized by {event.community.name}.\n"
+                f"Please find your verified Certificate of Participation attached.\n\n"
+                f"Certificate ID: {cert_id}\n"
+                f"You can also download it anytime from the Certificates tab in {settings.APP_NAME}.\n\n"
+                f"Regards,\n{COLLEGE_TITLE}"
+            )
 
-        if rate_limit_delay_ms > 0 and idx < len(chunk) - 1:
-            time.sleep(rate_limit_delay_ms / 1000.0)
+            try:
+                pdf_bytes = generate_certificate_pdf(reg, cached_template=cached_template)
+                if use_resend:
+                    _send_via_resend(
+                        recipient=reg.student.email,
+                        subject=subject,
+                        text_body=body,
+                        filename=filename,
+                        pdf_bytes=pdf_bytes,
+                    )
+                else:
+                    msg = EmailMessage(
+                        subject=subject,
+                        body=body,
+                        from_email=settings.DEFAULT_FROM_EMAIL,
+                        to=[reg.student.email],
+                    )
+                    msg.attach(filename, pdf_bytes, "application/pdf")
+                    msg.send(fail_silently=False)
+
+                reg.certificate_sent_at = timezone.now()
+                sent_regs.append(reg)
+                sent_count += 1
+                sent_emails.append(reg.student.email)
+            except Exception:
+                logger.exception(
+                    "Certificate email delivery failed for event_id=%s reg_id=%s",
+                    event.id,
+                    reg.id,
+                )
+                failed_count += 1
+                errors.append({"email": reg.student.email, "error": "Email delivery failed."})
+
+            if rate_limit_delay_ms > 0 and idx < len(chunk) - 1:
+                time.sleep(rate_limit_delay_ms / 1000.0)
+
+        if sent_regs:
+            Registration.objects.bulk_update(sent_regs, ["certificate_sent_at", "updated_at"])
 
     total_sent_after = eligible_qs.filter(certificate_sent_at__isnull=False).count()
     remaining_count = max(0, total_eligible - total_sent_after)
