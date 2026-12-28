@@ -19,11 +19,11 @@ services:
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: DJANGO_ALLOWED_HOSTS
-        value: "passiffy-backend.onrender.com"
+        value: "passiffy-backend.onrender.com,evento-qpyi.onrender.com"
       - key: CORS_ALLOWED_ORIGINS
         value: "https://passiffy.vercel.app"
       - key: CSRF_TRUSTED_ORIGINS
-        value: "https://passiffy.vercel.app,https://passiffy-backend.onrender.com"
+        value: "https://passiffy.vercel.app,https://passiffy-backend.onrender.com,https://evento-qpyi.onrender.com"
       - key: DATABASE_URL
         sync: false
       # Use DB_CONN_MAX_AGE=60 on Render with Supabase Session pooler (port 5432) to reuse DB connections

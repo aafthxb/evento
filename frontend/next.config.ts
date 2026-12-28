@@ -13,7 +13,7 @@ const CONTENT_SECURITY_POLICY = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://passiffy-backend.onrender.com http://127.0.0.1:8000 http://localhost:8000 https://*.supabase.co",
+  "connect-src 'self' https://passiffy-backend.onrender.com https://evento-qpyi.onrender.com http://127.0.0.1:8000 http://localhost:8000 https://*.supabase.co",
   "object-src 'none'",
   "base-uri 'self'",
   "frame-ancestors 'none'",

@@ -31,6 +31,7 @@ def _get_list(name: str, default: str = "") -> list[str]:
 APP_NAME = os.getenv("APP_NAME", "Passiffy")
 DEFAULT_PROD_FRONTEND_ORIGIN = "https://passiffy.vercel.app"
 DEFAULT_PROD_BACKEND_HOST = "passiffy-backend.onrender.com"
+DEFAULT_PROD_BACKEND_HOSTS = ("evento-qpyi.onrender.com", DEFAULT_PROD_BACKEND_HOST)
 
 # Core Security
 DEBUG = _get_bool("DJANGO_DEBUG", default=False)
@@ -58,7 +59,7 @@ else:
 _default_allowed_hosts = (
     "localhost,127.0.0.1,testserver"
     if DEBUG
-    else DEFAULT_PROD_BACKEND_HOST
+    else ",".join(DEFAULT_PROD_BACKEND_HOSTS)
 )
 ALLOWED_HOSTS = _get_list("DJANGO_ALLOWED_HOSTS", _default_allowed_hosts)
 RENDER_EXTERNAL_HOSTNAME = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
@@ -219,7 +220,12 @@ CORS_ALLOW_CREDENTIALS = True
 _default_csrf_origins = (
     "http://localhost:3000,http://127.0.0.1:3000"
     if DEBUG
-    else f"{DEFAULT_PROD_FRONTEND_ORIGIN},https://{DEFAULT_PROD_BACKEND_HOST}"
+    else ",".join(
+        [
+            DEFAULT_PROD_FRONTEND_ORIGIN,
+            *(f"https://{host}" for host in DEFAULT_PROD_BACKEND_HOSTS),
+        ]
+    )
 )
 CSRF_TRUSTED_ORIGINS = _get_list("CSRF_TRUSTED_ORIGINS", _default_csrf_origins)
 if RENDER_EXTERNAL_HOSTNAME:

@@ -18,8 +18,13 @@ import { validateImageFile } from "@/lib/uploadPolicy";
 
 export { ACCESS_TOKEN_KEY, AUTH_CLEARED_EVENT };
 
+const DEFAULT_API_BASE_URL =
+  process.env.NODE_ENV === "production"
+    ? "https://evento-qpyi.onrender.com/api"
+    : "http://127.0.0.1:8000/api";
+
 const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api"
+  process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL
 ).replace(/\/+$/, "");
 
 const REFRESH_TOKEN_KEY = "evento_refresh_token";
