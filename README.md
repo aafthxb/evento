@@ -1,5 +1,6 @@
 <div align="center">
-  <img src="frontend/public/icons/passiffy-wordmark.png" alt="Passiffy" width="240" />
+  <img src="frontend/public/icons/icon-512.png" alt="Passiffy" width="88" />
+  <h1>Passiffy</h1>
 
   <p><strong>Campus events, QR passes, attendance, certificates, and OD letters — all in one PWA.</strong></p>
 
