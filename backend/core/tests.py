@@ -1247,16 +1247,17 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(ok_scan.json()["status"], "attended")
         self.assertEqual(ok_scan.json()["outcome"], "attended")
 
-        # Duplicate scan returns already_attended gracefully
+        # Duplicate scan returns clean 409 already_attended warning (never 500)
         dup_scan = self.client.post(
             f"/api/events/{self.event_bca.id}/attendance/scan",
             data=json.dumps({"qr_token": reg_a.qr_token}),
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {scanner_token}",
         )
-        self.assertEqual(dup_scan.status_code, 200)
+        self.assertEqual(dup_scan.status_code, 409, dup_scan.content)
         self.assertTrue(dup_scan.json()["already_scanned"])
         self.assertEqual(dup_scan.json()["outcome"], "already_attended")
+        self.assertIn("already", dup_scan.json()["detail"].lower())
 
     def test_dual_session_enforcement_and_certificate_lock(self):
         self.event_bca.attendance_mode = "dual"
@@ -1282,17 +1283,18 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(m1.json()["status"], "partial")
         self.assertEqual(m1.json()["outcome"], "partial")
 
-        # Duplicate morning scan stays partial (does NOT unlock afternoon/attended)
+        # Duplicate morning scan returns 409 and stays partial (does NOT unlock afternoon/attended)
         m2 = self.client.post(
             f"/api/events/{self.event_bca.id}/attendance/scan",
             data=json.dumps({"qr_token": reg_a.qr_token, "session": "morning"}),
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
         )
-        self.assertEqual(m2.status_code, 200)
+        self.assertEqual(m2.status_code, 409, m2.content)
         self.assertEqual(m2.json()["status"], "partial")
         self.assertTrue(m2.json()["already_scanned"])
         self.assertEqual(m2.json()["outcome"], "already_scanned_session")
+        self.assertIn("already", m2.json()["detail"].lower())
 
         # PRD AC #8: partial registration CANNOT download certificate or be emailed
         locked_dl = self.client.get(
@@ -1329,6 +1331,29 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(aft.status_code, 200)
         self.assertEqual(aft.json()["status"], "attended")
         self.assertEqual(aft.json()["outcome"], "attended")
+
+        # Repeat afternoon/auto scan after both sessions completed returns 409
+        aft_dup = self.client.post(
+            f"/api/events/{self.event_bca.id}/attendance/scan",
+            data=json.dumps({"qr_token": reg_a.qr_token, "session": "afternoon"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(aft_dup.status_code, 409, aft_dup.content)
+        self.assertTrue(aft_dup.json()["already_scanned"])
+        self.assertEqual(aft_dup.json()["outcome"], "already_scanned_session")
+        self.assertIn("already", aft_dup.json()["detail"].lower())
+
+        auto_dup = self.client.post(
+            f"/api/events/{self.event_bca.id}/attendance/scan",
+            data=json.dumps({"qr_token": reg_a.qr_token, "session": "auto"}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+        )
+        self.assertEqual(auto_dup.status_code, 409, auto_dup.content)
+        self.assertTrue(auto_dup.json()["already_scanned"])
+        self.assertEqual(auto_dup.json()["outcome"], "already_attended")
+        self.assertIn("already", auto_dup.json()["detail"].lower())
 
         ok_dl = self.client.get(
             f"/api/certificates/{reg_a.id}/download",
@@ -10035,7 +10060,10 @@ class SecurityPerformance3NFRegressionTests(TestCase):
             content_type="application/json",
             **org_hdr,
         )
-        self.assertEqual(scan2.status_code, 200, scan2.content)
+        self.assertEqual(scan2.status_code, 409, scan2.content)
+        self.assertTrue(scan2.json()["already_scanned"])
+        self.assertEqual(scan2.json()["outcome"], "already_scanned_session")
+        self.assertIn("just scanned", scan2.json()["detail"].lower())
         reg.refresh_from_db()
         self.assertIsNotNone(reg.morning_scanned_at)
         self.assertIsNone(reg.afternoon_scanned_at)

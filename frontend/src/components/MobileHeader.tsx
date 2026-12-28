@@ -27,7 +27,7 @@ export function MobileHeader({
     <header
       className={`md:hidden sticky top-0 z-30 -mx-4 sm:-mx-6 pt-[env(safe-area-inset-top)] glass-mobile-header ${className}`}
     >
-      <div className="h-14 px-4 sm:px-5 flex items-center justify-between gap-3">
+      <div className="h-14 px-4 sm:px-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           {backHref && (
             <Link

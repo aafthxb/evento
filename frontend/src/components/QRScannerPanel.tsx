@@ -427,6 +427,44 @@ export function QRScannerPanel({
         }
         return tone;
       } catch (err) {
+        const errData =
+          err instanceof ApiError && err.data && typeof err.data === "object"
+            ? (err.data as Partial<AttendanceScanResponse>)
+            : null;
+        const isDuplicateConflict =
+          err instanceof ApiError &&
+          err.status === 409 &&
+          Boolean(
+            errData?.already_scanned ||
+              errData?.outcome === "already_attended" ||
+              errData?.outcome === "already_scanned_session"
+          );
+
+        if (isDuplicateConflict) {
+          const recordedAt = errData
+            ? getScanRecordedAt(errData as AttendanceScanResponse)
+            : new Date().toISOString();
+          showFeedback({
+            tone: "warning",
+            title: "Already Scanned",
+            detail: err.message,
+            meta: errData
+              ? [
+                  errData.student_academic_label,
+                  errData.ticket_name || "General Entry",
+                  errData.qr_token,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : undefined,
+            timeLabel: formatTime(recordedAt),
+          });
+          playScanSound("duplicate");
+          triggerHaptic("warning");
+          triggerScanFlash("warning");
+          return "warning";
+        }
+
         showFeedback({
           tone: "error",
           title: "Scan Rejected",

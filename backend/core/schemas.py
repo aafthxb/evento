@@ -1089,6 +1089,7 @@ class AttendanceScanOut(Schema):
     already_scanned: bool = False
     outcome: Literal["attended", "partial", "already_attended", "already_scanned_session"]
     message: str
+    detail: str | None = None
 
 
 class AttendanceEntryOut(Schema):

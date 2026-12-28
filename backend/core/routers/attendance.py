@@ -153,7 +153,11 @@ def get_attendance_roster(
     )
 
 
-@router.post("/events/{event_id}/attendance/scan", response=AttendanceScanOut, auth=PassiffyJWTAuth())
+@router.post(
+    "/events/{event_id}/attendance/scan",
+    response={200: AttendanceScanOut, 409: AttendanceScanOut},
+    auth=PassiffyJWTAuth(),
+)
 @require_event_permission("attendance.scan", event_kwarg="event_id")
 def scan_attendance(request, event_id: UUID, payload: AttendanceScanIn):
     """Record QR scan or manual check-in atomically with Single vs. Dual-Session enforcement."""
@@ -177,7 +181,7 @@ def scan_attendance(request, event_id: UUID, payload: AttendanceScanIn):
     with transaction.atomic():
         if payload.registration_id:
             reg = (
-                Registration.objects.select_for_update()
+                Registration.objects.select_for_update(of=("self",))
                 .filter(id=payload.registration_id, event_id=event.id)
                 .select_related("student", "student__department", "ticket", "event")
                 .first()
@@ -189,7 +193,7 @@ def scan_attendance(request, event_id: UUID, payload: AttendanceScanIn):
             if not token:
                 raise HttpError(400, "QR token cannot be empty.")
             reg = (
-                Registration.objects.select_for_update()
+                Registration.objects.select_for_update(of=("self",))
                 .filter(qr_token=token, event_id=event.id)
                 .select_related("student", "student__department", "ticket", "event")
                 .first()
@@ -296,7 +300,7 @@ def scan_attendance(request, event_id: UUID, payload: AttendanceScanIn):
             },
         )
 
-    return AttendanceScanOut(
+    scan_out = AttendanceScanOut(
         registration_id=reg.id,
         student_name=reg.student.full_name,
         student_email=reg.student.email,
@@ -314,7 +318,11 @@ def scan_attendance(request, event_id: UUID, payload: AttendanceScanIn):
         already_scanned=already_scanned,
         outcome=outcome,  # type: ignore[arg-type]
         message=message,
+        detail=(message if already_scanned else None),
     )
+    if already_scanned:
+        return 409, scan_out
+    return 200, scan_out
 
 
 # ---------------------------------------------------------------------------

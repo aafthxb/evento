@@ -92,12 +92,13 @@ const PROFILE_STATS_GRID_CLASS =
 export function ProfileSkeleton() {
   return (
     <div
-      className="flex flex-col gap-4 md:gap-6 min-w-0 w-full overflow-x-hidden"
+      className="flex flex-col gap-4 md:gap-6 min-w-0 w-full"
       aria-busy="true"
       aria-label="Loading profile"
     >
       <MobileHeader title="Profile" />
 
+      <div className="flex flex-col gap-4 md:gap-6 min-w-0 w-full overflow-x-hidden">
       {/* Top Profile Hero Card */}
       <section className="glass-panel rounded-3xl md:rounded-md p-4 sm:p-7 flex items-center gap-3.5 sm:gap-4 mt-1 md:mt-0 min-w-0 w-full">
         <Skeleton className="w-[68px] h-[68px] md:w-20 md:h-20 rounded-full shrink-0" />
@@ -148,6 +149,7 @@ export function ProfileSkeleton() {
           ))}
         </div>
       </section>
+      </div>
     </div>
   );
 }
@@ -597,7 +599,7 @@ export function ProfileView() {
 
   return (
     <AppShell hideMobileTopBar>
-      <div className="flex flex-col gap-4 md:gap-6 min-w-0 w-full overflow-x-hidden">
+      <div className="flex flex-col gap-4 md:gap-6 min-w-0 w-full">
         <MobileHeader
           title="Profile"
           rightAction={
@@ -612,8 +614,9 @@ export function ProfileView() {
           }
         />
 
+        <div className="flex flex-col gap-4 md:gap-6 min-w-0 w-full overflow-x-hidden">
         {/* 1. Compact Profile Hero Card */}
-        <section className="glass-panel rounded-3xl md:rounded-md p-4 sm:p-7 flex items-center gap-3.5 sm:gap-4 mt-1 md:mt-0">
+        <section className="glass-panel rounded-3xl md:rounded-md p-4 sm:p-7 flex items-center gap-3.5 sm:gap-4 mt-1 md:mt-0 min-w-0 w-full">
           <div className="relative shrink-0">
             <input
               ref={fileInputRef}
@@ -655,8 +658,8 @@ export function ProfileView() {
             <p className="font-body text-[12px] md:text-body-md text-on-surface-secondary truncate">
               {user.email}
             </p>
-            <div className="flex flex-wrap items-center gap-1.5 md:gap-2 mt-1.5 md:mt-0.5">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#1D4ED8]/10 md:bg-primary-container text-primary border border-[#1D4ED8]/15 md:border-transparent text-[11px] font-semibold whitespace-nowrap">
+            <div className="flex flex-wrap items-center gap-1.5 md:gap-2 mt-1.5 md:mt-0.5 min-w-0">
+              <span className="inline-block max-w-full truncate px-2.5 py-0.5 rounded-full bg-[#1D4ED8]/10 md:bg-primary-container text-primary border border-[#1D4ED8]/15 md:border-transparent text-[11px] font-semibold">
                 {academicSummary}
               </span>
               {isAdmin(user) && (
@@ -684,7 +687,7 @@ export function ProfileView() {
                   return (
                     <span
                       key={role.id}
-                      className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/90 md:bg-surface-subtle border border-slate-200/80 md:border-border-subtle text-on-surface-secondary text-[11px] md:text-xs font-medium whitespace-nowrap"
+                      className="inline-block max-w-full truncate px-2.5 py-0.5 rounded-full bg-white/90 md:bg-surface-subtle border border-slate-200/80 md:border-border-subtle text-on-surface-secondary text-[11px] md:text-xs font-medium"
                     >
                       {communityName ? `${roleName} · ${communityName}` : roleName}
                     </span>
@@ -1259,6 +1262,7 @@ export function ProfileView() {
             <span>Sign out</span>
           </button>
         </section>
+        </div>
       </div>
 
       {/* Mobile Account Settings Bottom Sheet */}

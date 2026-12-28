@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useEffect, useMemo, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { Clock, Download, Ticket } from "lucide-react";
@@ -58,6 +58,21 @@ export default function TicketsPage() {
   const [signedOut, setSignedOut] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [isMobile, setIsMobile] = useState<boolean>(true);
+  const tabScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateTabScrollCues = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = tabScrollRef.current;
+      if (!el) return;
+      setCanScrollLeft(el.scrollLeft > 2);
+      setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -182,6 +197,29 @@ export default function TicketsPage() {
     [confirmed.length, pending.length, past.length]
   );
 
+  useEffect(() => {
+    const el = tabScrollRef.current;
+    if (!el) return;
+
+    updateTabScrollCues();
+
+    let resizeObserver: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(updateTabScrollCues);
+      resizeObserver.observe(el);
+    }
+
+    window.addEventListener("resize", updateTabScrollCues);
+    return () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", updateTabScrollCues);
+    };
+  }, [ticketTabOptions, signedOut, updateTabScrollCues]);
+
   const handleDownloadPass = async (reg: StudentRegistration, svgId: string) => {
     const svgEl = document.getElementById(svgId) as SVGElement | null;
     if (!svgEl || downloadingId === reg.id) return;
@@ -247,14 +285,33 @@ export default function TicketsPage() {
         ) : (
           <>
             {/* Status Tabs */}
-            <div className="max-w-full overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0">
-              <SlidingTabs
-                ariaLabel="Ticket status"
-                value={tab}
-                onChange={setTab}
-                className="self-start"
-                buttonClassName="px-3.5 py-1.5 min-h-[36px] font-label text-label-md shrink-0 whitespace-nowrap"
-                options={ticketTabOptions}
+            <div className="relative -mx-4 md:mx-0 min-w-0">
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute left-0 top-0 bottom-0 w-7 z-20 bg-gradient-to-r from-[#EAF2FF]/90 via-[#EAF2FF]/50 to-transparent transition-opacity duration-200 ${
+                  canScrollLeft ? "opacity-100" : "opacity-0"
+                }`}
+              />
+              <div
+                ref={tabScrollRef}
+                onScroll={updateTabScrollCues}
+                className="w-full overflow-x-auto no-scrollbar px-4 scroll-px-4 md:px-0 md:scroll-px-0 py-0.5 flex items-center"
+              >
+                <SlidingTabs
+                  ariaLabel="Ticket status"
+                  value={tab}
+                  onChange={setTab}
+                  className="shrink-0"
+                  buttonClassName="px-3.5 py-1.5 min-h-[36px] font-label text-label-md shrink-0 whitespace-nowrap"
+                  options={ticketTabOptions}
+                />
+                <div className="w-4 shrink-0 md:hidden" aria-hidden="true" />
+              </div>
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute right-0 top-0 bottom-0 w-7 z-20 bg-gradient-to-l from-[#EAF2FF]/90 via-[#EAF2FF]/50 to-transparent transition-opacity duration-200 ${
+                  canScrollRight ? "opacity-100" : "opacity-0"
+                }`}
               />
             </div>
 
