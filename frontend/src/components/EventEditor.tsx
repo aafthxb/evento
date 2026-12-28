@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ExternalLink, ImagePlus, Plus, Trash2 } from "lucide-react";
+import { CheckCircle2, ExternalLink, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";
 
 import { RichTextEditor } from "@/components/RichTextEditor";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   CAMPUS_VENUES,
   DEFAULT_TIMEZONE,
+  formatEventStatusLabel,
   TIMEZONE_OPTIONS,
 } from "@/config/brand";
 import {
@@ -20,6 +21,7 @@ import {
   type AttendanceMode,
   type EventDetail,
   type EventMode,
+  type EventStatusAction,
   type EventTicket,
   type EventUpiAccount,
   type MediaLinkItem,
@@ -172,16 +174,29 @@ function ToggleRow({
   );
 }
 
+const SAVED_CONFIRMATION_MS = 2000;
+
 interface EventEditorProps {
   event: EventDetail;
   onUpdated: (updated: EventDetail) => void;
   readOnly?: boolean;
+  statusSelector?: ReactNode;
+  pendingStatusAction?: EventStatusAction | null;
+  onRequestComplete?: () => void;
 }
 
-export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorProps) {
+export function EventEditor({
+  event,
+  onUpdated,
+  readOnly = false,
+  statusSelector,
+  pendingStatusAction = null,
+  onRequestComplete,
+}: EventEditorProps) {
   const router = useRouter();
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const initialIsPresetVenue = CAMPUS_VENUES.slice(0, -1).includes(event.venue);
   const initialVenuePreset = initialIsPresetVenue
@@ -270,8 +285,31 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
   );
 
   const [saving, setSaving] = useState<"draft" | "publish" | null>(null);
+  const [showSaved, setShowSaved] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState<"banner" | "logo" | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const clearSavedTimer = useCallback(() => {
+    if (savedTimerRef.current !== null) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleSavedConfirmation = useCallback(() => {
+    clearSavedTimer();
+    setShowSaved(true);
+    savedTimerRef.current = setTimeout(() => {
+      savedTimerRef.current = null;
+      setShowSaved(false);
+    }, SAVED_CONFIRMATION_MS);
+  }, [clearSavedTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearSavedTimer();
+    };
+  }, [clearSavedTimer]);
 
   const resolvedVenue =
     eventMode === "in_person"
@@ -344,7 +382,16 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
     ? "Saving..."
     : isDirty
       ? "Unsaved changes"
-      : "All changes saved";
+      : showSaved
+        ? "All changes saved"
+        : "";
+
+  useEffect(() => {
+    if (isDirty) {
+      clearSavedTimer();
+      setShowSaved(false);
+    }
+  }, [isDirty, clearSavedTimer]);
 
   // Paid Event sub-resources (tickets & shared Multi-UPI pool)
   const [tickets, setTickets] = useState<EventTicket[]>(event.tickets || []);
@@ -514,6 +561,8 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
   const canPublishDirect = Boolean(event.can_publish_direct);
 
   const handleSave = async (action: "draft" | "publish") => {
+    clearSavedTimer();
+    setShowSaved(false);
     setSaving(action);
     setError(null);
     const submittedFields: EventSnapshotInput = {
@@ -559,6 +608,7 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
         const nextAction = canPublishDirect ? "publish" : "submit";
         updated = await eventsApi.transitionStatus(updated.id, nextAction);
       }
+      scheduleSavedConfirmation();
       onUpdated(updated);
       emitDataSync("events", {
         source: "EventEditor",
@@ -1281,21 +1331,70 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
         </fieldset>
       </div>
 
+      {/* Event Status & Lifecycle */}
+      <section className="glass-panel rounded-md p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex flex-col gap-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-headline text-headline-sm text-on-surface">
+              Event Status
+            </h2>
+            {!statusSelector && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full font-label text-label-sm font-semibold bg-surface-subtle text-on-surface-secondary border border-border-subtle">
+                {formatEventStatusLabel(event.status)}
+              </span>
+            )}
+          </div>
+          <p className="font-body text-body-sm text-on-surface-muted">
+            {event.status === "published"
+              ? "Live on the public events feed. Status changes apply immediately without affecting unsaved edits."
+              : event.status === "completed"
+                ? "Marked as finished. Authorized editors can reopen or move it back to Draft."
+                : event.status === "pending_approval"
+                  ? "Awaiting approval before going live on the public events feed."
+                  : event.status === "rejected"
+                    ? "Returned for revisions. Update details and resubmit when ready."
+                    : "Hidden from the public events feed until published."}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
+          {statusSelector}
+          {!readOnly && event.can_edit && event.status === "published" && onRequestComplete && (
+            <button
+              type="button"
+              disabled={pendingStatusAction !== null}
+              onClick={onRequestComplete}
+              className="btn-glass-secondary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[36px] px-3.5 py-2 rounded-xl sm:rounded font-label text-[13px] sm:text-label-sm font-semibold whitespace-nowrap disabled:opacity-60"
+            >
+              {pendingStatusAction === "complete" ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {pendingStatusAction === "complete" ? "Updating..." : "Mark Completed"}
+              </span>
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* Sticky Bottom Action Bar */}
       {!readOnly && (
       <div className="sticky bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.25rem)] md:bottom-0 z-20 rounded-md border border-border-subtle bg-white/95 backdrop-blur-md shadow-lg px-4 sm:px-5 py-3 flex flex-nowrap items-center justify-between gap-3">
         <span
           aria-live="polite"
-          title={saveStatusText}
+          title={saveStatusText || undefined}
           className={`font-body text-body-sm min-w-0 flex-1 truncate ${
             isSaving
               ? "text-primary font-medium"
               : isDirty
                 ? "text-status-warning font-medium"
-                : "text-on-surface-secondary"
+                : showSaved
+                  ? "text-on-surface-secondary"
+                  : ""
           }`}
         >
-          {saveStatusText}
+          {saveStatusText || "\u00A0"}
         </span>
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {isDraftOrRejected && (

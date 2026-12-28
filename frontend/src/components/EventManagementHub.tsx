@@ -117,6 +117,7 @@ interface StatusMenuOption {
   description: string;
   dotClass: string;
   confirmIfRegistered?: boolean;
+  confirmComplete?: boolean;
 }
 
 interface StatusDropdownPillProps {
@@ -126,7 +127,8 @@ interface StatusDropdownPillProps {
   busy: boolean;
   onSelect: (option: StatusMenuOption) => void;
   variant?: "desktop" | "mobile";
-  align?: "left" | "right";
+  align?: "left" | "right" | "responsive";
+  direction?: "down" | "up";
 }
 
 function StatusDropdownPill({
@@ -137,6 +139,7 @@ function StatusDropdownPill({
   onSelect,
   variant = "desktop",
   align = "right",
+  direction = "down",
 }: StatusDropdownPillProps) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -207,8 +210,14 @@ function StatusDropdownPill({
         <div
           role="menu"
           aria-label="Event status transitions"
-          className={`absolute top-full mt-1.5 z-40 w-56 rounded-lg bg-white border border-border-subtle shadow-lg p-1 flex flex-col gap-0.5 ${
-            align === "left" ? "left-0" : "right-0"
+          className={`absolute z-40 w-56 rounded-lg bg-white border border-border-subtle shadow-lg p-1 flex flex-col gap-0.5 ${
+            direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5"
+          } ${
+            align === "left"
+              ? "left-0"
+              : align === "responsive"
+                ? "left-0 sm:left-auto sm:right-0"
+                : "right-0"
           }`}
         >
           <div className="px-2.5 py-1.5 text-[11px] font-label font-medium text-on-surface-muted border-b border-border-subtle/60">
@@ -274,6 +283,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<EventStatusAction | null>(null);
   const [confirmUnpublishOpen, setConfirmUnpublishOpen] = useState(false);
+  const [confirmCompleteOpen, setConfirmCompleteOpen] = useState(false);
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [rejectNotes, setRejectNotes] = useState("");
   const actionBusy = pendingAction !== null;
@@ -461,6 +471,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
           label: "Completed",
           description: "Mark this event as finished",
           dotClass: STATUS_DOT.completed,
+          confirmComplete: true,
         }
       );
     }
@@ -523,6 +534,10 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       event.registered_count > 0
     ) {
       setConfirmUnpublishOpen(true);
+      return;
+    }
+    if (option.confirmComplete) {
+      setConfirmCompleteOpen(true);
       return;
     }
     void handleStatusAction(option.action);
@@ -924,21 +939,6 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   </button>
                 </>
               )}
-              {event.can_edit && event.status === "published" && (
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => void handleStatusAction("complete")}
-                  className="btn-glass-secondary flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] md:min-h-[36px] px-3.5 py-2 rounded-xl md:rounded font-label text-[13px] md:text-label-sm font-semibold"
-                >
-                  {pendingAction === "complete" && (
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  )}
-                  <span>
-                    {pendingAction === "complete" ? "Updating..." : "Mark Completed"}
-                  </span>
-                </button>
-              )}
             </div>
             </div>
 
@@ -986,7 +986,25 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       {/* TAB: Edit Event */}
       {activeTab === "edit" && (
         event.can_edit || event.can_view_manage ? (
-          <EventEditor event={event} onUpdated={setEvent} readOnly={!event.can_edit} />
+          <EventEditor
+            event={event}
+            onUpdated={setEvent}
+            readOnly={!event.can_edit}
+            pendingStatusAction={pendingAction}
+            onRequestComplete={() => setConfirmCompleteOpen(true)}
+            statusSelector={
+              <StatusDropdownPill
+                status={event.status}
+                statusLabel={statusLabel}
+                options={statusOptions}
+                busy={actionBusy}
+                onSelect={handleSelectStatusOption}
+                variant="desktop"
+                align="responsive"
+                direction="up"
+              />
+            }
+          />
         ) : (
           <div className="glass-panel rounded-md p-6 text-body-md text-on-surface-muted">
             You do not have edit permissions for this event.
@@ -1111,6 +1129,50 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
               <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
             )}
             <span>Unpublish Event</span>
+          </button>
+        </div>
+      </AdminModal>
+
+      <AdminModal
+        open={confirmCompleteOpen}
+        title="Mark event as completed?"
+        subtitle={event.title}
+        closeLabel="Cancel mark completed"
+        onClose={() => {
+          if (!actionBusy) setConfirmCompleteOpen(false);
+        }}
+      >
+        <div className="flex items-start gap-3 p-3.5 rounded-md bg-primary-container/60 border border-primary/20 text-primary">
+          <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="font-body text-body-sm text-on-surface">
+            This will mark{" "}
+            <span className="font-semibold">&ldquo;{event.title}&rdquo;</span> as{" "}
+            <span className="font-semibold">Completed</span> immediately without affecting any
+            unsaved edits. Authorized editors can reopen it or move it back to Draft later.
+          </p>
+        </div>
+        <div className="flex items-center justify-end gap-2.5 pt-1">
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => setConfirmCompleteOpen(false)}
+            className="btn-glass-secondary min-h-[38px] px-4 py-1.5 rounded font-label text-label-sm font-medium disabled:opacity-60"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => {
+              setConfirmCompleteOpen(false);
+              void handleStatusAction("complete");
+            }}
+            className="btn-glass-primary inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded font-label text-label-sm font-semibold disabled:opacity-60"
+          >
+            {pendingAction === "complete" && (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            )}
+            <span>Mark Completed</span>
           </button>
         </div>
       </AdminModal>
