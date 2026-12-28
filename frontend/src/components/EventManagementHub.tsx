@@ -127,8 +127,7 @@ interface StatusDropdownPillProps {
   busy: boolean;
   onSelect: (option: StatusMenuOption) => void;
   variant?: "desktop" | "mobile";
-  align?: "left" | "right" | "responsive";
-  direction?: "down" | "up";
+  align?: "left" | "right";
 }
 
 function StatusDropdownPill({
@@ -139,7 +138,6 @@ function StatusDropdownPill({
   onSelect,
   variant = "desktop",
   align = "right",
-  direction = "down",
 }: StatusDropdownPillProps) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -210,14 +208,8 @@ function StatusDropdownPill({
         <div
           role="menu"
           aria-label="Event status transitions"
-          className={`absolute z-40 w-56 rounded-lg bg-white border border-border-subtle shadow-lg p-1 flex flex-col gap-0.5 ${
-            direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5"
-          } ${
-            align === "left"
-              ? "left-0"
-              : align === "responsive"
-                ? "left-0 sm:left-auto sm:right-0"
-                : "right-0"
+          className={`absolute top-full mt-1.5 z-40 w-56 rounded-lg bg-white border border-border-subtle shadow-lg p-1 flex flex-col gap-0.5 ${
+            align === "left" ? "left-0" : "right-0"
           }`}
         >
           <div className="px-2.5 py-1.5 text-[11px] font-label font-medium text-on-surface-muted border-b border-border-subtle/60">
@@ -992,18 +984,6 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             readOnly={!event.can_edit}
             pendingStatusAction={pendingAction}
             onRequestComplete={() => setConfirmCompleteOpen(true)}
-            statusSelector={
-              <StatusDropdownPill
-                status={event.status}
-                statusLabel={statusLabel}
-                options={statusOptions}
-                busy={actionBusy}
-                onSelect={handleSelectStatusOption}
-                variant="desktop"
-                align="responsive"
-                direction="up"
-              />
-            }
           />
         ) : (
           <div className="glass-panel rounded-md p-6 text-body-md text-on-surface-muted">

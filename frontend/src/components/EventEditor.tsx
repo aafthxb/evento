@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, ExternalLink, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";
@@ -10,7 +10,6 @@ import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   CAMPUS_VENUES,
   DEFAULT_TIMEZONE,
-  formatEventStatusLabel,
   TIMEZONE_OPTIONS,
 } from "@/config/brand";
 import {
@@ -180,7 +179,6 @@ interface EventEditorProps {
   event: EventDetail;
   onUpdated: (updated: EventDetail) => void;
   readOnly?: boolean;
-  statusSelector?: ReactNode;
   pendingStatusAction?: EventStatusAction | null;
   onRequestComplete?: () => void;
 }
@@ -189,7 +187,6 @@ export function EventEditor({
   event,
   onUpdated,
   readOnly = false,
-  statusSelector,
   pendingStatusAction = null,
   onRequestComplete,
 }: EventEditorProps) {
@@ -1334,16 +1331,9 @@ export function EventEditor({
       {/* Event Status & Lifecycle */}
       <section className="glass-panel rounded-md p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex flex-col gap-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-headline text-headline-sm text-on-surface">
-              Event Status
-            </h2>
-            {!statusSelector && (
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full font-label text-label-sm font-semibold bg-surface-subtle text-on-surface-secondary border border-border-subtle">
-                {formatEventStatusLabel(event.status)}
-              </span>
-            )}
-          </div>
+          <h2 className="font-headline text-headline-sm text-on-surface">
+            Event Status
+          </h2>
           <p className="font-body text-body-sm text-on-surface-muted">
             {event.status === "published"
               ? "Live on the public events feed. Status changes apply immediately without affecting unsaved edits."
@@ -1356,9 +1346,8 @@ export function EventEditor({
                     : "Hidden from the public events feed until published."}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
-          {statusSelector}
-          {!readOnly && event.can_edit && event.status === "published" && onRequestComplete && (
+        {!readOnly && event.can_edit && event.status === "published" && onRequestComplete && (
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
             <button
               type="button"
               disabled={pendingStatusAction !== null}
@@ -1374,12 +1363,12 @@ export function EventEditor({
                 {pendingStatusAction === "complete" ? "Updating..." : "Mark Completed"}
               </span>
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </section>
 
       {/* Sticky Bottom Action Bar */}
-      {!readOnly && (
+      {!readOnly && (isDirty || isSaving || showSaved) && (
       <div className="sticky bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.25rem)] md:bottom-0 z-20 rounded-md border border-border-subtle bg-white/95 backdrop-blur-md shadow-lg px-4 sm:px-5 py-3 flex flex-nowrap items-center justify-between gap-3">
         <span
           aria-live="polite"
