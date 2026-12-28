@@ -40,6 +40,8 @@ services:
         value: "https://passiffy.vercel.app"
       - key: RESEND_API_KEY
         sync: false
+      - key: ENABLE_NON_AUTH_EMAILS
+        value: "false"
       - key: DJANGO_SUPERUSER_EMAIL
         sync: false
       - key: DJANGO_SUPERUSER_PASSWORD

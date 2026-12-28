@@ -577,9 +577,16 @@ export function TemplateBuilderPanel({
         kind,
         send_test_email: true,
       });
-      toast.success(res.email_detail || "Test email preview triggered.");
+      if (res.email_sent) {
+        toast.success(res.email_detail || "Test email sent.");
+      } else {
+        toast.info(
+          res.email_detail ||
+            "Outbound test emails are disabled. Preview tickets and certificates directly in-app."
+        );
+      }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to send test email.");
+      setError(err instanceof ApiError ? err.message : "Failed to preview template email.");
     }
   };
 

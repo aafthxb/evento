@@ -844,6 +844,26 @@ def send_certificate_email_batch(
         )
 
     total_eligible = eligible_qs.count()
+    if not getattr(settings, "ENABLE_NON_AUTH_EMAILS", False):
+        total_sent = eligible_qs.filter(certificate_sent_at__isnull=False).count()
+        return {
+            "event_id": event.id,
+            "batch_size": safe_batch,
+            "processed_count": 0,
+            "sent_count": 0,
+            "failed_count": 0,
+            "total_eligible": total_eligible,
+            "total_sent": total_sent,
+            "remaining_count": max(0, total_eligible - total_sent),
+            "sent_emails": [],
+            "errors": [],
+            "emails_disabled": True,
+            "detail": (
+                "Certificate email delivery is currently disabled. "
+                "Eligible attendees can download PDFs directly from the in-app Certificates page."
+            ),
+        }
+
     target_qs = eligible_qs if resend_already_sent else eligible_qs.filter(certificate_sent_at__isnull=True)
     with transaction.atomic():
         chunk = list(target_qs.select_for_update(skip_locked=True)[:safe_batch])

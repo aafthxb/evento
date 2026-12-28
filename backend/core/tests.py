@@ -1038,6 +1038,11 @@ class PassiffyBackendTests(TestCase):
             qr_token="EV-TPL-DEFAULT1",
             status=RegistrationStatus.REGISTERED,
         )
+        from django.core import mail
+        from django.test import override_settings
+
+        # Default (ENABLE_NON_AUTH_EMAILS=False): preview does not send outbound email
+        mail.outbox.clear()
         prev_res = self.client.post(
             f"/api/events/{self.event_bca.id}/templates/preview",
             data=json.dumps(
@@ -1053,7 +1058,26 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(prev_res.status_code, 200, prev_res.content)
         self.assertEqual(prev_res.json()["values"]["attendee_name"], self.student_a.full_name)
         self.assertEqual(prev_res.json()["values"]["roll_number"], "")
-        self.assertTrue(prev_res.json()["email_sent"])
+        self.assertFalse(prev_res.json()["email_sent"])
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Opt-in flag re-enables template preview test email
+        with override_settings(ENABLE_NON_AUTH_EMAILS=True):
+            prev_enabled = self.client.post(
+                f"/api/events/{self.event_bca.id}/templates/preview",
+                data=json.dumps(
+                    {
+                        "kind": "certificate",
+                        "student_id": str(self.student_a.id),
+                        "send_test_email": True,
+                    }
+                ),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+            )
+        self.assertEqual(prev_enabled.status_code, 200, prev_enabled.content)
+        self.assertTrue(prev_enabled.json()["email_sent"])
+        self.assertEqual(len(mail.outbox), 1)
 
         stu_token = self._login("student.a@example.com")
         my_tickets_default = self.client.get(
@@ -1372,31 +1396,49 @@ class PassiffyBackendTests(TestCase):
         self.assertEqual(len(part_res.json()), 2)
         self.assertTrue(all(p["morning_scanned_at"] is not None for p in part_res.json()))
 
-        # Chunked certificate emails (batch_size=1 across 2 eligible students)
-        mail.outbox.clear()
-        b1 = self.client.post(
-            f"/api/events/{past_ev.id}/certificates/send-batch",
-            data=json.dumps({"batch_size": 1}),
-            content_type="application/json",
-            HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
-        )
-        self.assertEqual(b1.status_code, 200, b1.content)
-        self.assertEqual(b1.json()["sent_count"], 1)
-        self.assertEqual(b1.json()["remaining_count"], 1)
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertTrue(len(mail.outbox[0].attachments) == 1)
-        self.assertEqual(mail.outbox[0].attachments[0][2], "application/pdf")
+        from django.test import override_settings
 
-        b2 = self.client.post(
+        # Default (ENABLE_NON_AUTH_EMAILS=False): certificate batch does NOT send outbound emails
+        mail.outbox.clear()
+        b_disabled = self.client.post(
             f"/api/events/{past_ev.id}/certificates/send-batch",
             data=json.dumps({"batch_size": 1}),
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
         )
-        self.assertEqual(b2.status_code, 200)
-        self.assertEqual(b2.json()["sent_count"], 1)
-        self.assertEqual(b2.json()["remaining_count"], 0)
-        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(b_disabled.status_code, 200, b_disabled.content)
+        self.assertEqual(b_disabled.json()["processed_count"], 0)
+        self.assertEqual(b_disabled.json()["sent_count"], 0)
+        self.assertEqual(b_disabled.json()["remaining_count"], 2)
+        self.assertTrue(b_disabled.json()["emails_disabled"])
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Chunked certificate emails work when explicitly re-enabled via ENABLE_NON_AUTH_EMAILS=True
+        mail.outbox.clear()
+        with override_settings(ENABLE_NON_AUTH_EMAILS=True):
+            b1 = self.client.post(
+                f"/api/events/{past_ev.id}/certificates/send-batch",
+                data=json.dumps({"batch_size": 1}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+            )
+            self.assertEqual(b1.status_code, 200, b1.content)
+            self.assertEqual(b1.json()["sent_count"], 1)
+            self.assertEqual(b1.json()["remaining_count"], 1)
+            self.assertEqual(len(mail.outbox), 1)
+            self.assertTrue(len(mail.outbox[0].attachments) == 1)
+            self.assertEqual(mail.outbox[0].attachments[0][2], "application/pdf")
+
+            b2 = self.client.post(
+                f"/api/events/{past_ev.id}/certificates/send-batch",
+                data=json.dumps({"batch_size": 1}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {teacher_token}",
+            )
+            self.assertEqual(b2.status_code, 200)
+            self.assertEqual(b2.json()["sent_count"], 1)
+            self.assertEqual(b2.json()["remaining_count"], 0)
+            self.assertEqual(len(mail.outbox), 2)
 
         # OD Letters grouped by UG/PG -> Dept -> Year
         od_prev = self.client.get(
@@ -1448,7 +1490,11 @@ class PassiffyBackendTests(TestCase):
     def test_forgot_password_and_reset_password_flow(self):
         import re
         from urllib.parse import parse_qs, urlparse
+        from django.conf import settings
         from django.core import mail
+
+        # Forgot/reset password emails MUST remain enabled even when non-auth emails are off
+        self.assertFalse(settings.ENABLE_NON_AUTH_EMAILS)
 
         # 1. Non-enumerating forgot-password response for unknown email
         mail.outbox.clear()

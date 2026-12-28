@@ -278,6 +278,7 @@ SUPABASE_AVATAR_DB_FALLBACK = _get_bool("SUPABASE_AVATAR_DB_FALLBACK", default=T
 
 # Email Delivery (Resend default + SMTP fallback)
 EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "resend").strip().lower()
+ENABLE_NON_AUTH_EMAILS = _get_bool("ENABLE_NON_AUTH_EMAILS", default=False)
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"{APP_NAME} <noreply@passiffy.local>")
 EMAIL_BACKEND = os.getenv(

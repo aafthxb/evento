@@ -1162,10 +1162,16 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
     );
   };
 
-  const handleSendTicket = (guest: GuestRecord) => {
+  const handleSendTicket = (
+    guest: GuestRecord,
+    kind: "ticket" | "certificate" = "ticket"
+  ) => {
     if (readOnly) return;
-    // TODO(backend): Wire single-recipient ticket/certificate resend endpoint.
-    showToast("success", `Ticket & pass queued for ${guest.student_email}.`);
+    const destination = kind === "certificate" ? "Certificates" : "My Tickets";
+    showToast(
+      "info",
+      `Outbound emails are paused — ${guest.student_name} can access this in the in-app ${destination} page.`
+    );
   };
 
   const handleExportCsv = () => {
@@ -1883,8 +1889,8 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             )}
                             <button
                               type="button"
-                              title="Send Ticket"
-                              onClick={() => handleSendTicket(guest)}
+                              title="Ticket available in My Tickets"
+                              onClick={() => handleSendTicket(guest, "ticket")}
                               className="p-1.5 rounded-md glass-input text-primary hover:border-primary/50"
                             >
                               <Send className="w-3.5 h-3.5" />
@@ -2220,19 +2226,19 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      onClick={() => handleSendTicket(activeGuest)}
+                      onClick={() => handleSendTicket(activeGuest, "ticket")}
                       className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      Resend Ticket
+                      My Tickets Info
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleSendTicket(activeGuest)}
+                      onClick={() => handleSendTicket(activeGuest, "certificate")}
                       className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
                     >
                       <Award className="w-3.5 h-3.5" />
-                      Send Cert
+                      Cert Info
                     </button>
                   </div>
                 )}

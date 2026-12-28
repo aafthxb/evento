@@ -21,8 +21,6 @@ import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   ApiError,
   attendanceApi,
-  eventsApi,
-  type AttendanceMode,
   type AttendanceRosterResponse,
   type AttendanceScanResponse,
   type EventDetail,
@@ -31,7 +29,6 @@ import {
 
 interface QRScannerPanelProps {
   event: EventDetail;
-  onEventUpdated: (updated: EventDetail) => void;
   readOnly?: boolean;
 }
 
@@ -118,7 +115,6 @@ function triggerHaptic(tone: FeedbackTone): void {
 
 export function QRScannerPanel({
   event,
-  onEventUpdated,
   readOnly = false,
 }: QRScannerPanelProps) {
   const scannerRegionId = `passiffy-qr-reader-${event.id}`;
@@ -152,7 +148,6 @@ export function QRScannerPanel({
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [togglingMode, setTogglingMode] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
   const [flashTone, setFlashTone] = useState<FeedbackTone | null>(null);
 
@@ -544,31 +539,6 @@ export function QRScannerPanel({
     }
   };
 
-  const handleToggleAttendanceMode = async (next: AttendanceMode) => {
-    if (next === event.attendance_mode) return;
-    setTogglingMode(true);
-    try {
-      const updated = await eventsApi.update(event.id, { attendance_mode: next });
-      onEventUpdated(updated);
-      showFeedback({
-        tone: "success",
-        title: "Attendance Mode Updated",
-        detail:
-          next === "dual"
-            ? "Dual-Session active: both Morning and Afternoon scans are now required for certificates."
-            : "Single-Scan active: one valid scan marks students as Attended.",
-      });
-    } catch (err) {
-      showFeedback({
-        tone: "error",
-        title: "Mode Update Failed",
-        detail: err instanceof ApiError ? err.message : "Could not update attendance mode.",
-      });
-    } finally {
-      setTogglingMode(false);
-    }
-  };
-
   const handleTokenSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     unlockAudio();
@@ -671,30 +641,10 @@ export function QRScannerPanel({
         </div>
       </div>
 
-      {/* Controls: Mode Toggle, Session Toggle, Tier Filter */}
+      {/* Controls: Scan Mode / Session Selector, Tier Filter */}
       <section className="glass-panel rounded-md p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          {event.can_edit ? (
-            <SlidingTabs
-              role="group"
-              ariaLabel="Attendance scan mode"
-              value={isDual ? "dual" : "single"}
-              disabled={togglingMode}
-              onChange={(mode) => handleToggleAttendanceMode(mode)}
-              pillClassName="bg-primary shadow-sm rounded-md"
-              activeTextClassName="text-on-primary font-semibold"
-              options={[
-                { value: "single", label: "Single Scan" },
-                { value: "dual", label: "Dual Session" },
-              ]}
-            />
-          ) : (
-            <span className="px-2.5 py-1 rounded bg-primary-container text-primary font-label text-label-sm">
-              {isDual ? "Dual Session (AM + PM)" : "Single Scan Mode"}
-            </span>
-          )}
-
-          {isDual && (
+          {isDual ? (
             <SlidingTabs
               role="group"
               ariaLabel="Active scan session"
@@ -712,6 +662,10 @@ export function QRScannerPanel({
                 },
               ]}
             />
+          ) : (
+            <span className="px-2.5 py-1 rounded bg-primary-container text-primary font-label text-label-sm font-medium whitespace-nowrap">
+              Single Scan
+            </span>
           )}
         </div>
 

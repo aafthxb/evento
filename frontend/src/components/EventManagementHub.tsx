@@ -1024,7 +1024,6 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         event.can_scan || event.can_edit || event.can_view_manage ? (
           <QRScannerPanel
             event={event}
-            onEventUpdated={setEvent}
             readOnly={!event.can_scan}
           />
         ) : (

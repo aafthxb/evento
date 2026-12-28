@@ -236,11 +236,18 @@ export function ODAndReportsPanel({
     setCertError(null);
     try {
       const res = await certificatesApi.sendBatch(event.id, { batch_size: batchSize });
-      toast.success(
-        res.processed_count === 0
-          ? "No pending eligible certificates left to send."
-          : `Sent ${res.sent_count} of ${res.processed_count} certificate email(s). ${res.remaining_count} remaining.`
-      );
+      if (res.emails_disabled) {
+        toast.info(
+          res.detail ||
+            "Certificate email delivery is disabled. Attendees can download PDFs in the Certificates page."
+        );
+      } else {
+        toast.success(
+          res.processed_count === 0
+            ? "No pending eligible certificates left to send."
+            : `Sent ${res.sent_count} of ${res.processed_count} certificate email(s). ${res.remaining_count} remaining.`
+        );
+      }
       if (res.failed_count > 0) {
         setCertError(`${res.failed_count} email(s) failed: ${res.errors[0]?.error || "Unknown error"}`);
       }
@@ -767,10 +774,10 @@ export function ODAndReportsPanel({
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <h2 className="font-headline text-headline-md text-on-surface">
-                  Certificate Email Delivery
+                  Certificate Delivery
                 </h2>
                 <p className="font-body text-body-sm text-on-surface-secondary">
-                  Chunked, rate-limited batches (10–20 per request) strictly for verified <strong>attended</strong> registrants.
+                  Verified <strong>attended</strong> registrants can download PDF certificates directly from the in-app <strong>Certificates</strong> page. Outbound certificate emails are currently paused.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -875,7 +882,7 @@ export function ODAndReportsPanel({
                     <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                       <th className="py-2.5 px-4">Student</th>
                       <th className="py-2.5 px-3">Cert ID</th>
-                      <th className="py-2.5 px-3">Email Status</th>
+                      <th className="py-2.5 px-3">Delivery</th>
                       <th className="py-2.5 px-4 text-right">PDF</th>
                     </tr>
                   </thead>
@@ -911,7 +918,7 @@ export function ODAndReportsPanel({
                     <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                       <th className="py-2.5 px-4">Student</th>
                       <th className="py-2.5 px-3">Cert ID</th>
-                      <th className="py-2.5 px-3">Email Status</th>
+                      <th className="py-2.5 px-3">Delivery</th>
                       <th className="py-2.5 px-4 text-right">PDF</th>
                     </tr>
                   </thead>
@@ -935,7 +942,7 @@ export function ODAndReportsPanel({
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm">
-                              Queued
+                              In-app
                             </span>
                           )}
                         </td>

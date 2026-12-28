@@ -1821,6 +1821,8 @@ export interface CertificateBatchResponse {
   remaining_count: number;
   sent_emails: string[];
   errors: { email: string; error: string }[];
+  emails_disabled?: boolean;
+  detail?: string;
 }
 
 export const certificatesApi = {

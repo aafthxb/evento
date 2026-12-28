@@ -49,6 +49,91 @@ function fromLocalInput(value: string): string | null {
   return date.toISOString();
 }
 
+interface EventSnapshotInput {
+  title: string;
+  slug: string;
+  descriptionHtml: string;
+  bannerUrl: string;
+  logoUrl: string;
+  eventMode: EventMode;
+  venue: string;
+  venueDetails: string;
+  meetingUrl: string;
+  startAt: string;
+  endAt: string;
+  tz: string;
+  regOpenAt: string;
+  regCloseAt: string;
+  isRegClosed: boolean;
+  whatsapp: string;
+  instagram: string;
+  phone: string;
+  website: string;
+  mediaLinks: MediaLinkItem[];
+  maxSeats: string;
+  enableWaitlist: boolean;
+  attendanceMode: AttendanceMode;
+  isPaid: boolean;
+  registrationFee: string;
+}
+
+function normalizeRichHtml(html: string): string {
+  const trimmed = html.trim();
+  return trimmed === "<p></p>" ? "" : trimmed;
+}
+
+function normalizeMaxSeats(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0) return trimmed;
+  return String(Math.floor(parsed));
+}
+
+function normalizeFee(isPaid: boolean, value: string): string {
+  if (!isPaid) return "0";
+  const trimmed = value.trim();
+  if (!trimmed) return "0";
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? String(parsed) : trimmed;
+}
+
+function serializeEventSnapshot(input: EventSnapshotInput): string {
+  return JSON.stringify({
+    title: input.title.trim(),
+    slug: input.slug.trim(),
+    description_rich_html: normalizeRichHtml(input.descriptionHtml),
+    banner_url: input.bannerUrl.trim(),
+    logo_url: input.logoUrl.trim(),
+    event_mode: input.eventMode,
+    venue: input.eventMode === "in_person" ? input.venue.trim() : "",
+    venue_details: input.venueDetails.trim(),
+    meeting_url: input.eventMode === "online" ? input.meetingUrl.trim() : "",
+    start_at: input.startAt.trim(),
+    end_at: input.endAt.trim(),
+    timezone: input.tz.trim() || DEFAULT_TIMEZONE,
+    reg_open_at: input.regOpenAt.trim(),
+    reg_close_at: input.regCloseAt.trim(),
+    is_registration_closed: Boolean(input.isRegClosed),
+    social_links_json: {
+      whatsapp: input.whatsapp.trim(),
+      instagram: input.instagram.trim(),
+      phone: input.phone.trim(),
+      website: input.website.trim(),
+    },
+    media_links_json: input.mediaLinks.map((m) => ({
+      label: (m.label || "").trim(),
+      url: (m.url || "").trim(),
+      type: (m.type || "").trim(),
+    })),
+    max_seats: normalizeMaxSeats(input.maxSeats),
+    enable_waitlist: Boolean(input.enableWaitlist),
+    attendance_mode: input.attendanceMode,
+    is_paid: Boolean(input.isPaid),
+    registration_fee: normalizeFee(input.isPaid, input.registrationFee),
+  });
+}
+
 function ToggleRow({
   label,
   checked,
@@ -99,6 +184,26 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
   const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   const initialIsPresetVenue = CAMPUS_VENUES.slice(0, -1).includes(event.venue);
+  const initialVenuePreset = initialIsPresetVenue
+    ? event.venue
+    : event.venue
+      ? "Other / Custom"
+      : CAMPUS_VENUES[0];
+  const initialCustomVenue = initialIsPresetVenue ? "" : event.venue || "";
+  const initialVenue =
+    event.event_mode === "in_person"
+      ? initialVenuePreset === "Other / Custom"
+        ? initialCustomVenue.trim()
+        : initialVenuePreset
+      : "";
+  const initialStartAt = toLocalInput(event.start_at);
+  const initialEndAt = toLocalInput(event.end_at);
+  const initialTz = event.timezone || DEFAULT_TIMEZONE;
+  const initialRegOpenAt = toLocalInput(event.reg_open_at);
+  const initialRegCloseAt = toLocalInput(event.reg_close_at);
+  const initialMediaLinks = event.media_links_json || [];
+  const initialMaxSeats = event.max_seats ? String(event.max_seats) : "";
+  const initialFee = String(Number(event.registration_fee || 0));
 
   const [title, setTitle] = useState(event.title);
   const [slug, setSlug] = useState(event.slug);
@@ -108,17 +213,15 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
   const [logoPreview, setLogoPreview] = useState(event.logo_url || "");
   const [descriptionHtml, setDescriptionHtml] = useState(event.description_rich_html || "");
 
-  const [startAt, setStartAt] = useState(toLocalInput(event.start_at));
-  const [endAt, setEndAt] = useState(toLocalInput(event.end_at));
-  const [tz, setTz] = useState(event.timezone || DEFAULT_TIMEZONE);
-  const [regOpenAt, setRegOpenAt] = useState(toLocalInput(event.reg_open_at));
-  const [regCloseAt, setRegCloseAt] = useState(toLocalInput(event.reg_close_at));
+  const [startAt, setStartAt] = useState(initialStartAt);
+  const [endAt, setEndAt] = useState(initialEndAt);
+  const [tz, setTz] = useState(initialTz);
+  const [regOpenAt, setRegOpenAt] = useState(initialRegOpenAt);
+  const [regCloseAt, setRegCloseAt] = useState(initialRegCloseAt);
 
   const [eventMode, setEventMode] = useState<EventMode>(event.event_mode);
-  const [venuePreset, setVenuePreset] = useState(
-    initialIsPresetVenue ? event.venue : event.venue ? "Other / Custom" : CAMPUS_VENUES[0]
-  );
-  const [customVenue, setCustomVenue] = useState(initialIsPresetVenue ? "" : event.venue || "");
+  const [venuePreset, setVenuePreset] = useState(initialVenuePreset);
+  const [customVenue, setCustomVenue] = useState(initialCustomVenue);
   const [venueDetails, setVenueDetails] = useState(event.venue_details || "");
   const [meetingUrl, setMeetingUrl] = useState(event.meeting_url || "");
 
@@ -127,23 +230,121 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
   const [phone, setPhone] = useState(event.social_links_json?.phone || "");
   const [website, setWebsite] = useState(event.social_links_json?.website || "");
 
-  const [mediaLinks, setMediaLinks] = useState<MediaLinkItem[]>(
-    event.media_links_json || []
-  );
+  const [mediaLinks, setMediaLinks] = useState<MediaLinkItem[]>(initialMediaLinks);
 
-  const [maxSeats, setMaxSeats] = useState(event.max_seats ? String(event.max_seats) : "");
+  const [maxSeats, setMaxSeats] = useState(initialMaxSeats);
   const [enableWaitlist, setEnableWaitlist] = useState(event.enable_waitlist);
   const [attendanceMode, setAttendanceMode] = useState<AttendanceMode>(event.attendance_mode);
   const [isRegClosed, setIsRegClosed] = useState(event.is_registration_closed);
   const [isPaid, setIsPaid] = useState(event.is_paid);
-  const [registrationFee, setRegistrationFee] = useState(
-    String(Number(event.registration_fee || 0))
+  const [registrationFee, setRegistrationFee] = useState(initialFee);
+
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
+    serializeEventSnapshot({
+      title: event.title,
+      slug: event.slug,
+      descriptionHtml: event.description_rich_html || "",
+      bannerUrl: event.banner_url || "",
+      logoUrl: event.logo_url || "",
+      eventMode: event.event_mode,
+      venue: initialVenue,
+      venueDetails: event.venue_details || "",
+      meetingUrl: event.meeting_url || "",
+      startAt: initialStartAt,
+      endAt: initialEndAt,
+      tz: initialTz,
+      regOpenAt: initialRegOpenAt,
+      regCloseAt: initialRegCloseAt,
+      isRegClosed: event.is_registration_closed,
+      whatsapp: event.social_links_json?.whatsapp || "",
+      instagram: event.social_links_json?.instagram || "",
+      phone: event.social_links_json?.phone || "",
+      website: event.social_links_json?.website || "",
+      mediaLinks: initialMediaLinks,
+      maxSeats: initialMaxSeats,
+      enableWaitlist: event.enable_waitlist,
+      attendanceMode: event.attendance_mode,
+      isPaid: event.is_paid,
+      registrationFee: initialFee,
+    })
   );
 
   const [saving, setSaving] = useState<"draft" | "publish" | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState<"banner" | "logo" | null>(null);
-  const [saveStatus, setSaveStatus] = useState<string>("All changes saved");
   const [error, setError] = useState<string | null>(null);
+
+  const resolvedVenue =
+    eventMode === "in_person"
+      ? venuePreset === "Other / Custom"
+        ? customVenue.trim()
+        : venuePreset
+      : "";
+
+  const currentSnapshot = useMemo(
+    () =>
+      serializeEventSnapshot({
+        title,
+        slug,
+        descriptionHtml,
+        bannerUrl,
+        logoUrl,
+        eventMode,
+        venue: resolvedVenue,
+        venueDetails,
+        meetingUrl,
+        startAt,
+        endAt,
+        tz,
+        regOpenAt,
+        regCloseAt,
+        isRegClosed,
+        whatsapp,
+        instagram,
+        phone,
+        website,
+        mediaLinks,
+        maxSeats,
+        enableWaitlist,
+        attendanceMode,
+        isPaid,
+        registrationFee,
+      }),
+    [
+      title,
+      slug,
+      descriptionHtml,
+      bannerUrl,
+      logoUrl,
+      eventMode,
+      resolvedVenue,
+      venueDetails,
+      meetingUrl,
+      startAt,
+      endAt,
+      tz,
+      regOpenAt,
+      regCloseAt,
+      isRegClosed,
+      whatsapp,
+      instagram,
+      phone,
+      website,
+      mediaLinks,
+      maxSeats,
+      enableWaitlist,
+      attendanceMode,
+      isPaid,
+      registrationFee,
+    ]
+  );
+
+  const isSaving = saving !== null;
+  const isDirty = currentSnapshot !== savedSnapshot;
+  const saveStatusText = isSaving
+    ? "Saving..."
+    : isDirty
+      ? "Unsaved changes"
+      : "All changes saved";
 
   // Paid Event sub-resources (tickets & shared Multi-UPI pool)
   const [tickets, setTickets] = useState<EventTicket[]>(event.tickets || []);
@@ -262,9 +463,6 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
         setLogoUrl(res.url);
         setLogoPreview(res.url);
       }
-      setSaveStatus(
-        `${kind === "banner" ? "Banner" : "Logo"} uploaded — click Save to apply`
-      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : `Failed to upload ${kind}.`);
     } finally {
@@ -318,28 +516,55 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
   const handleSave = async (action: "draft" | "publish") => {
     setSaving(action);
     setError(null);
+    const submittedFields: EventSnapshotInput = {
+      title,
+      slug,
+      descriptionHtml,
+      bannerUrl,
+      logoUrl,
+      eventMode,
+      venue: resolvedVenue,
+      venueDetails,
+      meetingUrl,
+      startAt,
+      endAt,
+      tz,
+      regOpenAt,
+      regCloseAt,
+      isRegClosed,
+      whatsapp,
+      instagram,
+      phone,
+      website,
+      mediaLinks: mediaLinks.filter((m) => m.url.trim().length > 0),
+      maxSeats,
+      enableWaitlist,
+      attendanceMode,
+      isPaid,
+      registrationFee,
+    };
     try {
       let updated = await eventsApi.update(event.id, buildPayload());
+      const confirmedMediaLinks = updated.media_links_json || submittedFields.mediaLinks;
+      setSlug(updated.slug);
+      setMediaLinks(confirmedMediaLinks);
+      setSavedSnapshot(
+        serializeEventSnapshot({
+          ...submittedFields,
+          slug: updated.slug,
+          mediaLinks: confirmedMediaLinks,
+        })
+      );
       if (action === "publish" && isDraftOrRejected) {
         const nextAction = canPublishDirect ? "publish" : "submit";
         updated = await eventsApi.transitionStatus(updated.id, nextAction);
       }
       onUpdated(updated);
-      setSlug(updated.slug);
       emitDataSync("events", {
         source: "EventEditor",
         action: "update",
         eventId: event.id,
       });
-      setSaveStatus(
-        action === "publish"
-          ? isDraftOrRejected
-            ? updated.status === "published"
-              ? "Published live"
-              : "Submitted for approval"
-            : "Changes saved"
-          : "Draft saved"
-      );
       if (updated.slug !== event.slug) {
         router.replace(`/manage/${updated.slug}?tab=edit`);
       }
@@ -364,7 +589,7 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
   };
 
   return (
-    <div className="flex flex-col gap-6 pb-24">
+    <div className="flex flex-col gap-6 pb-4 md:pb-6">
       {error && (
         <div
           role="alert"
@@ -1039,14 +1264,14 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
 
           {/* Danger Zone */}
           {!readOnly && event.can_delete && (
-            <div className="glass-panel rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <span className="font-body text-body-sm text-on-surface-secondary">
+            <div className="glass-panel rounded-md px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <span className="font-body text-body-sm text-on-surface-secondary min-w-0 flex-1">
                 Permanently remove this event and archive registrations.
               </span>
               <button
                 type="button"
                 onClick={handleDelete}
-                className="px-3 py-1.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-label text-label-sm hover:opacity-90"
+                className="px-3 py-1.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-label text-label-sm hover:opacity-90 shrink-0 whitespace-nowrap"
               >
                 Delete Event
               </button>
@@ -1058,24 +1283,36 @@ export function EventEditor({ event, onUpdated, readOnly = false }: EventEditorP
 
       {/* Sticky Bottom Action Bar */}
       {!readOnly && (
-      <div className="sticky bottom-16 md:bottom-0 z-20 glass-panel rounded-md px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-        <span className="font-body text-body-sm text-on-surface-secondary">{saveStatus}</span>
-        <div className="flex items-center gap-3">
+      <div className="sticky bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.25rem)] md:bottom-0 z-20 rounded-md border border-border-subtle bg-white/95 backdrop-blur-md shadow-lg px-4 sm:px-5 py-3 flex flex-nowrap items-center justify-between gap-3">
+        <span
+          aria-live="polite"
+          title={saveStatusText}
+          className={`font-body text-body-sm min-w-0 flex-1 truncate ${
+            isSaving
+              ? "text-primary font-medium"
+              : isDirty
+                ? "text-status-warning font-medium"
+                : "text-on-surface-secondary"
+          }`}
+        >
+          {saveStatusText}
+        </span>
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {isDraftOrRejected && (
             <button
               type="button"
-              disabled={saving !== null}
+              disabled={isSaving}
               onClick={() => handleSave("draft")}
-              className="min-h-[40px] px-4 py-2 rounded glass-input text-on-surface-secondary hover:text-on-surface font-label text-label-md disabled:opacity-60"
+              className="min-h-[40px] px-3 sm:px-4 py-2 rounded glass-input text-on-surface-secondary hover:text-on-surface font-label text-label-sm sm:text-label-md whitespace-nowrap disabled:opacity-60"
             >
               {saving === "draft" ? "Saving..." : "Save Draft"}
             </button>
           )}
           <button
             type="button"
-            disabled={saving !== null}
+            disabled={isSaving}
             onClick={() => handleSave("publish")}
-            className="min-h-[40px] px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md disabled:opacity-60"
+            className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm sm:text-label-md whitespace-nowrap disabled:opacity-60"
           >
             {saving === "publish"
               ? isDraftOrRejected && !canPublishDirect

@@ -1342,23 +1342,29 @@ def preview_event_template(request, event_id: UUID, payload: TemplatePreviewIn):
         if requested_email and requested_email != user.email.lower():
             raise HttpError(403, "Test preview emails can only be sent to your own account email.")
         recipient = user.email.lower()
-        try:
-            send_mail(
-                subject=f"[{settings.APP_NAME}] Sample {payload.kind.title()} Preview — {event.title}",
-                message=(
-                    f"Sample {payload.kind} preview for {attendee_name} ({program_dept_year}).\n"
-                    f"Event: {event.title}\n"
-                    f"Cert ID: {values['cert_id']}\n"
-                    f"Provider: {settings.EMAIL_PROVIDER}"
-                ),
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[recipient],
-                fail_silently=False,
+        if not getattr(settings, "ENABLE_NON_AUTH_EMAILS", False):
+            email_sent = False
+            email_detail = (
+                "Outbound test emails are disabled. Preview tickets and certificates directly in-app."
             )
-            email_sent = True
-            email_detail = f"Test email dispatched to {recipient} via {settings.EMAIL_PROVIDER}."
-        except Exception:
-            email_detail = "Could not send test email right now."
+        else:
+            try:
+                send_mail(
+                    subject=f"[{settings.APP_NAME}] Sample {payload.kind.title()} Preview — {event.title}",
+                    message=(
+                        f"Sample {payload.kind} preview for {attendee_name} ({program_dept_year}).\n"
+                        f"Event: {event.title}\n"
+                        f"Cert ID: {values['cert_id']}\n"
+                        f"Provider: {settings.EMAIL_PROVIDER}"
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[recipient],
+                    fail_silently=False,
+                )
+                email_sent = True
+                email_detail = f"Test email dispatched to {recipient} via {settings.EMAIL_PROVIDER}."
+            except Exception:
+                email_detail = "Could not send test email right now."
 
     is_ticket = payload.kind == "ticket"
     return TemplatePreviewOut(

@@ -1179,6 +1179,8 @@ class CertificateBatchOut(Schema):
     remaining_count: int
     sent_emails: list[str] = Field(default_factory=list)
     errors: list[dict[str, str]] = Field(default_factory=list)
+    emails_disabled: bool = False
+    detail: str = ""
 
 
 class OdStudentOut(Schema):
