@@ -636,7 +636,7 @@ export function EventEditor({
   };
 
   return (
-    <div className="flex flex-col gap-6 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] md:pb-6">
+    <div className="flex flex-col gap-6 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] md:pb-8">
       {error && (
         <div
           role="alert"
@@ -1377,7 +1377,7 @@ export function EventEditor({
 
       {/* Sticky Bottom Action Bar */}
       {!readOnly && (isDirty || isSaving || showSaved) && (
-      <div className="sticky bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.25rem)] md:bottom-0 z-20 rounded-md border border-border-subtle bg-white/95 backdrop-blur-md shadow-lg px-4 sm:px-5 py-3 flex flex-nowrap items-center justify-between gap-3">
+      <div className="sticky bottom-[calc(max(0.75rem,env(safe-area-inset-bottom))+4.25rem)] md:bottom-4 z-30 rounded-md border border-slate-200/80 bg-white/95 backdrop-blur-md shadow-lg px-4 sm:px-5 py-3 flex flex-nowrap items-center justify-between gap-3">
         <span
           aria-live="polite"
           title={saveStatusText || undefined}
