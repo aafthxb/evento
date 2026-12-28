@@ -636,7 +636,7 @@ export function EventEditor({
   };
 
   return (
-    <div className="flex flex-col gap-6 pb-4 md:pb-6">
+    <div className="flex flex-col gap-6 pb-[calc(env(safe-area-inset-bottom)+5.5rem)] md:pb-6">
       {error && (
         <div
           role="alert"
@@ -647,9 +647,9 @@ export function EventEditor({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <fieldset disabled={readOnly} className="contents">
         {/* Left Column: Media, Slug, Schedule, Venue */}
         <div className="lg:col-span-5 flex flex-col gap-5">
+          <fieldset disabled={readOnly} className="contents">
           {/* Banner & Logo */}
           <section className="glass-panel rounded-md p-4 flex flex-col gap-4">
             <div className="flex flex-col gap-2">
@@ -931,10 +931,12 @@ export function EventEditor({
               </div>
             )}
           </section>
+          </fieldset>
         </div>
 
-        {/* Right Column: Title, Tiptap, Socials, Media Links, Controls, Danger Zone */}
+        {/* Right Column: Title, Tiptap, Socials, Media Links, Controls, Lifecycle */}
         <div className="lg:col-span-7 flex flex-col gap-5">
+          <fieldset disabled={readOnly} className="contents">
           <section className="glass-panel rounded-md p-5 flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="event-title" className="font-label text-label-md text-on-surface">
@@ -1309,63 +1311,69 @@ export function EventEditor({
             )}
           </section>
 
-          {/* Danger Zone */}
+          </fieldset>
+
+          {/* Event Status & Lifecycle */}
+          <section className="glass-panel rounded-md p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex flex-col gap-1 min-w-0">
+              <h2 className="font-headline text-headline-sm text-on-surface">
+                Event Status
+              </h2>
+              <p className="font-body text-body-sm text-on-surface-muted">
+                {event.status === "published"
+                  ? "Live on the public events feed. Status changes apply immediately without affecting unsaved edits."
+                  : event.status === "completed"
+                    ? "Marked as finished. Authorized editors can reopen or move it back to Draft."
+                    : event.status === "pending_approval"
+                      ? "Awaiting approval before going live on the public events feed."
+                      : event.status === "rejected"
+                        ? "Returned for revisions. Update details and resubmit when ready."
+                        : "Hidden from the public events feed until published."}
+              </p>
+            </div>
+            {!readOnly && event.can_edit && event.status === "published" && onRequestComplete && (
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
+                <button
+                  type="button"
+                  disabled={pendingStatusAction !== null}
+                  onClick={onRequestComplete}
+                  className="btn-glass-secondary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[36px] px-3.5 py-2 rounded-xl sm:rounded font-label text-[13px] sm:text-label-sm font-semibold whitespace-nowrap disabled:opacity-60"
+                >
+                  {pendingStatusAction === "complete" ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {pendingStatusAction === "complete" ? "Updating..." : "Mark Completed"}
+                  </span>
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* Delete Event / Danger Zone */}
           {!readOnly && event.can_delete && (
-            <div className="glass-panel rounded-md px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <span className="font-body text-body-sm text-on-surface-secondary min-w-0 flex-1">
-                Permanently remove this event and archive registrations.
-              </span>
+            <section className="glass-panel rounded-md p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex flex-col gap-1 min-w-0">
+                <h2 className="font-headline text-headline-sm text-on-surface">
+                  Delete Event
+                </h2>
+                <p className="font-body text-body-sm text-on-surface-muted">
+                  Permanently remove this event and archive registrations.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={handleDelete}
-                className="px-3 py-1.5 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-label text-label-sm hover:opacity-90 shrink-0 whitespace-nowrap"
+                className="w-full sm:w-auto min-h-[40px] sm:min-h-[36px] px-3.5 py-2 rounded-xl sm:rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-label text-[13px] sm:text-label-sm font-semibold hover:opacity-90 shrink-0 whitespace-nowrap"
               >
                 Delete Event
               </button>
-            </div>
+            </section>
           )}
         </div>
-        </fieldset>
       </div>
-
-      {/* Event Status & Lifecycle */}
-      <section className="glass-panel rounded-md p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex flex-col gap-1 min-w-0">
-          <h2 className="font-headline text-headline-sm text-on-surface">
-            Event Status
-          </h2>
-          <p className="font-body text-body-sm text-on-surface-muted">
-            {event.status === "published"
-              ? "Live on the public events feed. Status changes apply immediately without affecting unsaved edits."
-              : event.status === "completed"
-                ? "Marked as finished. Authorized editors can reopen or move it back to Draft."
-                : event.status === "pending_approval"
-                  ? "Awaiting approval before going live on the public events feed."
-                  : event.status === "rejected"
-                    ? "Returned for revisions. Update details and resubmit when ready."
-                    : "Hidden from the public events feed until published."}
-          </p>
-        </div>
-        {!readOnly && event.can_edit && event.status === "published" && onRequestComplete && (
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
-            <button
-              type="button"
-              disabled={pendingStatusAction !== null}
-              onClick={onRequestComplete}
-              className="btn-glass-secondary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[36px] px-3.5 py-2 rounded-xl sm:rounded font-label text-[13px] sm:text-label-sm font-semibold whitespace-nowrap disabled:opacity-60"
-            >
-              {pendingStatusAction === "complete" ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              )}
-              <span>
-                {pendingStatusAction === "complete" ? "Updating..." : "Mark Completed"}
-              </span>
-            </button>
-          </div>
-        )}
-      </section>
 
       {/* Sticky Bottom Action Bar */}
       {!readOnly && (isDirty || isSaving || showSaved) && (
