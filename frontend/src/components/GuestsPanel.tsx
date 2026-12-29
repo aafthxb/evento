@@ -1812,8 +1812,16 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                     return (
                       <tr
                         key={guest.id}
+                        tabIndex={0}
                         onClick={() => setActiveGuest(guest)}
-                        className="cursor-pointer hover:bg-surface/65 transition-all duration-300 ease-out"
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setActiveGuest(guest);
+                          }
+                        }}
+                        className="cursor-pointer hover:bg-surface/65 focus-visible:outline-none focus-visible:bg-surface/75 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 transition-all duration-300 ease-out"
                       >
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-3 min-w-0">
@@ -1852,10 +1860,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             {badge.label}
                           </span>
                         </td>
-                        <td
-                          className="py-3.5 px-4"
-                          onClick={(e) => e.stopPropagation()}
-                        >
+                        <td className="py-3.5 px-4">
                           {guest.amount > 0 ? (
                             <div className="flex items-center gap-2">
                               <span className="font-mono text-mono-sm text-on-surface tabular-nums whitespace-nowrap">
@@ -1864,9 +1869,10 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                               {guest.payment_screenshot_url && (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setPreviewScreenshotUrl(guest.payment_screenshot_url)
-                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPreviewScreenshotUrl(guest.payment_screenshot_url);
+                                  }}
                                   className="whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-blue-50/80 text-blue-700 border border-blue-200/70 hover:bg-blue-100/80 transition-colors"
                                 >
                                   <Eye className="w-3 h-3 shrink-0" />
@@ -1880,10 +1886,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             </span>
                           )}
                         </td>
-                        <td
-                          className="py-3.5 px-4"
-                          onClick={(e) => e.stopPropagation()}
-                        >
+                        <td className="py-3.5 px-4">
                           {!isCheckInEligibleStatus(guest.status) ? (
                             <span className="whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-slate-100/70 text-on-surface-muted border border-slate-200/60">
                               {isPendingApprovalStatus(guest.status)
@@ -1895,8 +1898,13 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                               <button
                                 type="button"
                                 disabled={!allowScan || busyGuestId === guest.id}
-                                onClick={() => handleToggleCheckIn(guest, "morning")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleCheckIn(guest, "morning");
+                                }}
                                 className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default disabled:opacity-60 ${
+                                  !allowScan ? "pointer-events-none " : ""
+                                }${
                                   guest.morning_scanned_at
                                     ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                     : "glass-input border-slate-200/80 text-on-surface-muted hover:text-primary hover:border-blue-200/70"
@@ -1908,8 +1916,13 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                               <button
                                 type="button"
                                 disabled={!allowScan || busyGuestId === guest.id}
-                                onClick={() => handleToggleCheckIn(guest, "afternoon")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleCheckIn(guest, "afternoon");
+                                }}
                                 className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default disabled:opacity-60 ${
+                                  !allowScan ? "pointer-events-none " : ""
+                                }${
                                   guest.afternoon_scanned_at
                                     ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                     : "glass-input border-slate-200/80 text-on-surface-muted hover:text-primary hover:border-blue-200/70"
@@ -1923,8 +1936,13 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             <button
                               type="button"
                               disabled={!allowScan || busyGuestId === guest.id}
-                              onClick={() => handleToggleCheckIn(guest, "auto")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleCheckIn(guest, "auto");
+                              }}
                               className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default disabled:opacity-60 ${
+                                !allowScan ? "pointer-events-none " : ""
+                              }${
                                 guest.status === "attended"
                                   ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                   : "glass-input border-slate-200/80 text-on-surface-secondary hover:text-primary hover:border-blue-200/70"
@@ -1944,10 +1962,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                           )}
                         </td>
                         {!readOnly && (
-                        <td
-                          className="py-3.5 px-4 text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
+                        <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center justify-end gap-1">
                             {isPendingApprovalStatus(guest.status) && (
                               <>
@@ -1956,7 +1971,10 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                                   disabled={busyGuestId === guest.id}
                                   title="Approve"
                                   aria-label={`Approve ${guest.student_name}`}
-                                  onClick={() => handleApprove(guest)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleApprove(guest);
+                                  }}
                                   className="p-1.5 rounded-md glass-input text-status-live hover:border-status-live/50 disabled:opacity-50"
                                 >
                                   <Check className="w-3.5 h-3.5" />
@@ -1966,7 +1984,10 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                                   disabled={busyGuestId === guest.id}
                                   title="Reject / Cancel"
                                   aria-label={`Reject ${guest.student_name}`}
-                                  onClick={() => handleRejectPayment(guest)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRejectPayment(guest);
+                                  }}
                                   className="p-1.5 rounded-md glass-input text-status-danger hover:border-status-danger/50 disabled:opacity-50"
                                 >
                                   <XCircle className="w-3.5 h-3.5" />
@@ -1979,7 +2000,10 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                                 disabled={busyGuestId === guest.id}
                                 title="Move to Waitlist"
                                 aria-label={`Move ${guest.student_name} to waitlist`}
-                                onClick={() => handleMoveToWaitlist(guest)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleMoveToWaitlist(guest);
+                                }}
                                 className="p-1.5 rounded-md glass-input text-status-warning hover:border-status-warning/50 disabled:opacity-50"
                               >
                                 <Clock className="w-3.5 h-3.5" />
@@ -1990,7 +2014,10 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                               disabled={busyGuestId === guest.id}
                               title="Remove"
                               aria-label={`Remove ${guest.student_name}`}
-                              onClick={() => handleRemoveGuest(guest)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveGuest(guest);
+                              }}
                               className="p-1.5 rounded-md glass-input text-status-danger hover:border-status-danger/50 disabled:opacity-50"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
