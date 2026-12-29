@@ -86,7 +86,11 @@ import {
   type EventStatusAction,
 } from "@/lib/api";
 import { emitDataSync } from "@/lib/dataSync";
-import { canApproveEventGuests } from "@/lib/permissions";
+import {
+  canApproveEventGuests,
+  canManageOwnEvent,
+  isEventCreator,
+} from "@/lib/permissions";
 
 const STATUS_BADGE: Record<string, string> = {
   published: "bg-status-live-bg text-status-live border border-status-live/25",
@@ -445,12 +449,28 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
   }
 
   const statusLabel = formatEventStatusLabel(event.status);
-  const isOwner = Boolean(user?.id && event.created_by_id === user.id);
+  const isOwner = isEventCreator(event, user);
+  const creatorCanManage = canManageOwnEvent(event, user);
+  const effectiveCanEdit = Boolean(event.can_edit || creatorCanManage);
+  const effectiveCanDelete = Boolean(event.can_delete || creatorCanManage);
+  const effectiveCanManageCollaborators = Boolean(
+    event.can_manage_collaborators || creatorCanManage
+  );
+  const effectiveCanScan = Boolean(event.can_scan || creatorCanManage);
+  const effectiveCanVerify = Boolean(event.can_verify || creatorCanManage);
+  const effectiveCanCustomizeTemplates = Boolean(
+    event.can_customize_templates || creatorCanManage
+  );
+  const effectiveCanManageCertificates = Boolean(
+    event.can_manage_certificates || creatorCanManage
+  );
+  const effectiveCanGenerateOd = Boolean(event.can_generate_od || creatorCanManage);
+  const effectiveCanCreateReport = Boolean(event.can_create_report || creatorCanManage);
   const canPublishDirect = Boolean(event.can_publish_direct);
 
   const statusOptions: StatusMenuOption[] = [];
   if (event.status === "published") {
-    if (event.can_edit) {
+    if (effectiveCanEdit) {
       statusOptions.push(
         {
           action: "unpublish",
@@ -469,7 +489,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       );
     }
   } else if (event.status === "completed") {
-    if (event.can_edit && (canPublishDirect || event.can_approve)) {
+    if (effectiveCanEdit && (canPublishDirect || event.can_approve)) {
       statusOptions.push({
         action: "reopen",
         label: "Published (Reopen)",
@@ -477,7 +497,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         dotClass: STATUS_DOT.published,
       });
     }
-    if (event.can_edit) {
+    if (effectiveCanEdit) {
       statusOptions.push({
         action: "unpublish",
         label: "Draft",
@@ -493,7 +513,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         description: "Publish directly to the public feed",
         dotClass: STATUS_DOT.published,
       });
-    } else if (event.can_edit) {
+    } else if (effectiveCanEdit) {
       statusOptions.push({
         action: "submit",
         label: "Submit for Approval",
@@ -510,7 +530,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         dotClass: STATUS_DOT.published,
       });
     }
-    if (event.can_edit || event.can_approve || isOwner) {
+    if (effectiveCanEdit || event.can_approve || isOwner) {
       statusOptions.push({
         action: "withdraw",
         label: "Move back to Draft",
@@ -536,19 +556,21 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
     void handleStatusAction(option.action);
   };
 
-  const canManageGuests = canApproveEventGuests(event, user);
+  const canManageGuests = Boolean(
+    effectiveCanVerify || effectiveCanEdit || canApproveEventGuests(event, user)
+  );
   const hasAnyWritePermission = Boolean(
-    event.can_edit ||
-      event.can_delete ||
+    effectiveCanEdit ||
+      effectiveCanDelete ||
       event.can_approve ||
-      event.can_manage_collaborators ||
-      event.can_scan ||
-      event.can_verify ||
+      effectiveCanManageCollaborators ||
+      effectiveCanScan ||
+      effectiveCanVerify ||
       canManageGuests ||
-      event.can_customize_templates ||
-      event.can_manage_certificates ||
-      event.can_generate_od ||
-      event.can_create_report
+      effectiveCanCustomizeTemplates ||
+      effectiveCanManageCertificates ||
+      effectiveCanGenerateOd ||
+      effectiveCanCreateReport
   );
   const canAccessHub = Boolean(event.can_view_manage || hasAnyWritePermission);
   const isReadOnly = Boolean(event.can_view_manage && !hasAnyWritePermission);
@@ -866,7 +888,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             </div>
 
             <div className="flex flex-wrap items-stretch gap-2.5 w-full md:w-auto">
-              {(event.can_scan || event.can_edit || event.can_view_manage) && (
+              {(effectiveCanScan || effectiveCanEdit || event.can_view_manage) && (
                 <button
                   type="button"
                   onClick={() => setActiveTab("scanner")}
@@ -876,7 +898,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
                   <span>Open QR Scanner</span>
                 </button>
               )}
-              {event.can_edit && (event.status === "draft" || event.status === "rejected") && (
+              {effectiveCanEdit && (event.status === "draft" || event.status === "rejected") && (
                 <button
                   type="button"
                   disabled={actionBusy}
@@ -980,11 +1002,15 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
 
       {/* TAB: Edit Event */}
       {activeTab === "edit" && (
-        event.can_edit || event.can_view_manage ? (
+        effectiveCanEdit || event.can_view_manage ? (
           <EventEditor
-            event={event}
+            event={{
+              ...event,
+              can_edit: effectiveCanEdit,
+              can_delete: effectiveCanDelete,
+            }}
             onUpdated={setEvent}
-            readOnly={!event.can_edit}
+            readOnly={!effectiveCanEdit}
             pendingStatusAction={pendingAction}
             onRequestComplete={() => setConfirmCompleteOpen(true)}
           />
@@ -1001,7 +1027,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
           event={event}
           readOnly={!canManageGuests}
           canApprove={canManageGuests}
-          canScan={event.can_scan}
+          canScan={effectiveCanScan}
         />
       )}
 
@@ -1012,13 +1038,13 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       {activeTab === "team" && (
         <CollaboratorsPanel
           eventId={event.id}
-          canManage={event.can_manage_collaborators}
+          canManage={effectiveCanManageCollaborators}
         />
       )}
 
       {/* Phase 3 Active Tabs */}
       {activeTab === "payments" && (
-        <PaymentsWaitlistPanel eventId={event.id} readOnly={!canManageGuests} />
+        <PaymentsWaitlistPanel eventId={event.id} readOnly={!effectiveCanVerify} />
       )}
       {activeTab === "builder" && (
         <TemplateBuilderPanel
@@ -1030,14 +1056,14 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
             day: "numeric",
             year: "numeric",
           })}
-          readOnly={!event.can_customize_templates}
+          readOnly={!effectiveCanCustomizeTemplates}
         />
       )}
       {activeTab === "scanner" && (
-        event.can_scan || event.can_edit || event.can_view_manage ? (
+        effectiveCanScan || effectiveCanEdit || event.can_view_manage ? (
           <QRScannerPanel
             event={event}
-            readOnly={!event.can_scan}
+            readOnly={!effectiveCanScan}
           />
         ) : (
           <div className="glass-panel rounded-md p-6 text-body-md text-on-surface-muted">
@@ -1046,21 +1072,21 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
         )
       )}
       {activeTab === "reports" && (
-        event.can_generate_od ||
-        event.can_create_report ||
-        event.can_manage_certificates ||
+        effectiveCanGenerateOd ||
+        effectiveCanCreateReport ||
+        effectiveCanManageCertificates ||
         event.can_view_manage ||
         event.timeline_bucket === "past" ? (
           <ODAndReportsPanel
             event={event}
-            canGenerateOd={event.can_generate_od}
-            canCreateReport={event.can_create_report}
-            canManageCertificates={event.can_manage_certificates}
+            canGenerateOd={effectiveCanGenerateOd}
+            canCreateReport={effectiveCanCreateReport}
+            canManageCertificates={effectiveCanManageCertificates}
             readOnly={
               !(
-                event.can_generate_od ||
-                event.can_create_report ||
-                event.can_manage_certificates
+                effectiveCanGenerateOd ||
+                effectiveCanCreateReport ||
+                effectiveCanManageCertificates
               )
             }
           />

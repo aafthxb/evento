@@ -8607,7 +8607,7 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             200,
         )
 
-        # Self-publish, self-approve, and collaborator management are blocked
+        # Self-publish and self-approve/reject are blocked; creator can manage collaborators on own draft
         for action in ("publish", "approve", "reject"):
             self.assertEqual(
                 self.client.post(
@@ -8625,7 +8625,7 @@ class EventOwnershipAndRbacAuditTests(TestCase):
                 content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
             ).status_code,
-            403,
+            201,
         )
 
         # Creating with publish=True routes to pending_approval, never published
@@ -8691,7 +8691,8 @@ class EventOwnershipAndRbacAuditTests(TestCase):
             200,
         )
 
-        # After approval, student proposer cannot edit, delete, scan, review, or send certs
+        # After approval, student creator has full event-level management on their own event
+        # (while still blocked from self-approval/direct-publish)
         self.assertEqual(
             self.client.post(
                 f"/api/events/{ev_id}/status",
@@ -8713,33 +8714,18 @@ class EventOwnershipAndRbacAuditTests(TestCase):
         reg = Registration.objects.create(
             event_id=ev_id,
             student=self.student_b,
-            status=RegistrationStatus.REGISTERED,
+            status=RegistrationStatus.PAYMENT_PENDING,
+            amount_snapshot=100,
             qr_token="EV-STU-LOCK-1",
         )
         self.assertEqual(
             self.client.patch(
                 f"/api/events/{ev_id}",
-                data=json.dumps({"venue": "Post Approval Blocked"}),
+                data=json.dumps({"venue": "Post Approval Creator Edit"}),
                 content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
             ).status_code,
-            403,
-        )
-        self.assertEqual(
-            self.client.delete(
-                f"/api/events/{ev_id}",
-                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
-            ).status_code,
-            403,
-        )
-        self.assertEqual(
-            self.client.post(
-                f"/api/events/{ev_id}/attendance/scan",
-                data=json.dumps({"registration_id": str(reg.id), "session": "auto", "source": "manual"}),
-                content_type="application/json",
-                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
-            ).status_code,
-            403,
+            200,
         )
         self.assertEqual(
             self.client.post(
@@ -8748,7 +8734,16 @@ class EventOwnershipAndRbacAuditTests(TestCase):
                 content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
             ).status_code,
-            403,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{ev_id}/attendance/scan",
+                data=json.dumps({"registration_id": str(reg.id), "session": "auto", "source": "manual"}),
+                content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            200,
         )
         self.assertEqual(
             self.client.post(
@@ -8757,7 +8752,14 @@ class EventOwnershipAndRbacAuditTests(TestCase):
                 content_type="application/json",
                 HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
             ).status_code,
-            403,
+            200,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/events/{ev_id}",
+                HTTP_AUTHORIZATION=f"Bearer {stu_tok}",
+            ).status_code,
+            200,
         )
 
     def test_cross_student_idor_blocked_across_all_endpoints(self):
@@ -10385,18 +10387,44 @@ class WaitlistApprovalAndCreatorRbacTests(TestCase):
         other_hdr = self._auth_header(self.other_student.email)
         editor_hdr = self._auth_header(self.editor.email)
 
-        # Detail flag: can_verify is True for creator on own published event, False for non-creator
+        # Creator has full event-level flags on own published event, and False for approve/publish_direct
         creator_det = self.client.get(
             f"/api/events/by-slug/{self.free_event.slug}", **creator_hdr
         )
         self.assertEqual(creator_det.status_code, 200, creator_det.content)
-        self.assertTrue(creator_det.json()["can_verify"])
+        creator_body = creator_det.json()
+        for flag in (
+            "can_edit",
+            "can_delete",
+            "can_manage_collaborators",
+            "can_scan",
+            "can_verify",
+            "can_customize_templates",
+            "can_manage_certificates",
+            "can_generate_od",
+            "can_create_report",
+        ):
+            self.assertTrue(creator_body[flag], f"Expected {flag}=True for event creator")
+        self.assertFalse(creator_body["can_approve"])
+        self.assertFalse(creator_body["can_publish_direct"])
 
         other_det = self.client.get(
             f"/api/events/by-slug/{self.free_event.slug}", **other_hdr
         )
         self.assertEqual(other_det.status_code, 200, other_det.content)
-        self.assertFalse(other_det.json()["can_verify"])
+        other_body = other_det.json()
+        for flag in (
+            "can_edit",
+            "can_delete",
+            "can_manage_collaborators",
+            "can_scan",
+            "can_verify",
+            "can_customize_templates",
+            "can_manage_certificates",
+            "can_generate_od",
+            "can_create_report",
+        ):
+            self.assertFalse(other_body[flag], f"Expected {flag}=False for non-creator")
 
         # Non-creator cannot approve or reject waitlist on creator's event
         self.assertEqual(
@@ -10438,40 +10466,158 @@ class WaitlistApprovalAndCreatorRbacTests(TestCase):
         self.assertEqual(reject_res.status_code, 200, reject_res.content)
         self.assertEqual(reject_res.json()["status"], "rejected")
 
-        # Creator cannot verify payment without payment.verify permission
+        # Creator can verify payment, reject payment, scan QR, manual check-in override,
+        # manage collaborators, templates, OD letters, reports, edit, and delete on own event
+        ver_pay = self.client.post(
+            f"/api/events/{self.free_event.id}/registrations/{paid_reg.id}/review",
+            data=json.dumps({"action": "verify_payment"}),
+            content_type="application/json",
+            **creator_hdr,
+        )
+        self.assertEqual(ver_pay.status_code, 200, ver_pay.content)
+        self.assertEqual(ver_pay.json()["status"], "registered")
+        self.assertTrue(ver_pay.json()["qr_token"])
+
+        qr_scan = self.client.post(
+            f"/api/events/{self.free_event.id}/attendance/scan",
+            data=json.dumps(
+                {"qr_token": approve_res.json()["qr_token"], "session": "auto", "source": "qr"}
+            ),
+            content_type="application/json",
+            **creator_hdr,
+        )
+        self.assertEqual(qr_scan.status_code, 200, qr_scan.content)
+        self.assertEqual(qr_scan.json()["status"], "attended")
+
+        manual_scan = self.client.post(
+            f"/api/events/{self.free_event.id}/attendance/scan",
+            data=json.dumps(
+                {"registration_id": str(paid_reg.id), "session": "auto", "source": "manual"}
+            ),
+            content_type="application/json",
+            **creator_hdr,
+        )
+        self.assertEqual(manual_scan.status_code, 200, manual_scan.content)
+        self.assertEqual(manual_scan.json()["status"], "attended")
+
         self.assertEqual(
             self.client.post(
-                f"/api/events/{self.free_event.id}/registrations/{paid_reg.id}/review",
-                data=json.dumps({"action": "verify_payment"}),
+                f"/api/events/{self.free_event.id}/collaborators",
+                data=json.dumps({"email": self.suni.email, "event_role": "scanner"}),
                 content_type="application/json",
                 **creator_hdr,
             ).status_code,
-            403,
+            201,
         )
-
-        # Creator cannot approve/reject waitlisted guests on another student's event
         self.assertEqual(
-            self.client.post(
-                f"/api/events/{self.other_event.id}/registrations/{other_event_reg.id}/review",
-                data=json.dumps({"action": "approve_waitlist"}),
+            self.client.patch(
+                f"/api/events/{self.free_event.id}/templates",
+                data=json.dumps({"ticket_config_json": {"preset": "collegiate"}}),
                 content_type="application/json",
                 **creator_hdr,
             ).status_code,
-            403,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/api/events/{self.free_event.id}/od-letters/preview",
+                **creator_hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/events/{self.free_event.id}/report",
+                data=json.dumps({"answers_json": {"summary": "Great event"}}),
+                content_type="application/json",
+                **creator_hdr,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/events/{self.free_event.id}",
+                data=json.dumps({"venue": "Main Auditorium"}),
+                content_type="application/json",
+                **creator_hdr,
+            ).status_code,
+            200,
         )
 
-        # Authorized editor collaborator can approve waitlisted guest on assigned event, not unrelated event
+        # Creator gets 403 on all management endpoints for another student's event
+        other_paid_reg = Registration.objects.create(
+            event=self.other_event,
+            student=self.editor,
+            amount_snapshot=100,
+            status=RegistrationStatus.PAYMENT_PENDING,
+        )
+        other_confirmed_reg = Registration.objects.create(
+            event=self.other_event,
+            student=self.other_student,
+            amount_snapshot=0,
+            status=RegistrationStatus.REGISTERED,
+            qr_token="EV-OTHER-QR-LOCKED",
+        )
+        for method, url, payload in (
+            ("POST", f"/api/events/{self.other_event.id}/registrations/{other_event_reg.id}/review", {"action": "approve_waitlist"}),
+            ("POST", f"/api/events/{self.other_event.id}/registrations/{other_paid_reg.id}/review", {"action": "verify_payment"}),
+            ("POST", f"/api/events/{self.other_event.id}/attendance/scan", {"qr_token": other_confirmed_reg.qr_token, "session": "auto", "source": "qr"}),
+            ("POST", f"/api/events/{self.other_event.id}/attendance/scan", {"registration_id": str(other_confirmed_reg.id), "session": "auto", "source": "manual"}),
+            ("POST", f"/api/events/{self.other_event.id}/collaborators", {"email": self.suni.email, "event_role": "scanner"}),
+            ("PATCH", f"/api/events/{self.other_event.id}/templates", {"ticket_config_json": {"preset": "collegiate"}}),
+            ("PUT", f"/api/events/{self.other_event.id}/report", {"answers_json": {"summary": "Blocked"}}),
+            ("PATCH", f"/api/events/{self.other_event.id}", {"venue": "Blocked"}),
+            ("DELETE", f"/api/events/{self.other_event.id}", None),
+        ):
+            if method == "POST":
+                r = self.client.post(url, data=json.dumps(payload), content_type="application/json", **creator_hdr)
+            elif method == "PATCH":
+                r = self.client.patch(url, data=json.dumps(payload), content_type="application/json", **creator_hdr)
+            elif method == "PUT":
+                r = self.client.put(url, data=json.dumps(payload), content_type="application/json", **creator_hdr)
+            else:
+                r = self.client.delete(url, **creator_hdr)
+            self.assertEqual(r.status_code, 403, f"Expected 403 for {method} {url}, got {r.status_code}: {r.content}")
+
+        # Creator can delete their own event
+        self.assertEqual(
+            self.client.delete(
+                f"/api/events/{self.free_event.id}",
+                **creator_hdr,
+            ).status_code,
+            200,
+        )
+
+        # Recreate event-scoped collaborator check on a fresh event
+        collab_ev = Event.objects.create(
+            slug="wl-collab-event",
+            title="Collab Waitlist Event",
+            start_at=timezone.now() + timedelta(days=5),
+            end_at=timezone.now() + timedelta(days=5, hours=3),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            enable_waitlist=True,
+            is_paid=False,
+            created_by=self.admin,
+        )
+        EventCollaborator.objects.create(
+            event=collab_ev,
+            email=self.editor.email,
+            user=self.editor,
+            event_role=CollaboratorRole.EDITOR,
+            added_by=self.admin,
+        )
         editor_reg = Registration.objects.create(
-            event=self.free_event,
+            event=collab_ev,
             student=self.editor,
             ticket=EventTicket.objects.create(
-                event=self.free_event, name="General", price=0, is_paid=False
+                event=collab_ev, name="General", price=0, is_paid=False
             ),
             amount_snapshot=0,
             status=RegistrationStatus.WAITLISTED,
         )
         editor_approve = self.client.post(
-            f"/api/events/{self.free_event.id}/registrations/{editor_reg.id}/review",
+            f"/api/events/{collab_ev.id}/registrations/{editor_reg.id}/review",
             data=json.dumps({"action": "approve_waitlist"}),
             content_type="application/json",
             **editor_hdr,

@@ -206,6 +206,22 @@ _DRAFT_EDITABLE_STATUSES: frozenset[str] = frozenset(
     {EventStatus.DRAFT, EventStatus.REJECTED}
 )
 
+_CREATOR_EVENT_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        "event.view_manage",
+        "event.edit",
+        "event.delete",
+        "event.manage_collaborators",
+        "registration.approve",
+        "payment.verify",
+        "ticket.customize",
+        "attendance.scan",
+        "certificate.manage",
+        "od_letter.generate",
+        "report.create",
+    }
+)
+
 
 def _normalize_uuid(value) -> UUID | None:
     if value is None:
@@ -981,14 +997,12 @@ def get_event_permissions_for_user(
             if not perm_ctx.teacher_dept_ids and event.created_by_id == user.id:
                 allowed.update(teacher_perms)
 
-    # Event creator — editable/deletable only in draft or rejected;
-    # can approve/reject waitlisted guests once published
+    # Event creator — full event-level management on their own event
+    # (locked to view-only while awaiting approval; never grants self-approval or direct-publish)
     if event.created_by_id == user.id:
         allowed.add("event.view_manage")
-        if event.status in _DRAFT_EDITABLE_STATUSES:
-            allowed.update({"event.edit", "event.delete", "ticket.customize"})
-        elif event.status == EventStatus.PUBLISHED:
-            allowed.add("registration.approve")
+        if event.status != EventStatus.PENDING_APPROVAL:
+            allowed.update(_CREATOR_EVENT_PERMISSIONS)
 
     # Club Lead (clubs only)
     if community.kind == CommunityKind.CLUB and cid in perm_ctx.club_lead_comm_ids:

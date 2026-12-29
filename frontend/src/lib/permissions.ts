@@ -121,6 +121,20 @@ export function getAccountCreationDepartmentIds(
   return user?.account_creation_department_ids ?? [];
 }
 
+export function isEventCreator(
+  event: Pick<EventDetail, "created_by_id"> | null | undefined,
+  user: Pick<Profile, "id"> | null | undefined
+): boolean {
+  return Boolean(event?.created_by_id && user?.id && event.created_by_id === user.id);
+}
+
+export function canManageOwnEvent(
+  event: Pick<EventDetail, "created_by_id" | "status"> | null | undefined,
+  user: Pick<Profile, "id"> | null | undefined
+): boolean {
+  return isEventCreator(event, user) && event?.status !== "pending_approval";
+}
+
 export function canApproveEventGuests(
   event:
     | Pick<EventDetail, "created_by_id" | "can_verify" | "can_edit">

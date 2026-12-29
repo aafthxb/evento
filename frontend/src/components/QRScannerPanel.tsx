@@ -17,6 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 
+import { useAuth } from "@/components/AuthProvider";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import {
   ApiError,
@@ -26,6 +27,7 @@ import {
   type EventDetail,
   type ScanSessionMode,
 } from "@/lib/api";
+import { canManageOwnEvent } from "@/lib/permissions";
 
 interface QRScannerPanelProps {
   event: EventDetail;
@@ -117,6 +119,8 @@ export function QRScannerPanel({
   event,
   readOnly = false,
 }: QRScannerPanelProps) {
+  const { user } = useAuth();
+  const effectiveReadOnly = readOnly && !canManageOwnEvent(event, user);
   const scannerRegionId = `passiffy-qr-reader-${event.id}`;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scannerRef = useRef<any>(null);
@@ -781,7 +785,7 @@ export function QRScannerPanel({
                   <Volume2 className="w-4 h-4 text-primary" aria-hidden="true" />
                 )}
               </button>
-              {!readOnly &&
+              {!effectiveReadOnly &&
                 (cameraActive ? (
                   <button
                     type="button"
@@ -883,7 +887,7 @@ export function QRScannerPanel({
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-white/80 gap-2 pointer-events-none">
                 <QrCode className="w-10 h-10 text-blue-300" aria-hidden="true" />
                 <p className="font-body text-body-sm max-w-xs">
-                  {readOnly ? (
+                  {effectiveReadOnly ? (
                     "Read-only view — camera scanning and manual check-ins are disabled."
                   ) : (
                     <>
@@ -902,7 +906,7 @@ export function QRScannerPanel({
           )}
 
           {/* Direct QR Token Fallback */}
-          {!readOnly && (
+          {!effectiveReadOnly && (
           <form onSubmit={handleTokenSubmit} className="flex items-center gap-2">
             <input
               type="text"
@@ -1047,7 +1051,7 @@ export function QRScannerPanel({
                   <th className="py-2.5 px-3">Tier</th>
                   <th className="py-2.5 px-3">Status</th>
                   {isDual && <th className="py-2.5 px-3">AM / PM</th>}
-                  {!readOnly && <th className="py-2.5 px-4 text-right">Action</th>}
+                  {!effectiveReadOnly && <th className="py-2.5 px-4 text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-footer font-body text-body-sm">
@@ -1091,7 +1095,7 @@ export function QRScannerPanel({
                         PM: {formatTime(entry.afternoon_scanned_at)}
                       </td>
                     )}
-                    {!readOnly && (
+                    {!effectiveReadOnly && (
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
                       {isDual ? (
                         <div className="inline-flex items-center gap-1.5">
