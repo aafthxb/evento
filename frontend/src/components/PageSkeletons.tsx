@@ -735,7 +735,11 @@ export function RolesManagerSkeleton() {
 export function AuditLogsTableSkeleton({ rows = 6 }: { rows?: number }) {
   return (
     <>
-      <div className="hidden md:block overflow-x-auto [scrollbar-gutter:stable]">
+      <div
+        className="hidden md:block overflow-x-auto [scrollbar-gutter:stable]"
+        aria-busy="true"
+        aria-label="Loading table rows"
+      >
         <table className="w-full min-w-[820px] table-fixed text-left border-collapse">
           <thead>
             <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
@@ -779,7 +783,11 @@ export function AuditLogsTableSkeleton({ rows = 6 }: { rows?: number }) {
         </table>
       </div>
 
-      <div className="md:hidden divide-y divide-border-footer">
+      <div
+        className="md:hidden divide-y divide-border-footer"
+        aria-busy="true"
+        aria-label="Loading table rows"
+      >
         {Array.from({ length: Math.min(rows, 5) }).map((_, idx) => (
           <div key={idx} className="p-4 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">

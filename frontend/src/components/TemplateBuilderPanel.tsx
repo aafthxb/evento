@@ -11,7 +11,6 @@ import {
   Download,
   FileText,
   GripVertical,
-  Mail,
   Save,
   Upload,
   X,
@@ -570,26 +569,6 @@ export function TemplateBuilderPanel({
     }
   };
 
-  const handleSendTestEmail = async () => {
-    setError(null);
-    try {
-      const res = await templatesApi.preview(eventId, {
-        kind,
-        send_test_email: true,
-      });
-      if (res.email_sent) {
-        toast.success(res.email_detail || "Test email sent.");
-      } else {
-        toast.info(
-          res.email_detail ||
-            "Outbound test emails are disabled. Preview tickets and certificates directly in-app."
-        );
-      }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to preview template email.");
-    }
-  };
-
   const handlePrintSample = () => {
     if (!activeConfig) return;
     const win = window.open("", "_blank", "width=960,height=680");
@@ -694,14 +673,6 @@ export function TemplateBuilderPanel({
           </button>
           {!readOnly && (
             <>
-              <button
-                type="button"
-                onClick={handleSendTestEmail}
-                className="h-8 px-2.5 rounded glass-input font-label text-label-sm text-on-surface-secondary hover:text-primary inline-flex items-center gap-1 transition-all duration-150 active:scale-[0.98] hover:-translate-y-px"
-              >
-                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Test Email</span>
-              </button>
               {!readOnly && isDirty && (
                 <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-status-warning-bg text-status-warning font-label text-[11px] font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-status-warning" aria-hidden="true" />

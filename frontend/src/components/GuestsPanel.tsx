@@ -5,7 +5,6 @@ import { createPortal } from "react-dom";
 import Image from "next/image";
 import { QRCodeSVG } from "qrcode.react";
 import {
-  Award,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -19,7 +18,6 @@ import {
   Phone,
   Plus,
   Search,
-  Send,
   ShieldAlert,
   Trash2,
   UserCheck,
@@ -32,6 +30,7 @@ import {
 import { PaginationBar } from "@/components/PaginationBar";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs, type SlidingTabOption } from "@/components/ui/SlidingTabs";
+import { useBottomSheet } from "@/hooks/useBottomSheet";
 import {
   FALLBACK_DEPARTMENTS,
   PROGRAM_LEVELS,
@@ -439,6 +438,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
 
   // Modals / Drawers
   const [activeGuest, setActiveGuest] = useState<GuestRecord | null>(null);
+  const [renderedGuest, setRenderedGuest] = useState<GuestRecord | null>(null);
   const [busyGuestId, setBusyGuestId] = useState<string | null>(null);
   const [previewScreenshotUrl, setPreviewScreenshotUrl] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -484,6 +484,27 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
     setAddOpen(false);
     resetAddGuestModal();
   }, [resetAddGuestModal]);
+
+  useEffect(() => {
+    if (activeGuest) {
+      setRenderedGuest(activeGuest);
+    }
+  }, [activeGuest]);
+
+  const guestSheet = useBottomSheet<HTMLElement>({
+    open: Boolean(activeGuest),
+    onClose: () => setActiveGuest(null),
+    suspendClose: Boolean(previewScreenshotUrl),
+    onAfterClose: () => setRenderedGuest(null),
+  });
+
+  const addGuestSheet = useBottomSheet({
+    open: addOpen,
+    onClose: closeAddGuestModal,
+    suspendClose: addingGuest,
+  });
+
+  const displayGuest = activeGuest ?? renderedGuest;
 
   const departmentOptions = useMemo(() => {
     const names = FALLBACK_DEPARTMENTS.map((d) => d.name);
@@ -1218,18 +1239,6 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
     } finally {
       setBusyGuestId(null);
     }
-  };
-
-  const handleSendTicket = (
-    guest: GuestRecord,
-    kind: "ticket" | "certificate" = "ticket"
-  ) => {
-    if (readOnly) return;
-    const destination = kind === "certificate" ? "Certificates" : "My Tickets";
-    showToast(
-      "info",
-      `Outbound emails are paused — ${guest.student_name} can access this in the in-app ${destination} page.`
-    );
   };
 
   const handleExportCsv = () => {
@@ -1978,15 +1987,6 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             )}
                             <button
                               type="button"
-                              title="Ticket available in My Tickets"
-                              aria-label={`Ticket info for ${guest.student_name}`}
-                              onClick={() => handleSendTicket(guest, "ticket")}
-                              className="p-1.5 rounded-md glass-input text-primary hover:border-primary/50"
-                            >
-                              <Send className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
                               disabled={busyGuestId === guest.id}
                               title="Remove"
                               aria-label={`Remove ${guest.student_name}`}
@@ -2212,47 +2212,67 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
       )}
 
       {/* Guest Detail Bottom Sheet (mobile) / Slide-Over Drawer (desktop) */}
-      {mounted &&
-        activeGuest &&
+      {guestSheet.shouldRender &&
+        displayGuest &&
         (() => {
-          const activeBadge = formatStatusBadge(activeGuest.status);
-          const isPending = isPendingApprovalStatus(activeGuest.status);
-          const isEligible = isCheckInEligibleStatus(activeGuest.status);
-          const isBusy = busyGuestId === activeGuest.id;
-          const morningCheckedIn = Boolean(activeGuest.morning_scanned_at);
-          const afternoonCheckedIn = Boolean(activeGuest.afternoon_scanned_at);
+          const activeBadge = formatStatusBadge(displayGuest.status);
+          const isPending = isPendingApprovalStatus(displayGuest.status);
+          const isEligible = isCheckInEligibleStatus(displayGuest.status);
+          const isBusy = busyGuestId === displayGuest.id;
+          const morningCheckedIn = Boolean(displayGuest.morning_scanned_at);
+          const afternoonCheckedIn = Boolean(displayGuest.afternoon_scanned_at);
 
           return createPortal(
             <div
-              onClick={(e) => {
-                if (e.target === e.currentTarget) setActiveGuest(null);
-              }}
-              className="fixed inset-0 z-[100] flex items-end md:items-stretch justify-center md:justify-end bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm overscroll-contain animate-backdrop-fade"
+              className={`fixed inset-0 z-[100] flex items-end md:items-stretch justify-center md:justify-end overflow-hidden overscroll-contain ${
+                guestSheet.isClosing || !activeGuest ? "pointer-events-none" : ""
+              }`}
             >
+              <div
+                ref={guestSheet.backdropRef}
+                aria-hidden="true"
+                onClick={guestSheet.handleBackdropClick}
+                className={`absolute inset-0 bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm overscroll-contain touch-none transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+                  guestSheet.isShown ? "opacity-100" : "opacity-0"
+                }`}
+              />
               <aside
+                ref={guestSheet.panelRef}
                 role="dialog"
                 aria-modal="true"
-                aria-label={`Details for ${activeGuest.student_name}`}
-                className="w-full md:max-w-md max-h-[88dvh] md:max-h-none md:h-full overflow-hidden bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-none border-t border-white md:border-t-0 md:border-l md:border-white/50 flex flex-col shadow-2xl animate-fade-in-up"
+                aria-label={`Details for ${displayGuest.student_name}`}
+                tabIndex={-1}
+                onTransitionEnd={guestSheet.handlePanelTransitionEnd}
+                className={`relative w-full md:max-w-md max-h-[88dvh] md:max-h-none md:h-full overflow-hidden bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-none border-t border-white md:border-t-0 md:border-l md:border-white/50 flex flex-col shadow-2xl outline-none focus:outline-none will-change-transform transition-transform duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                  guestSheet.isShown
+                    ? "translate-y-0 md:translate-x-0"
+                    : "translate-y-full md:translate-y-0 md:translate-x-full"
+                }`}
               >
+                {/* Mobile sheet handle */}
+                <div
+                  ref={guestSheet.dragHandleRef}
+                  className="md:hidden flex justify-center pt-2.5 pb-1 shrink-0 touch-none"
+                >
+                  <span className="w-10 h-1 rounded-full bg-slate-300" aria-hidden="true" />
+                </div>
+
                 {/* Sticky Header */}
-                <div className="shrink-0 px-5 pt-3 pb-3.5 md:px-6 md:pt-5 md:pb-4 border-b border-slate-200/70 md:border-white/40 flex flex-col gap-2.5">
-                  <div
-                    className="md:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto"
-                    aria-hidden="true"
-                  />
-                  <div className="flex items-start justify-between gap-3">
+                <div
+                  ref={guestSheet.dragHeaderRef}
+                  className="shrink-0 px-5 pt-2 pb-3.5 md:px-6 md:pt-5 md:pb-4 border-b border-slate-200/70 md:border-white/40 flex items-start justify-between gap-3 touch-none md:touch-auto"
+                >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-11 h-11 rounded-full bg-primary-container border border-white/50 text-primary font-headline font-bold flex items-center justify-center shrink-0">
-                        {getInitials(activeGuest.student_name)}
+                        {getInitials(displayGuest.student_name)}
                       </span>
                       <div className="min-w-0">
                         <h2 className="font-headline text-headline-md text-on-surface truncate">
-                          {activeGuest.student_name}
+                          {displayGuest.student_name}
                         </h2>
                         <div className="flex flex-wrap items-center gap-2 mt-0.5">
                           <p className="font-body text-body-sm text-on-surface-secondary truncate">
-                            {activeGuest.academic_label}
+                            {displayGuest.academic_label}
                           </p>
                           <span
                             className={`whitespace-nowrap inline-flex items-center justify-center px-2 py-0.5 rounded-full border text-[10.5px] font-label font-semibold ${activeBadge.className}`}
@@ -2270,33 +2290,35 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                     >
                       <X className="w-4 h-4" />
                     </button>
-                  </div>
                 </div>
 
                 {/* Scrollable Body */}
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 py-4 md:px-6 md:py-5 flex flex-col gap-4">
+                <div
+                  ref={guestSheet.scrollBodyRef}
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 py-4 md:px-6 md:py-5 flex flex-col gap-4"
+                >
                   {/* Contact & Registration Info */}
                   <div className="glass-subtle rounded-lg p-4 flex flex-col gap-2.5 text-body-sm">
                     <div className="flex items-center gap-2 text-on-surface">
                       <Mail className="w-4 h-4 text-primary shrink-0" />
-                      <span className="truncate">{activeGuest.student_email}</span>
+                      <span className="truncate">{displayGuest.student_email}</span>
                     </div>
                     <div className="flex items-center gap-2 text-on-surface">
                       <Phone className="w-4 h-4 text-primary shrink-0" />
-                      <span>{activeGuest.student_phone || "No phone provided"}</span>
+                      <span>{displayGuest.student_phone || "No phone provided"}</span>
                     </div>
-                    {activeGuest.student_roll_number && (
+                    {displayGuest.student_roll_number && (
                       <div className="flex items-center justify-between pt-1 border-t border-white/35">
                         <span className="text-on-surface-secondary">Roll Number</span>
                         <span className="font-mono text-mono-sm text-on-surface">
-                          {activeGuest.student_roll_number}
+                          {displayGuest.student_roll_number}
                         </span>
                       </div>
                     )}
                     <div className="flex items-center justify-between pt-1 border-t border-white/35">
                       <span className="text-on-surface-secondary">Event</span>
                       <span className="font-label text-label-sm text-on-surface text-right">
-                        {activeGuest.event_title}
+                        {displayGuest.event_title}
                       </span>
                     </div>
                   </div>
@@ -2308,44 +2330,55 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                         QR Ticket Preview
                       </span>
                       <span className="font-mono text-[11px] text-on-surface-muted">
-                        {activeGuest.qr_token || "Pending confirmation"}
+                        {displayGuest.qr_token || "Pending confirmation"}
                       </span>
                     </div>
-                    {activeGuest.qr_token ? (
+                    {displayGuest.qr_token ? (
                       <div className="p-3 rounded-lg bg-white border border-border-subtle shadow-sm">
-                        <QRCodeSVG value={activeGuest.qr_token} size={136} level="M" />
+                        <QRCodeSVG value={displayGuest.qr_token} size={136} level="M" />
                       </div>
                     ) : (
                       <div className="py-6 text-center font-body text-body-sm text-on-surface-muted">
                         QR code is generated once payment or waitlist is approved.
                       </div>
                     )}
+                    <p className="w-full text-center font-body text-[11.5px] text-on-surface-muted leading-relaxed pt-2 border-t border-white/35">
+                      Attendees access their QR ticket in{" "}
+                      <strong className="font-semibold text-on-surface-secondary">
+                        My Tickets
+                      </strong>{" "}
+                      and certificates in{" "}
+                      <strong className="font-semibold text-on-surface-secondary">
+                        Certificates
+                      </strong>
+                      .
+                    </p>
                   </div>
 
                   {/* UPI Payment Proof */}
-                  {activeGuest.amount > 0 && (
+                  {displayGuest.amount > 0 && (
                     <div className="glass-panel rounded-lg p-4 flex flex-col gap-3">
                       <div className="flex items-center justify-between">
                         <span className="font-label text-label-md text-on-surface">
                           UPI Payment Proof
                         </span>
                         <span className="font-mono text-mono-sm font-semibold text-on-surface">
-                          ₹{activeGuest.amount}
+                          ₹{displayGuest.amount}
                         </span>
                       </div>
-                      {activeGuest.utr_number && (
+                      {displayGuest.utr_number && (
                         <div className="flex items-center justify-between text-body-sm">
                           <span className="text-on-surface-secondary">UTR</span>
                           <span className="font-mono text-mono-sm text-on-surface">
-                            {activeGuest.utr_number}
+                            {displayGuest.utr_number}
                           </span>
                         </div>
                       )}
-                      {activeGuest.payment_screenshot_url && (
+                      {displayGuest.payment_screenshot_url && (
                         <button
                           type="button"
                           onClick={() =>
-                            setPreviewScreenshotUrl(activeGuest.payment_screenshot_url)
+                            setPreviewScreenshotUrl(displayGuest.payment_screenshot_url)
                           }
                           className="btn-glass-tint w-full min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
                         >
@@ -2363,19 +2396,19 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                     </span>
                     <div className="flex items-center justify-between">
                       <span className="text-on-surface-secondary">
-                        {activeGuest.attendance_mode === "dual"
+                        {displayGuest.attendance_mode === "dual"
                           ? "Morning Session"
                           : "Check-In"}
                       </span>
                       <span className="font-mono text-mono-sm text-on-surface">
-                        {formatTime(activeGuest.morning_scanned_at)}
+                        {formatTime(displayGuest.morning_scanned_at)}
                       </span>
                     </div>
-                    {activeGuest.attendance_mode === "dual" && (
+                    {displayGuest.attendance_mode === "dual" && (
                       <div className="flex items-center justify-between">
                         <span className="text-on-surface-secondary">Afternoon Session</span>
                         <span className="font-mono text-mono-sm text-on-surface">
-                          {formatTime(activeGuest.afternoon_scanned_at)}
+                          {formatTime(displayGuest.afternoon_scanned_at)}
                         </span>
                       </div>
                     )}
@@ -2391,12 +2424,12 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleApprove(activeGuest)}
+                            onClick={() => handleApprove(displayGuest)}
                             className="btn-glass-success w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                           >
                             <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
                             <span>
-                              {activeGuest.status === "payment_pending"
+                              {displayGuest.status === "payment_pending"
                                 ? "Approve Payment"
                                 : "Approve Guest"}
                             </span>
@@ -2405,7 +2438,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleRejectPayment(activeGuest)}
+                              onClick={() => handleRejectPayment(displayGuest)}
                               className="btn-glass-danger min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                             >
                               <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -2414,7 +2447,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleRemoveGuest(activeGuest)}
+                              onClick={() => handleRemoveGuest(displayGuest)}
                               className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold text-status-danger inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                             >
                               <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -2427,12 +2460,12 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                           Registration must be approved before check-in.
                         </p>
                       )
-                    ) : activeGuest.status === "rejected" ? (
+                    ) : displayGuest.status === "rejected" ? (
                       !readOnly ? (
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => handleRemoveGuest(activeGuest)}
+                          onClick={() => handleRemoveGuest(displayGuest)}
                           className="btn-glass-danger w-full min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                         >
                           <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -2446,13 +2479,13 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                     ) : isEligible ? (
                       <>
                         {allowScan &&
-                          (activeGuest.attendance_mode === "dual" ? (
+                          (displayGuest.attendance_mode === "dual" ? (
                             <div className="grid grid-cols-2 gap-2.5">
                               <button
                                 type="button"
                                 aria-pressed={morningCheckedIn}
                                 disabled={isBusy}
-                                onClick={() => handleToggleCheckIn(activeGuest, "morning")}
+                                onClick={() => handleToggleCheckIn(displayGuest, "morning")}
                                 className={`min-h-[44px] md:min-h-[40px] px-3 py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 ${
                                   morningCheckedIn ? "btn-glass-success" : "btn-glass-tint"
                                 }`}
@@ -2466,7 +2499,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                                 type="button"
                                 aria-pressed={afternoonCheckedIn}
                                 disabled={isBusy}
-                                onClick={() => handleToggleCheckIn(activeGuest, "afternoon")}
+                                onClick={() => handleToggleCheckIn(displayGuest, "afternoon")}
                                 className={`min-h-[44px] md:min-h-[40px] px-3 py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 ${
                                   afternoonCheckedIn ? "btn-glass-success" : "btn-glass-tint"
                                 }`}
@@ -2481,42 +2514,24 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleToggleCheckIn(activeGuest, "auto")}
+                              onClick={() => handleToggleCheckIn(displayGuest, "auto")}
                               className="btn-glass-primary w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold disabled:opacity-60"
                             >
-                              {activeGuest.status === "attended"
+                              {displayGuest.status === "attended"
                                 ? "Revert Check-In"
                                 : "Check In Now"}
                             </button>
                           ))}
                         {!readOnly && (
-                          <div className="grid grid-cols-3 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleSendTicket(activeGuest, "ticket")}
-                              className="btn-glass-secondary min-h-[38px] px-2 py-2 rounded-xl md:rounded-md font-label text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
-                            >
-                              <Send className="w-3.5 h-3.5 shrink-0" />
-                              <span>Tickets</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSendTicket(activeGuest, "certificate")}
-                              className="btn-glass-secondary min-h-[38px] px-2 py-2 rounded-xl md:rounded-md font-label text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
-                            >
-                              <Award className="w-3.5 h-3.5 shrink-0" />
-                              <span>Cert Info</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleRemoveGuest(activeGuest)}
-                              className="btn-glass-danger min-h-[38px] px-2 py-2 rounded-xl md:rounded-md font-label text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-60"
-                            >
-                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                              <span>Delete</span>
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRemoveGuest(displayGuest)}
+                            className="btn-glass-danger w-full min-h-[38px] px-2 py-2 rounded-xl md:rounded-md font-label text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-60"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Delete</span>
+                          </button>
                         )}
                       </>
                     ) : null}
@@ -2565,23 +2580,47 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
         )}
 
       {/* Add Guest Modal (bottom sheet on mobile, centered on desktop) */}
-      {mounted &&
-        addOpen &&
+      {addGuestSheet.shouldRender &&
         createPortal(
           <div
-            onClick={(e) => {
-              if (e.target === e.currentTarget) closeAddGuestModal();
-            }}
-            className="fixed inset-0 z-[105] flex items-end md:items-center justify-center p-0 md:p-4 bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
+            className={`fixed inset-0 z-[105] flex items-end md:items-center justify-center p-0 md:p-4 overflow-hidden overscroll-contain ${
+              addGuestSheet.isClosing || !addOpen ? "pointer-events-none" : ""
+            }`}
           >
             <div
+              ref={addGuestSheet.backdropRef}
+              aria-hidden="true"
+              onClick={addGuestSheet.handleBackdropClick}
+              className={`absolute inset-0 bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm overscroll-contain touch-none transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+                addGuestSheet.isShown ? "opacity-100" : "opacity-0"
+              }`}
+            />
+            <div
+              ref={addGuestSheet.panelRef}
               role="dialog"
               aria-modal="true"
               aria-label="Add Walk-In Guest"
-              className="bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-xl border-t border-white md:border p-5 pb-8 md:p-6 max-h-[90dvh] overflow-y-auto md:max-w-lg w-full flex flex-col gap-4 shadow-2xl animate-fade-in-up md:animate-modal-pop"
+              tabIndex={-1}
+              onTransitionEnd={addGuestSheet.handlePanelTransitionEnd}
+              className={`relative bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-xl border-t border-white md:border max-h-[90dvh] md:max-w-lg w-full flex flex-col overflow-hidden shadow-2xl outline-none focus:outline-none will-change-transform transition-[transform,opacity] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                addGuestSheet.isShown
+                  ? "translate-y-0 md:scale-100 md:opacity-100"
+                  : "translate-y-full md:translate-y-0 md:scale-95 md:opacity-0"
+              }`}
             >
-              <div className="md:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-0.5" aria-hidden="true" />
-              <div className="flex items-center justify-between border-b border-white/40 pb-3">
+              {/* Mobile sheet handle */}
+              <div
+                ref={addGuestSheet.dragHandleRef}
+                className="md:hidden flex justify-center pt-2.5 pb-1 shrink-0 touch-none"
+              >
+                <span className="w-10 h-1 rounded-full bg-slate-300" aria-hidden="true" />
+              </div>
+
+              {/* Sticky Header */}
+              <div
+                ref={addGuestSheet.dragHeaderRef}
+                className="shrink-0 px-5 pt-2 pb-3 md:px-6 md:pt-6 md:pb-3 flex items-center justify-between border-b border-white/40 touch-none md:touch-auto"
+              >
                 <div>
                   <h2 className="font-headline text-headline-md text-on-surface">
                     Add Walk-In Guest
@@ -2600,7 +2639,12 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                 </button>
               </div>
 
-              <form onSubmit={handleAddGuestSubmit} className="flex flex-col gap-3.5">
+              {/* Scrollable Body */}
+              <div
+                ref={addGuestSheet.scrollBodyRef}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:px-6 md:pt-4 md:pb-6"
+              >
+                <form onSubmit={handleAddGuestSubmit} className="flex flex-col gap-3.5">
                 {!isEventScoped && (
                   <div className="flex flex-col gap-1">
                     <label className="font-label text-label-sm text-on-surface">Event</label>
@@ -2827,6 +2871,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                   </button>
                 </div>
               </form>
+              </div>
             </div>
           </div>,
           document.body

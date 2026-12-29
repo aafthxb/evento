@@ -5,7 +5,6 @@ import {
   Bug,
   ExternalLink,
   Image as ImageIcon,
-  Loader2,
   RefreshCw,
   Search,
   X,
@@ -145,7 +144,7 @@ export function BugReportsAdminPanel() {
   };
 
   const hasFilters = Boolean(searchInput || statusFilter || categoryFilter);
-  const isRefetching = loading && hasLoaded;
+  const skeletonRows = Math.min(pageSize, 12);
 
   return (
     <div className="flex flex-col gap-5">
@@ -242,16 +241,6 @@ export function BugReportsAdminPanel() {
             <span>
               Showing {reports.length} of {total} bug report{total === 1 ? "" : "s"}
             </span>
-            {isRefetching && (
-              <span
-                role="status"
-                aria-live="polite"
-                className="inline-flex items-center gap-1.5 text-primary font-label"
-              >
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                <span>Loading…</span>
-              </span>
-            )}
           </span>
           {hasFilters && (
             <button
@@ -280,25 +269,25 @@ export function BugReportsAdminPanel() {
         </div>
       )}
 
-      {!hasLoaded && reports.length === 0 ? (
-        <AuditLogsTableSkeleton rows={6} />
-      ) : reports.length === 0 ? (
-        <section className="glass-panel rounded-md p-10 flex flex-col items-center text-center gap-2">
-          <span className="w-11 h-11 rounded-full bg-primary-container/70 text-primary flex items-center justify-center">
-            <Bug className="w-5 h-5" aria-hidden="true" />
-          </span>
-          <h2 className="font-headline text-headline-sm text-on-surface">
-            No bug reports found
-          </h2>
-          <p className="font-body text-body-sm text-on-surface-secondary max-w-sm">
-            {hasFilters
-              ? "Try adjusting or clearing your filters."
-              : "Submitted bug reports from users and guests will appear here."}
-          </p>
-        </section>
-      ) : (
-        <section className="glass-panel rounded-md overflow-hidden">
-          <div className={`overflow-x-auto transition-opacity ${isRefetching ? "opacity-60" : ""}`}>
+      <section className="glass-panel rounded-md overflow-hidden">
+        {!hasLoaded || loading ? (
+          <AuditLogsTableSkeleton rows={skeletonRows} />
+        ) : reports.length === 0 ? (
+          <div className="p-10 flex flex-col items-center text-center gap-2">
+            <span className="w-11 h-11 rounded-full bg-primary-container/70 text-primary flex items-center justify-center">
+              <Bug className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <h2 className="font-headline text-headline-sm text-on-surface">
+              No bug reports found
+            </h2>
+            <p className="font-body text-body-sm text-on-surface-secondary max-w-sm">
+              {hasFilters
+                ? "Try adjusting or clearing your filters."
+                : "Submitted bug reports from users and guests will appear here."}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse min-w-[780px]">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-white/40 font-label text-[11px] uppercase tracking-wider text-on-surface-muted">
@@ -403,12 +392,14 @@ export function BugReportsAdminPanel() {
               </tbody>
             </table>
           </div>
+        )}
+        {total > 0 && (
           <div className="border-t border-slate-200/70 px-4 py-3">
             <PaginationBar
               page={page}
               pageSize={pageSize}
               totalItems={total}
-              loading={isRefetching}
+              loading={loading}
               onPageChange={setPage}
               onPageSizeChange={(next) => {
                 setPageSize(next);
@@ -416,8 +407,8 @@ export function BugReportsAdminPanel() {
               }}
             />
           </div>
-        </section>
-      )}
+        )}
+      </section>
     </div>
   );
 }

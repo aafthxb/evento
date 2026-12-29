@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
+import { useBottomSheet } from "@/hooks/useBottomSheet";
 import {
   ApiError,
   certificatesApi,
@@ -107,6 +108,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
 
   // Slide-over Multi-UPI payment drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [renderedPending, setRenderedPending] = useState<StudentRegistration | null>(null);
   const [utrNumber, setUtrNumber] = useState("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
@@ -141,6 +143,22 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
   const pendingPaymentRegs = myRegs.filter((r) => r.status === "payment_pending");
   const primaryPending = pendingPaymentRegs[0] || null;
   const totalPendingAmount = pendingPaymentRegs.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+
+  const isPaymentSheetOpen = Boolean(drawerOpen && primaryPending && event.is_paid);
+  const paymentSheet = useBottomSheet<HTMLElement>({
+    open: isPaymentSheetOpen,
+    onClose: () => setDrawerOpen(false),
+    suspendClose: submitting,
+    onAfterClose: () => setRenderedPending(null),
+  });
+
+  useEffect(() => {
+    if (drawerOpen && primaryPending && event.is_paid) {
+      setRenderedPending(primaryPending);
+    }
+  }, [drawerOpen, primaryPending, event.is_paid]);
+
+  const displayPending = primaryPending ?? renderedPending;
 
   const registeredTierIds = new Set(myRegs.map((r) => r.ticket_id).filter(Boolean) as string[]);
   const hasFlatRegistration = !event.has_multiple_tickets && myRegs.length > 0;
@@ -248,12 +266,12 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
   };
 
   const upiDeepLink = useMemo(() => {
-    if (!primaryPending?.assigned_upi_vpa || totalPendingAmount <= 0) return null;
-    const pa = encodeURIComponent(primaryPending.assigned_upi_vpa);
-    const pn = encodeURIComponent(primaryPending.assigned_upi_label || "Organizer");
+    if (!displayPending?.assigned_upi_vpa || totalPendingAmount <= 0) return null;
+    const pa = encodeURIComponent(displayPending.assigned_upi_vpa);
+    const pn = encodeURIComponent(displayPending.assigned_upi_label || "Organizer");
     const tn = encodeURIComponent(`${event.slug} registration`);
     return `upi://pay?pa=${pa}&pn=${pn}&am=${totalPendingAmount.toFixed(2)}&cu=INR&tn=${tn}`;
-  }, [primaryPending, totalPendingAmount, event.slug]);
+  }, [displayPending, totalPendingAmount, event.slug]);
 
   return (
     <>
@@ -534,16 +552,50 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
           )
         : null}
 
-      {/* Slide-Over Multi-UPI Round-Robin Payment Drawer */}
-      {drawerOpen && primaryPending && event.is_paid && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-on-surface/30 backdrop-blur-sm">
-          <aside
-            aria-label="UPI Payment Drawer"
-            className="w-full max-w-[390px] h-full glass-sidebar border-l border-border-subtle flex flex-col justify-between overflow-y-auto"
+      {/* Slide-Over Multi-UPI Round-Robin Payment Drawer (bottom sheet on mobile) */}
+      {paymentSheet.shouldRender &&
+        displayPending &&
+        createPortal(
+          <div
+            className={`fixed inset-0 z-[100] flex items-end md:items-stretch md:justify-end overflow-hidden overscroll-contain ${
+              paymentSheet.isClosing || !isPaymentSheetOpen ? "pointer-events-none" : ""
+            }`}
           >
-            <div className="p-5 flex flex-col gap-4">
-              <div className="flex items-start justify-between gap-2 border-b border-border-footer pb-3">
-                <div>
+            <div
+              ref={paymentSheet.backdropRef}
+              aria-hidden="true"
+              onClick={paymentSheet.handleBackdropClick}
+              className={`absolute inset-0 bg-[#0F172A]/35 md:bg-on-surface/30 backdrop-blur-sm overscroll-contain touch-none transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+                paymentSheet.isShown ? "opacity-100" : "opacity-0"
+              }`}
+            />
+            <aside
+              ref={paymentSheet.panelRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="UPI Payment Drawer"
+              tabIndex={-1}
+              onTransitionEnd={paymentSheet.handlePanelTransitionEnd}
+              className={`relative w-full max-h-[90dvh] rounded-t-2xl border-t border-white/60 pb-[env(safe-area-inset-bottom)] md:pb-0 md:max-w-[390px] md:h-full md:max-h-none md:rounded-none md:border-t-0 md:border-l md:border-border-subtle bg-white/95 md:glass-sidebar backdrop-blur-2xl flex flex-col overflow-hidden outline-none focus:outline-none shadow-2xl will-change-transform transition-transform duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                paymentSheet.isShown
+                  ? "translate-y-0 md:translate-x-0"
+                  : "translate-y-full md:translate-y-0 md:translate-x-full"
+              }`}
+            >
+              {/* Mobile sheet handle */}
+              <div
+                ref={paymentSheet.dragHandleRef}
+                className="md:hidden flex justify-center pt-2.5 pb-1 shrink-0 touch-none"
+              >
+                <span className="h-1 w-10 rounded-full bg-on-surface-muted/30" aria-hidden="true" />
+              </div>
+
+              {/* Sticky Header */}
+              <div
+                ref={paymentSheet.dragHeaderRef}
+                className="shrink-0 px-5 pt-3 pb-3.5 md:pt-5 md:pb-4 border-b border-border-footer flex items-start justify-between gap-2 touch-none md:touch-auto"
+              >
+                <div className="min-w-0">
                   <h2 className="font-headline text-headline-sm text-on-surface">
                     Complete Payment · ₹{totalPendingAmount}
                   </h2>
@@ -555,127 +607,134 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
                   type="button"
                   aria-label="Close payment drawer"
                   onClick={() => setDrawerOpen(false)}
-                  className="w-8 h-8 rounded glass-input inline-flex items-center justify-center text-on-surface-secondary"
+                  className="w-8 h-8 rounded glass-input inline-flex items-center justify-center text-on-surface-secondary shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Assigned UPI Pool QR */}
-              <div className="rounded-md bg-surface/70 border border-border-subtle p-4 flex flex-col items-center gap-3">
-                <span className="font-label text-label-sm text-primary text-center">
-                  {primaryPending.assigned_upi_label || "Assigned UPI"}
-                  {primaryPending.assigned_upi_daily_limit
-                    ? ` (${primaryPending.assigned_upi_today_count ?? 0}/${primaryPending.assigned_upi_daily_limit} cap today)`
-                    : ""}
-                </span>
+              {/* Scrollable Body */}
+              <div
+                ref={paymentSheet.scrollBodyRef}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-5 flex flex-col gap-4"
+              >
+                {/* Assigned UPI Pool QR */}
+                <div className="rounded-md bg-surface/70 border border-border-subtle p-4 flex flex-col items-center gap-3">
+                  <span className="font-label text-label-sm text-primary text-center">
+                    {displayPending.assigned_upi_label || "Assigned UPI"}
+                    {displayPending.assigned_upi_daily_limit
+                      ? ` (${displayPending.assigned_upi_today_count ?? 0}/${displayPending.assigned_upi_daily_limit} cap today)`
+                      : ""}
+                  </span>
 
-                {upiDeepLink && (
-                  <div className="p-2.5 bg-white border border-border-subtle rounded">
-                    <QRCodeSVG value={upiDeepLink} size={148} level="M" />
-                  </div>
-                )}
+                  {upiDeepLink && (
+                    <div className="p-2.5 bg-white border border-border-subtle rounded">
+                      <QRCodeSVG value={upiDeepLink} size={148} level="M" />
+                    </div>
+                  )}
 
-                {primaryPending.assigned_upi_vpa && (
-                  <div className="w-full flex items-center justify-between gap-2 glass-input rounded px-3 py-2">
-                    <span className="font-mono text-mono-sm text-on-surface truncate">
-                      {primaryPending.assigned_upi_vpa}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyUpi(primaryPending.assigned_upi_vpa || "")}
-                      className="inline-flex items-center gap-1 font-label text-label-sm text-primary hover:underline shrink-0"
+                  {displayPending.assigned_upi_vpa && (
+                    <div className="w-full flex items-center justify-between gap-2 glass-input rounded px-3 py-2">
+                      <span className="font-mono text-mono-sm text-on-surface truncate">
+                        {displayPending.assigned_upi_vpa}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyUpi(displayPending.assigned_upi_vpa || "")}
+                        className="inline-flex items-center gap-1 font-label text-label-sm text-primary hover:underline shrink-0"
+                      >
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{copiedUpi ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {upiDeepLink && (
+                    <a
+                      href={upiDeepLink}
+                      className="w-full min-h-[40px] px-3 py-2 rounded border border-primary bg-primary-container text-primary hover:bg-primary hover:text-on-primary text-center font-label text-label-md inline-flex items-center justify-center gap-1.5 transition-colors"
                     >
-                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{copiedUpi ? "Copied" : "Copy"}</span>
-                    </button>
-                  </div>
-                )}
+                      <span>Open in UPI App</span>
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
 
-                {upiDeepLink && (
-                  <a
-                    href={upiDeepLink}
-                    className="w-full min-h-[40px] px-3 py-2 rounded border border-primary bg-primary-container text-primary hover:bg-primary hover:text-on-primary text-center font-label text-label-md inline-flex items-center justify-center gap-1.5 transition-colors"
+                {/* 12-Digit UTR Input */}
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="drawer-utr-input" className="font-label text-label-md text-on-surface">
+                    12-Digit UTR / Reference No.
+                  </label>
+                  <input
+                    id="drawer-utr-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={utrNumber}
+                    onChange={(e) => setUtrNumber(e.target.value.replace(/\D/g, "").slice(0, 12))}
+                    placeholder="Enter 12-digit UTR number"
+                    className="w-full h-10 px-3 rounded glass-input font-mono text-mono-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  />
+                </div>
+
+                {/* Compressed Payment Screenshot Upload */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-md text-on-surface">
+                    Payment Screenshot
+                  </span>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={IMAGE_UPLOAD_ACCEPT}
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      handleScreenshotChange(file);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="border border-dashed border-border-strong rounded-md p-4 bg-surface/60 hover:border-primary transition-colors flex flex-col items-center text-center gap-1.5"
                   >
-                    <span>Open in UPI App</span>
-                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                  </a>
-                )}
+                    {receiptPreview || displayPending.payment_screenshot_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={receiptPreview || displayPending.payment_screenshot_url || ""}
+                        alt="Payment screenshot preview"
+                        className="max-h-36 rounded border border-border-subtle object-contain"
+                      />
+                    ) : (
+                      <UploadCloud className="w-5 h-5 text-primary" aria-hidden="true" />
+                    )}
+                    <span className="font-label text-label-sm text-on-surface">
+                      {receiptFile
+                        ? `${receiptFile.name} (${Math.round(receiptFile.size / 1024)} KB compressed)`
+                        : "Upload receipt screenshot"}
+                    </span>
+                    <span className="font-body text-[11px] text-on-surface-muted">
+                      {ALLOWED_IMAGE_FORMAT_LABEL} · max {GENERAL_IMAGE_MAX_LABEL} (auto-compressed)
+                    </span>
+                  </button>
+                </div>
               </div>
 
-              {/* 12-Digit UTR Input */}
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="drawer-utr-input" className="font-label text-label-md text-on-surface">
-                  12-Digit UTR / Reference No.
-                </label>
-                <input
-                  id="drawer-utr-input"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={12}
-                  value={utrNumber}
-                  onChange={(e) => setUtrNumber(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                  placeholder="Enter 12-digit UTR number"
-                  className="w-full h-10 px-3 rounded glass-input font-mono text-mono-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              {/* Compressed Payment Screenshot Upload */}
-              <div className="flex flex-col gap-1.5">
-                <span className="font-label text-label-md text-on-surface">
-                  Payment Screenshot
-                </span>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={IMAGE_UPLOAD_ACCEPT}
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    handleScreenshotChange(file);
-                  }}
-                />
+              {/* Sticky Footer */}
+              <div className="shrink-0 p-5 border-t border-border-subtle bg-surface/70">
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="border border-dashed border-border-strong rounded-md p-4 bg-surface/60 hover:border-primary transition-colors flex flex-col items-center text-center gap-1.5"
+                  disabled={submitting || utrNumber.length !== 12}
+                  onClick={handleSubmitPayment}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-lg transition-colors"
                 >
-                  {receiptPreview || primaryPending.payment_screenshot_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={receiptPreview || primaryPending.payment_screenshot_url || ""}
-                      alt="Payment screenshot preview"
-                      className="max-h-36 rounded border border-border-subtle object-contain"
-                    />
-                  ) : (
-                    <UploadCloud className="w-5 h-5 text-primary" aria-hidden="true" />
-                  )}
-                  <span className="font-label text-label-sm text-on-surface">
-                    {receiptFile
-                      ? `${receiptFile.name} (${Math.round(receiptFile.size / 1024)} KB compressed)`
-                      : "Upload receipt screenshot"}
-                  </span>
-                  <span className="font-body text-[11px] text-on-surface-muted">
-                    {ALLOWED_IMAGE_FORMAT_LABEL} · max {GENERAL_IMAGE_MAX_LABEL} (auto-compressed)
-                  </span>
+                  {submitting ? "Submitting..." : "Submit Payment Proof"}
                 </button>
               </div>
-            </div>
-
-            <div className="p-5 border-t border-border-subtle bg-surface/70">
-              <button
-                type="button"
-                disabled={submitting || utrNumber.length !== 12}
-                onClick={handleSubmitPayment}
-                className="w-full min-h-[44px] py-2.5 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-60 font-label text-label-lg transition-colors"
-              >
-                {submitting ? "Submitting..." : "Submit Payment Proof"}
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
+            </aside>
+          </div>,
+          document.body
+        )}
     </>
   );
 }

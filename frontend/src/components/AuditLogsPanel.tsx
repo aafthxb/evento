@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Bug,
   Download,
-  Loader2,
   RefreshCw,
   ScrollText,
   Search,
@@ -316,7 +315,7 @@ export function AuditLogsPanel() {
   }
 
   const hasFilters = Boolean(searchInput || actionFilter || timeRangeFilter);
-  const isRefetching = loading && hasLoaded;
+  const skeletonRows = Math.min(pageSize, 12);
 
   return (
     <div className="flex flex-col gap-5 md:gap-6">
@@ -525,24 +524,14 @@ export function AuditLogsPanel() {
             </h2>
           </div>
           <div className="inline-flex items-center gap-2.5">
-            {isRefetching && (
-              <span
-                role="status"
-                aria-live="polite"
-                className="inline-flex items-center gap-1.5 font-label text-label-sm text-primary"
-              >
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                <span>Loading…</span>
-              </span>
-            )}
             <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
               {total} {total === 1 ? "entry" : "entries"}
             </span>
           </div>
         </div>
 
-        {!hasLoaded || (loading && logs.length === 0) ? (
-          <AuditLogsTableSkeleton />
+        {!hasLoaded || loading ? (
+          <AuditLogsTableSkeleton rows={skeletonRows} />
         ) : logs.length === 0 ? (
           <div className="p-10 text-center flex flex-col items-center gap-2">
             <ScrollText className="w-7 h-7 text-on-surface-muted" aria-hidden="true" />
@@ -555,11 +544,7 @@ export function AuditLogsPanel() {
         ) : (
           <>
             {/* Desktop Table */}
-            <div
-              className={`hidden md:block overflow-x-auto [scrollbar-gutter:stable] transition-opacity ${
-                isRefetching ? "opacity-60" : ""
-              }`}
-            >
+            <div className="hidden md:block overflow-x-auto [scrollbar-gutter:stable]">
               <table className="w-full min-w-[920px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
@@ -630,11 +615,7 @@ export function AuditLogsPanel() {
             </div>
 
             {/* Mobile Card List */}
-            <div
-              className={`md:hidden divide-y divide-border-footer transition-opacity ${
-                isRefetching ? "opacity-60" : ""
-              }`}
-            >
+            <div className="md:hidden divide-y divide-border-footer">
               {logs.map((entry) => {
                 const details = formatMetadataEntries(entry.metadata);
                 return (
@@ -681,7 +662,7 @@ export function AuditLogsPanel() {
           page={page}
           pageSize={pageSize}
           totalItems={total}
-          loading={isRefetching}
+          loading={loading}
           onPageChange={(nextPage) => setPage(nextPage)}
           onPageSizeChange={(nextSize) => {
             setPageSize(nextSize);

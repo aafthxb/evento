@@ -39,6 +39,7 @@ import { MobileHeader } from "@/components/MobileHeader";
 import { useToast } from "@/components/ToastProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs } from "@/components/ui/SlidingTabs";
+import { useBottomSheet } from "@/hooks/useBottomSheet";
 import {
   canCreateAccounts,
   canManageCommunities,
@@ -172,6 +173,10 @@ export function ProfileView() {
   const [isEditing, setIsEditing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const settingsSheet = useBottomSheet({
+    open: settingsOpen,
+    onClose: () => setSettingsOpen(false),
+  });
 
   // Editable form state
   const [accountType, setAccountType] = useState<AccountType>("student");
@@ -1295,23 +1300,45 @@ export function ProfileView() {
       </div>
 
       {/* Mobile Account Settings Bottom Sheet */}
-      {typeof document !== "undefined" &&
-        settingsOpen &&
+      {settingsSheet.shouldRender &&
         createPortal(
           <div
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setSettingsOpen(false);
-            }}
-            className="md:hidden fixed inset-0 z-[100] bg-[#0F172A]/35 backdrop-blur-sm flex items-end justify-center animate-backdrop-fade"
+            className={`md:hidden fixed inset-0 z-[100] flex items-end justify-center overflow-hidden overscroll-contain ${
+              settingsSheet.isClosing || !settingsOpen ? "pointer-events-none" : ""
+            }`}
           >
             <div
+              ref={settingsSheet.backdropRef}
+              aria-hidden="true"
+              onClick={settingsSheet.handleBackdropClick}
+              className={`absolute inset-0 bg-[#0F172A]/35 backdrop-blur-sm overscroll-contain touch-none transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+                settingsSheet.isShown ? "opacity-100" : "opacity-0"
+              }`}
+            />
+            <div
+              ref={settingsSheet.panelRef}
               role="dialog"
               aria-modal="true"
               aria-label="Account settings"
-              className="w-full max-w-[420px] bg-white/95 backdrop-blur-2xl rounded-t-[28px] border-t border-white p-5 pb-8 shadow-2xl animate-fade-in-up flex flex-col gap-2"
+              tabIndex={-1}
+              onTransitionEnd={settingsSheet.handlePanelTransitionEnd}
+              className={`relative w-full max-w-[420px] max-h-[90dvh] bg-white/95 backdrop-blur-2xl rounded-t-[28px] border-t border-white pb-[env(safe-area-inset-bottom)] shadow-2xl flex flex-col overflow-hidden outline-none focus:outline-none will-change-transform transition-transform duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                settingsSheet.isShown ? "translate-y-0" : "translate-y-full"
+              }`}
             >
-              <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-2" aria-hidden="true" />
-              <div className="flex items-center justify-between mb-1">
+              {/* Mobile sheet handle */}
+              <div
+                ref={settingsSheet.dragHandleRef}
+                className="flex justify-center pt-2.5 pb-1 shrink-0 touch-none"
+              >
+                <span className="w-10 h-1 rounded-full bg-slate-300" aria-hidden="true" />
+              </div>
+
+              {/* Sticky Header */}
+              <div
+                ref={settingsSheet.dragHeaderRef}
+                className="shrink-0 px-5 pt-1.5 pb-3 flex items-center justify-between touch-none md:touch-auto"
+              >
                 <h2 className="font-headline text-[18px] font-bold text-on-surface">
                   Account Settings
                 </h2>
@@ -1324,6 +1351,12 @@ export function ProfileView() {
                   <X className="w-5 h-5" aria-hidden="true" />
                 </button>
               </div>
+
+              {/* Scrollable Body */}
+              <div
+                ref={settingsSheet.scrollBodyRef}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 pb-6 flex flex-col gap-2"
+              >
 
               <button
                 type="button"
@@ -1426,6 +1459,7 @@ export function ProfileView() {
                 <LogOut className="w-4 h-4" aria-hidden="true" />
                 <span>Sign out</span>
               </button>
+              </div>
             </div>
           </div>,
           document.body

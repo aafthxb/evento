@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Award, Calendar, Download, Lock, MailCheck } from "lucide-react";
+import { Award, Calendar, Download, Lock } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
@@ -189,15 +189,6 @@ export default function CertificatesPage() {
                           <span>{item.community_name}</span>
                           {item.ticket_name && <span>· {item.ticket_name}</span>}
                         </div>
-                        {item.certificate_sent_at && (
-                          <p className="font-body text-[12px] text-status-live inline-flex items-center gap-1.5 mt-1">
-                            <MailCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>
-                              Emailed on{" "}
-                              {new Date(item.certificate_sent_at).toLocaleDateString("en-IN")}
-                            </span>
-                          </p>
-                        )}
                       </div>
                       <footer className="px-5 py-3 border-t border-border-footer bg-surface/50 flex items-center justify-between">
                         <span className="font-label text-label-sm text-on-surface-muted capitalize">

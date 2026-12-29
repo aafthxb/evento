@@ -7,7 +7,6 @@ import {
   FileText,
   ImagePlus,
   Save,
-  Send,
   Trash2,
   Users,
   X,
@@ -50,12 +49,9 @@ export function ODAndReportsPanel({
   readOnly = false,
   canGenerateOd,
   canCreateReport,
-  canManageCertificates,
 }: ODAndReportsPanelProps) {
   const allowGenerateOd = canGenerateOd ?? (!readOnly && Boolean(event.can_generate_od));
   const allowCreateReport = canCreateReport ?? (!readOnly && Boolean(event.can_create_report));
-  const allowManageCertificates =
-    canManageCertificates ?? (!readOnly && Boolean(event.can_manage_certificates));
   const toast = useToast();
   const [subTab, setSubTab] = useState<SubTab>("od");
 
@@ -81,12 +77,10 @@ export function ODAndReportsPanel({
   const [reportBusy, setReportBusy] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
 
-  // Certificate Delivery State
+  // Certificate Access State
   const [certStatus, setCertStatus] = useState<CertificateStatusResponse | null>(null);
   const [certLoading, setCertLoading] = useState(false);
   const [certError, setCertError] = useState<string | null>(null);
-  const [batchSize, setBatchSize] = useState<10 | 15 | 20>(15);
-  const [sendingBatch, setSendingBatch] = useState(false);
 
   const loadOd = useCallback(async () => {
     setOdLoading(true);
@@ -231,39 +225,7 @@ export function ODAndReportsPanel({
     }
   };
 
-  const handleSendCertBatch = async () => {
-    setSendingBatch(true);
-    setCertError(null);
-    try {
-      const res = await certificatesApi.sendBatch(event.id, { batch_size: batchSize });
-      if (res.emails_disabled) {
-        toast.info(
-          res.detail ||
-            "Certificate email delivery is disabled. Attendees can download PDFs in the Certificates page."
-        );
-      } else {
-        toast.success(
-          res.processed_count === 0
-            ? "No pending eligible certificates left to send."
-            : `Sent ${res.sent_count} of ${res.processed_count} certificate email(s). ${res.remaining_count} remaining.`
-        );
-      }
-      if (res.failed_count > 0) {
-        setCertError(`${res.failed_count} email(s) failed: ${res.errors[0]?.error || "Unknown error"}`);
-      }
-      await loadCertStatus();
-    } catch (err) {
-      setCertError(err instanceof ApiError ? err.message : "Batch delivery failed.");
-    } finally {
-      setSendingBatch(false);
-    }
-  };
-
   const breakdown = reportData?.attendance_breakdown;
-  const sentPct =
-    certStatus && certStatus.total_attended > 0
-      ? Math.round((certStatus.total_sent / certStatus.total_attended) * 100)
-      : 0;
 
   return (
     <div className="flex flex-col gap-5">
@@ -767,49 +729,17 @@ export function ODAndReportsPanel({
         </div>
       )}
 
-      {/* SUB-TAB 3: Chunked Certificate Email Delivery */}
+      {/* SUB-TAB 3: In-App Certificates */}
       {subTab === "certificates" && (
         <div className="flex flex-col gap-4">
           <section className="glass-panel rounded-md p-5 flex flex-col gap-4">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h2 className="font-headline text-headline-md text-on-surface">
-                  Certificate Delivery
-                </h2>
-                <p className="font-body text-body-sm text-on-surface-secondary">
-                  Verified <strong>attended</strong> registrants can download PDF certificates directly from the in-app <strong>Certificates</strong> page. Outbound certificate emails are currently paused.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={batchSize}
-                  disabled={!allowManageCertificates}
-                  onChange={(e) => setBatchSize(Number(e.target.value) as 10 | 15 | 20)}
-                  aria-label="Certificate email batch size"
-                  className="h-10 px-3 rounded glass-input font-label text-label-sm text-on-surface disabled:opacity-60"
-                >
-                  <option value={10}>10 per batch</option>
-                  <option value={15}>15 per batch</option>
-                  <option value={20}>20 per batch</option>
-                </select>
-                {allowManageCertificates && (
-                <button
-                  type="button"
-                  disabled={
-                    sendingBatch ||
-                    !certStatus ||
-                    certStatus.remaining_unsent === 0
-                  }
-                  onClick={handleSendCertBatch}
-                  className="h-10 px-4 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-50 font-label text-label-sm inline-flex items-center gap-2"
-                >
-                  <Send className="w-4 h-4" aria-hidden="true" />
-                  <span>
-                    {sendingBatch ? "Sending Batch..." : "Send Next Batch"}
-                  </span>
-                </button>
-                )}
-              </div>
+            <div>
+              <h2 className="font-headline text-headline-md text-on-surface">
+                Certificate Delivery
+              </h2>
+              <p className="font-body text-body-sm text-on-surface-secondary">
+                Verified <strong>attended</strong> registrants can download PDF certificates directly from the in-app <strong>Certificates</strong> page.
+              </p>
             </div>
 
             {certError && (
@@ -829,23 +759,11 @@ export function ODAndReportsPanel({
               </div>
             )}
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <div className="rounded bg-surface/70 border border-border-subtle p-3">
                 <div className="font-label text-label-sm text-on-surface-muted">Eligible (Attended)</div>
                 <div className="font-headline text-headline-lg text-on-surface tabular-nums">
                   {certStatus?.total_attended ?? "—"}
-                </div>
-              </div>
-              <div className="rounded bg-surface/70 border border-border-subtle p-3">
-                <div className="font-label text-label-sm text-status-live">Emails Sent</div>
-                <div className="font-headline text-headline-lg text-status-live tabular-nums">
-                  {certStatus?.total_sent ?? "—"}
-                </div>
-              </div>
-              <div className="rounded bg-surface/70 border border-border-subtle p-3">
-                <div className="font-label text-label-sm text-primary">Remaining</div>
-                <div className="font-headline text-headline-lg text-primary tabular-nums">
-                  {certStatus?.remaining_unsent ?? "—"}
                 </div>
               </div>
               <div className="rounded bg-surface/70 border border-border-subtle p-3">
@@ -857,21 +775,6 @@ export function ODAndReportsPanel({
                 </div>
               </div>
             </div>
-
-            {certStatus && certStatus.total_attended > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <div className="flex justify-between font-label text-label-sm text-on-surface-secondary">
-                  <span>Delivery progress</span>
-                  <span className="tabular-nums">{sentPct}%</span>
-                </div>
-                <div className="w-full h-2.5 rounded-full bg-surface-subtle overflow-hidden">
-                  <div
-                    className="h-full bg-primary transition-all duration-300"
-                    style={{ width: `${sentPct}%` }}
-                  />
-                </div>
-              </div>
-            )}
           </section>
 
           {certLoading ? (
@@ -882,7 +785,7 @@ export function ODAndReportsPanel({
                     <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                       <th className="py-2.5 px-4">Student</th>
                       <th className="py-2.5 px-3">Cert ID</th>
-                      <th className="py-2.5 px-3">Delivery</th>
+                      <th className="py-2.5 px-3">Access</th>
                       <th className="py-2.5 px-4 text-right">PDF</th>
                     </tr>
                   </thead>
@@ -918,7 +821,7 @@ export function ODAndReportsPanel({
                     <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
                       <th className="py-2.5 px-4">Student</th>
                       <th className="py-2.5 px-3">Cert ID</th>
-                      <th className="py-2.5 px-3">Delivery</th>
+                      <th className="py-2.5 px-3">Access</th>
                       <th className="py-2.5 px-4 text-right">PDF</th>
                     </tr>
                   </thead>
@@ -936,15 +839,9 @@ export function ODAndReportsPanel({
                           {rec.cert_id}
                         </td>
                         <td className="py-2.5 px-3">
-                          {rec.certificate_sent_at ? (
-                            <span className="px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">
-                              Sent {new Date(rec.certificate_sent_at).toLocaleDateString("en-IN")}
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-sm bg-surface-subtle text-on-surface-secondary font-label text-label-sm">
-                              In-app
-                            </span>
-                          )}
+                          <span className="px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">
+                            In-app
+                          </span>
                         </td>
                         <td className="py-2.5 px-4 text-right">
                           <button

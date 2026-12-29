@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 export interface PaginationBarProps {
   page: number;
@@ -60,16 +60,6 @@ export function PaginationBar({
         <span>
           Showing {startItem}–{endItem} of {totalItems}
         </span>
-        {loading && (
-          <span
-            role="status"
-            aria-live="polite"
-            className="inline-flex items-center gap-1.5 text-primary"
-          >
-            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-            <span>Loading…</span>
-          </span>
-        )}
       </span>
 
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
