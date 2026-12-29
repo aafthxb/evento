@@ -144,12 +144,48 @@ export interface UserDetailDrawerProps {
 }
 
 const DRAWER_EXIT_FALLBACK_MS = 320;
+const SWIPE_CLOSE_THRESHOLD_PX = 110;
+const SWIPE_CLOSE_VELOCITY_PX_PER_MS = 0.55;
+const SWIPE_FLICK_MIN_PX = 36;
+const DRAG_ACTIVATION_SLOP_PX = 6;
+const SNAP_BACK_CLEANUP_MS = 260;
+
+interface DragSample {
+  y: number;
+  t: number;
+}
+
+interface ActiveDragGesture {
+  active: boolean;
+  source: "header" | "body";
+  mode: "pending" | "drag" | "scroll";
+  startX: number;
+  startY: number;
+  deltaY: number;
+  samples: DragSample[];
+}
 
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return false;
   }
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function isMobileSheetViewport(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(max-width: 767px)").matches;
+}
+
+function isInteractiveDragTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      "button, a, input, select, textarea, label, [role='button'], [data-no-sheet-drag]"
+    )
+  );
 }
 
 export function UserDetailDrawer({
@@ -181,12 +217,18 @@ export function UserDetailDrawer({
   const [localPatch, setLocalPatch] = useState<Partial<GroupedUser> | null>(null);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const dragHandleRef = useRef<HTMLDivElement | null>(null);
+  const dragHeaderRef = useRef<HTMLDivElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const exitTimerRef = useRef<number | null>(null);
+  const snapTimerRef = useRef<number | null>(null);
   const enterRaf1Ref = useRef<number | null>(null);
   const enterRaf2Ref = useRef<number | null>(null);
   const isClosingRef = useRef(false);
   const wasOpenRef = useRef(false);
+  const dragGestureRef = useRef<ActiveDragGesture | null>(null);
   const snapshotRef = useRef({ isSelf, canAddUserRole });
 
   const [isEditingProfile, setIsEditingProfile] = useState(false);
@@ -230,9 +272,30 @@ export function UserDetailDrawer({
     }
   }, []);
 
+  const clearSnapTimer = useCallback(() => {
+    if (snapTimerRef.current !== null) {
+      window.clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = null;
+    }
+  }, []);
+
+  const clearDragStyles = useCallback(() => {
+    clearSnapTimer();
+    dragGestureRef.current = null;
+    if (panelRef.current) {
+      panelRef.current.style.transition = "";
+      panelRef.current.style.transform = "";
+    }
+    if (backdropRef.current) {
+      backdropRef.current.style.transition = "";
+      backdropRef.current.style.opacity = "";
+    }
+  }, [clearSnapTimer]);
+
   const finishClose = useCallback(() => {
     clearExitTimer();
     cancelPendingFrames();
+    clearDragStyles();
 
     const returnFocusEl = previousFocusRef.current;
     const shouldRestoreFocus =
@@ -255,15 +318,16 @@ export function UserDetailDrawer({
       returnFocusEl.focus({ preventScroll: true });
     }
     previousFocusRef.current = null;
-  }, [cancelPendingFrames, clearExitTimer]);
+  }, [cancelPendingFrames, clearDragStyles, clearExitTimer]);
 
   useEffect(() => {
     setMounted(true);
     return () => {
       clearExitTimer();
       cancelPendingFrames();
+      clearSnapTimer();
     };
-  }, [cancelPendingFrames, clearExitTimer]);
+  }, [cancelPendingFrames, clearExitTimer, clearSnapTimer]);
 
   useEffect(() => {
     if (!user) return;
@@ -277,6 +341,7 @@ export function UserDetailDrawer({
     if (open) {
       clearExitTimer();
       cancelPendingFrames();
+      clearDragStyles();
       isClosingRef.current = false;
       setIsClosing(false);
 
@@ -310,6 +375,9 @@ export function UserDetailDrawer({
       wasOpenRef.current = false;
       cancelPendingFrames();
       clearExitTimer();
+      if (snapTimerRef.current !== null) {
+        clearDragStyles();
+      }
       isClosingRef.current = true;
       setIsClosing(true);
       setIsEntered(false);
@@ -324,7 +392,7 @@ export function UserDetailDrawer({
         }, DRAWER_EXIT_FALLBACK_MS);
       }
     }
-  }, [mounted, open, clearExitTimer, cancelPendingFrames, finishClose]);
+  }, [mounted, open, clearExitTimer, cancelPendingFrames, clearDragStyles, finishClose]);
 
   useEffect(() => {
     if (!activeUserId) return;
@@ -460,14 +528,313 @@ export function UserDetailDrawer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, suspendClose, savingProfile, isEditingProfile, onClose]);
 
+  const shouldLockScroll = open || isClosing;
   useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    if (!shouldLockScroll) return;
+
+    const html = document.documentElement;
+    const body = document.body;
+    const scrollY = window.scrollY || html.scrollTop || body.scrollTop || 0;
+    const lockBodyFixed = isMobileSheetViewport();
+
+    const prevHtmlOverflow = html.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevHtmlScrollBehavior = html.style.scrollBehavior;
+
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyLeft = body.style.left;
+    const prevBodyRight = body.style.right;
+    const prevBodyWidth = body.style.width;
+
+    html.style.overflow = "hidden";
+    html.style.overscrollBehavior = "none";
+    body.style.overscrollBehavior = "none";
+
+    // On mobile (< 768px), Sidebar is hidden so fixing <body> prevents iOS/Android
+    // rubber-banding and background touch scrolling while preserving scroll offset.
+    // On desktop, locking <html> alone keeps <aside class="sticky top-0"> visible.
+    if (lockBodyFixed) {
+      body.style.overflow = "hidden";
+      body.style.position = "fixed";
+      body.style.top = scrollY > 0 ? `-${scrollY}px` : "0";
+      body.style.left = "0";
+      body.style.right = "0";
+      body.style.width = "100%";
+    }
+
+    const lockedContainers: Array<{
+      el: HTMLElement;
+      overflowY: string;
+      overscrollBehaviorY: string;
+    }> = [];
+    const mainEl = document.querySelector("main");
+    if (mainEl instanceof HTMLElement) {
+      const computed = window.getComputedStyle(mainEl);
+      if (
+        (computed.overflowY === "auto" || computed.overflowY === "scroll") &&
+        mainEl.scrollHeight > mainEl.clientHeight
+      ) {
+        lockedContainers.push({
+          el: mainEl,
+          overflowY: mainEl.style.overflowY,
+          overscrollBehaviorY: mainEl.style.overscrollBehaviorY,
+        });
+        mainEl.style.overflowY = "hidden";
+        mainEl.style.overscrollBehaviorY = "none";
+      }
+    }
+
     return () => {
-      document.body.style.overflow = prevOverflow;
+      for (const item of lockedContainers) {
+        item.el.style.overflowY = item.overflowY;
+        item.el.style.overscrollBehaviorY = item.overscrollBehaviorY;
+      }
+
+      html.style.overflow = prevHtmlOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+
+      if (lockBodyFixed) {
+        html.style.scrollBehavior = "auto";
+        body.style.overflow = prevBodyOverflow;
+        body.style.position = prevBodyPosition;
+        body.style.top = prevBodyTop;
+        body.style.left = prevBodyLeft;
+        body.style.right = prevBodyRight;
+        body.style.width = prevBodyWidth;
+        window.scrollTo(0, scrollY);
+        html.style.scrollBehavior = prevHtmlScrollBehavior;
+      }
     };
-  }, [open]);
+  }, [shouldLockScroll]);
+
+  const swipeStateRef = useRef({
+    open,
+    suspendClose,
+    savingProfile,
+    onClose,
+  });
+  swipeStateRef.current = {
+    open,
+    suspendClose,
+    savingProfile,
+    onClose,
+  };
+
+  const hasDrawerDom = mounted && Boolean(displayUser);
+  useEffect(() => {
+    if (!hasDrawerDom) return;
+    const panel = panelRef.current;
+    const handleEl = dragHandleRef.current;
+    const headerEl = dragHeaderRef.current;
+    const bodyEl = scrollBodyRef.current;
+    if (!panel) return;
+
+    const recordSample = (gesture: ActiveDragGesture, y: number, t: number) => {
+      gesture.samples.push({ y, t });
+      const cutoff = t - 140;
+      while (gesture.samples.length > 2 && gesture.samples[0].t < cutoff) {
+        gesture.samples.shift();
+      }
+    };
+
+    const canStartDrag = () => {
+      const s = swipeStateRef.current;
+      return (
+        s.open &&
+        !isClosingRef.current &&
+        !s.suspendClose &&
+        !s.savingProfile &&
+        isMobileSheetViewport()
+      );
+    };
+
+    const startGesture = (e: TouchEvent, source: "header" | "body") => {
+      if (!canStartDrag() || e.touches.length !== 1) return;
+      if (isInteractiveDragTarget(e.target)) return;
+      if (source === "body" && bodyEl && bodyEl.scrollTop > 0) return;
+
+      clearSnapTimer();
+      const touch = e.touches[0];
+      const now = e.timeStamp || performance.now();
+      dragGestureRef.current = {
+        active: true,
+        source,
+        mode: "pending",
+        startX: touch.clientX,
+        startY: touch.clientY,
+        deltaY: 0,
+        samples: [{ y: touch.clientY, t: now }],
+      };
+    };
+
+    const snapBack = () => {
+      dragGestureRef.current = null;
+      if (prefersReducedMotion()) {
+        clearDragStyles();
+        return;
+      }
+      const backdrop = backdropRef.current;
+      if (backdrop) {
+        backdrop.style.transition =
+          "opacity 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+        backdrop.style.opacity = "";
+      }
+      panel.style.transition = "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+      panel.style.transform = "translateY(0px)";
+      clearSnapTimer();
+      snapTimerRef.current = window.setTimeout(() => {
+        snapTimerRef.current = null;
+        if (!isClosingRef.current) {
+          clearDragStyles();
+        }
+      }, SNAP_BACK_CLEANUP_MS);
+    };
+
+    const onHandleTouchStart = (e: TouchEvent) => startGesture(e, "header");
+    const onHeaderTouchStart = (e: TouchEvent) => startGesture(e, "header");
+    const onBodyTouchStart = (e: TouchEvent) => startGesture(e, "body");
+
+    const onTouchMove = (e: TouchEvent) => {
+      const gesture = dragGestureRef.current;
+      if (!gesture || !gesture.active) return;
+
+      if (e.touches.length !== 1) {
+        gesture.active = false;
+        if (gesture.mode === "drag" && gesture.deltaY > 0) {
+          snapBack();
+        } else {
+          dragGestureRef.current = null;
+        }
+        return;
+      }
+
+      if (gesture.mode === "scroll") return;
+
+      const touch = e.touches[0];
+      const rawDeltaX = touch.clientX - gesture.startX;
+      const rawDeltaY = touch.clientY - gesture.startY;
+      const now = e.timeStamp || performance.now();
+
+      if (gesture.mode === "pending") {
+        if (
+          Math.abs(rawDeltaX) < DRAG_ACTIVATION_SLOP_PX &&
+          Math.abs(rawDeltaY) < DRAG_ACTIVATION_SLOP_PX
+        ) {
+          return;
+        }
+
+        if (Math.abs(rawDeltaX) > Math.abs(rawDeltaY)) {
+          gesture.mode = "scroll";
+          return;
+        }
+
+        if (gesture.source === "body") {
+          if (rawDeltaY < 0 || (bodyEl && bodyEl.scrollTop > 0)) {
+            gesture.mode = "scroll";
+            return;
+          }
+        } else if (rawDeltaY <= 0) {
+          if (e.cancelable) e.preventDefault();
+          return;
+        }
+
+        gesture.mode = "drag";
+      }
+
+      if (e.cancelable) e.preventDefault();
+
+      const clampedDeltaY = Math.max(0, rawDeltaY);
+      gesture.deltaY = clampedDeltaY;
+      recordSample(gesture, touch.clientY, now);
+
+      panel.style.transition = "none";
+      panel.style.transform = `translateY(${clampedDeltaY}px)`;
+
+      const backdrop = backdropRef.current;
+      if (backdrop) {
+        const progress = Math.min(1, clampedDeltaY / 320);
+        backdrop.style.transition = "none";
+        backdrop.style.opacity = String(1 - progress * 0.6);
+      }
+    };
+
+    const finishGesture = (e: TouchEvent) => {
+      const gesture = dragGestureRef.current;
+      if (!gesture || !gesture.active) return;
+      gesture.active = false;
+
+      if (gesture.mode !== "drag") {
+        dragGestureRef.current = null;
+        return;
+      }
+
+      const deltaY = gesture.deltaY;
+      const now = e.timeStamp || performance.now();
+      const samples = gesture.samples;
+      const last = samples[samples.length - 1];
+      const first = samples[0];
+      let velocity = 0;
+      if (last && first && now - last.t <= 120) {
+        const dt = last.t - first.t;
+        if (dt > 0) {
+          velocity = (last.y - first.y) / dt;
+        }
+      }
+
+      const shouldClose =
+        swipeStateRef.current.open &&
+        !isClosingRef.current &&
+        !swipeStateRef.current.suspendClose &&
+        !swipeStateRef.current.savingProfile &&
+        (deltaY >= SWIPE_CLOSE_THRESHOLD_PX ||
+          (deltaY >= SWIPE_FLICK_MIN_PX &&
+            velocity >= SWIPE_CLOSE_VELOCITY_PX_PER_MS));
+
+      if (shouldClose) {
+        dragGestureRef.current = null;
+        clearSnapTimer();
+        if (prefersReducedMotion()) {
+          clearDragStyles();
+          swipeStateRef.current.onClose();
+          return;
+        }
+        const backdrop = backdropRef.current;
+        if (backdrop) {
+          backdrop.style.transition = "";
+          backdrop.style.opacity = "";
+        }
+        panel.style.transition =
+          "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+        panel.style.transform = "translateY(100%)";
+        swipeStateRef.current.onClose();
+      } else if (deltaY > 0) {
+        snapBack();
+      } else {
+        clearDragStyles();
+      }
+    };
+
+    handleEl?.addEventListener("touchstart", onHandleTouchStart, { passive: true });
+    headerEl?.addEventListener("touchstart", onHeaderTouchStart, { passive: true });
+    bodyEl?.addEventListener("touchstart", onBodyTouchStart, { passive: true });
+    panel.addEventListener("touchmove", onTouchMove, { passive: false });
+    panel.addEventListener("touchend", finishGesture, { passive: true });
+    panel.addEventListener("touchcancel", finishGesture, { passive: true });
+
+    return () => {
+      handleEl?.removeEventListener("touchstart", onHandleTouchStart);
+      headerEl?.removeEventListener("touchstart", onHeaderTouchStart);
+      bodyEl?.removeEventListener("touchstart", onBodyTouchStart);
+      panel.removeEventListener("touchmove", onTouchMove);
+      panel.removeEventListener("touchend", finishGesture);
+      panel.removeEventListener("touchcancel", finishGesture);
+      clearSnapTimer();
+    };
+  }, [hasDrawerDom, clearDragStyles, clearSnapTimer]);
 
   if (!mounted || !displayUser) return null;
 
@@ -643,18 +1010,19 @@ export function UserDetailDrawer({
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[45] flex items-end md:items-stretch md:justify-end overflow-hidden ${
+      className={`fixed inset-0 z-[45] flex items-end md:items-stretch md:justify-end overflow-hidden overscroll-contain ${
         isClosing || !open ? "pointer-events-none" : ""
       }`}
     >
       <div
+        ref={backdropRef}
         aria-hidden="true"
         onClick={() => {
           if (!suspendClose && !savingProfile && !isClosing && open) {
             onClose();
           }
         }}
-        className={`absolute inset-0 bg-slate-900/25 backdrop-blur-sm transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+        className={`absolute inset-0 bg-slate-900/25 backdrop-blur-sm overscroll-contain touch-none transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
           isShown ? "opacity-100" : "opacity-0"
         }`}
       />
@@ -672,12 +1040,18 @@ export function UserDetailDrawer({
         }`}
       >
         {/* Mobile sheet handle */}
-        <div className="md:hidden flex justify-center pt-2.5 pb-1 shrink-0">
+        <div
+          ref={dragHandleRef}
+          className="md:hidden flex justify-center pt-2.5 pb-1 shrink-0 touch-none"
+        >
           <span className="h-1 w-10 rounded-full bg-on-surface-muted/30" aria-hidden="true" />
         </div>
 
         {/* Sticky Header */}
-        <div className="px-5 py-4 border-b border-border-subtle/80 flex items-start justify-between gap-3 shrink-0">
+        <div
+          ref={dragHeaderRef}
+          className="px-5 py-4 border-b border-border-subtle/80 flex items-start justify-between gap-3 shrink-0 touch-none md:touch-auto"
+        >
           <div className="flex items-center gap-3 min-w-0">
             <span className="w-11 h-11 rounded-full bg-primary-container border border-border-strong text-primary font-label text-label-md font-semibold flex items-center justify-center shrink-0 overflow-hidden">
               {displayUser.avatarUrl && !imgFailed ? (
@@ -766,7 +1140,10 @@ export function UserDetailDrawer({
         )}
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-5">
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 overflow-y-auto overscroll-y-contain px-5 py-4 flex flex-col gap-5"
+        >
           {/* Status & RBAC Summary Pills */}
           <div className="flex flex-wrap items-center gap-2">
             {displayUser.hasRole ? (

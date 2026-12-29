@@ -376,6 +376,14 @@ function formatStatusBadge(status: RegistrationStatus): { label: string; classNa
   }
 }
 
+function isPendingApprovalStatus(status: RegistrationStatus): boolean {
+  return status === "waitlisted" || status === "payment_pending";
+}
+
+function isCheckInEligibleStatus(status: RegistrationStatus): boolean {
+  return status === "registered" || status === "partial" || status === "attended";
+}
+
 function getInitials(name: string): string {
   return name
     .split(/\s+/)
@@ -431,6 +439,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
 
   // Modals / Drawers
   const [activeGuest, setActiveGuest] = useState<GuestRecord | null>(null);
+  const [busyGuestId, setBusyGuestId] = useState<string | null>(null);
   const [previewScreenshotUrl, setPreviewScreenshotUrl] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
 
@@ -1040,10 +1049,11 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
   };
 
   const handleApprove = async (guest: GuestRecord) => {
-    if (readOnly) return;
+    if (readOnly || busyGuestId === guest.id) return;
     const action = guest.status === "payment_pending" ? "verify_payment" : "approve_waitlist";
-    if (!guest.is_mock && getAccessToken()) {
-      try {
+    setBusyGuestId(guest.id);
+    try {
+      if (!guest.is_mock && getAccessToken()) {
         const updated = await registrationsApi.review(guest.event_id, guest.id, action);
         updateGuestLocal(guest.id, {
           status: updated.status,
@@ -1057,22 +1067,24 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
         });
         showToast("success", `${guest.student_name} approved.`);
         return;
-      } catch (err) {
-        showToast("error", err instanceof ApiError ? err.message : "Could not approve guest.");
-        return;
       }
+      updateGuestLocal(guest.id, {
+        status: "registered",
+        qr_token: guest.qr_token || `EV-${guest.id.toUpperCase()}`,
+      });
+      showToast("success", `${guest.student_name} approved.`);
+    } catch (err) {
+      showToast("error", err instanceof ApiError ? err.message : "Could not approve guest.");
+    } finally {
+      setBusyGuestId(null);
     }
-    updateGuestLocal(guest.id, {
-      status: "registered",
-      qr_token: guest.qr_token || `EV-${guest.id.toUpperCase()}`,
-    });
-    showToast("success", `${guest.student_name} approved.`);
   };
 
   const handleRejectPayment = async (guest: GuestRecord) => {
-    if (readOnly) return;
-    if (!guest.is_mock && getAccessToken()) {
-      try {
+    if (readOnly || busyGuestId === guest.id) return;
+    setBusyGuestId(guest.id);
+    try {
+      if (!guest.is_mock && getAccessToken()) {
         const updated = await registrationsApi.review(
           guest.event_id,
           guest.id,
@@ -1087,13 +1099,14 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
         });
         showToast("info", `${guest.student_name} marked as cancelled.`);
         return;
-      } catch (err) {
-        showToast("error", err instanceof ApiError ? err.message : "Action failed.");
-        return;
       }
+      updateGuestLocal(guest.id, { status: "rejected" });
+      showToast("info", `${guest.student_name} marked as cancelled.`);
+    } catch (err) {
+      showToast("error", err instanceof ApiError ? err.message : "Action failed.");
+    } finally {
+      setBusyGuestId(null);
     }
-    updateGuestLocal(guest.id, { status: "rejected" });
-    showToast("info", `${guest.student_name} marked as cancelled.`);
   };
 
   const handleMoveToWaitlist = (guest: GuestRecord) => {
@@ -1104,9 +1117,10 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
   };
 
   const handleRemoveGuest = async (guest: GuestRecord) => {
-    if (readOnly) return;
-    if (!guest.is_mock && getAccessToken()) {
-      try {
+    if (readOnly || busyGuestId === guest.id) return;
+    setBusyGuestId(guest.id);
+    try {
+      if (!guest.is_mock && getAccessToken()) {
         await registrationsApi.remove(guest.event_id, guest.id);
         emitDataSync("registrations", {
           source: "GuestsPanel",
@@ -1115,28 +1129,31 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
           registrationId: guest.id,
           deleted: true,
         });
-      } catch (err) {
-        showToast(
-          "error",
-          err instanceof ApiError ? err.message : "Could not remove guest."
-        );
-        return;
       }
+      setGuests((prev) => prev.filter((g) => g.id !== guest.id));
+      if (activeGuest?.id === guest.id) setActiveGuest(null);
+      showToast("info", `${guest.student_name} removed from list.`);
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof ApiError ? err.message : "Could not remove guest."
+      );
+    } finally {
+      setBusyGuestId(null);
     }
-    setGuests((prev) => prev.filter((g) => g.id !== guest.id));
-    if (activeGuest?.id === guest.id) setActiveGuest(null);
-    showToast("info", `${guest.student_name} removed from list.`);
   };
 
   const handleToggleCheckIn = async (
     guest: GuestRecord,
     session: "auto" | "morning" | "afternoon" = "auto"
   ) => {
-    if (!allowScan) return;
+    if (!allowScan || !isCheckInEligibleStatus(guest.status) || busyGuestId === guest.id) {
+      return;
+    }
     const nowIso = new Date().toISOString();
-
-    if (!guest.is_mock && getAccessToken()) {
-      try {
+    setBusyGuestId(guest.id);
+    try {
+      if (!guest.is_mock && getAccessToken()) {
         const res = await attendanceApi.scan(guest.event_id, {
           registration_id: guest.id,
           session,
@@ -1155,51 +1172,52 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
         });
         showToast("success", res.message || `Checked in ${guest.student_name}.`);
         return;
-      } catch (err) {
-        showToast("error", err instanceof ApiError ? err.message : "Check-in failed.");
+      }
+
+      if (guest.attendance_mode === "dual" && session !== "auto") {
+        const nextMorning =
+          session === "morning"
+            ? guest.morning_scanned_at
+              ? null
+              : nowIso
+            : guest.morning_scanned_at;
+        const nextAfternoon =
+          session === "afternoon"
+            ? guest.afternoon_scanned_at
+              ? null
+              : nowIso
+            : guest.afternoon_scanned_at;
+        const nextStatus: RegistrationStatus =
+          nextMorning && nextAfternoon
+            ? "attended"
+            : nextMorning || nextAfternoon
+              ? "partial"
+              : "registered";
+        updateGuestLocal(guest.id, {
+          morning_scanned_at: nextMorning,
+          afternoon_scanned_at: nextAfternoon,
+          status: nextStatus,
+        });
+        showToast("success", `Updated ${session} check-in for ${guest.student_name}.`);
         return;
       }
-    }
 
-    if (guest.attendance_mode === "dual" && session !== "auto") {
-      const nextMorning =
-        session === "morning"
-          ? guest.morning_scanned_at
-            ? null
-            : nowIso
-          : guest.morning_scanned_at;
-      const nextAfternoon =
-        session === "afternoon"
-          ? guest.afternoon_scanned_at
-            ? null
-            : nowIso
-          : guest.afternoon_scanned_at;
-      const nextStatus: RegistrationStatus =
-        nextMorning && nextAfternoon
-          ? "attended"
-          : nextMorning || nextAfternoon
-          ? "partial"
-          : "registered";
+      const isChecked = guest.status === "attended";
       updateGuestLocal(guest.id, {
-        morning_scanned_at: nextMorning,
-        afternoon_scanned_at: nextAfternoon,
-        status: nextStatus,
+        status: isChecked ? "registered" : "attended",
+        morning_scanned_at: isChecked ? null : nowIso,
+        afternoon_scanned_at:
+          guest.attendance_mode === "dual" ? (isChecked ? null : nowIso) : null,
       });
-      showToast("success", `Updated ${session} check-in for ${guest.student_name}.`);
-      return;
+      showToast(
+        "success",
+        isChecked ? `Reverted check-in for ${guest.student_name}.` : `Checked in ${guest.student_name}.`
+      );
+    } catch (err) {
+      showToast("error", err instanceof ApiError ? err.message : "Check-in failed.");
+    } finally {
+      setBusyGuestId(null);
     }
-
-    const isChecked = guest.status === "attended";
-    updateGuestLocal(guest.id, {
-      status: isChecked ? "registered" : "attended",
-      morning_scanned_at: isChecked ? null : nowIso,
-      afternoon_scanned_at:
-        guest.attendance_mode === "dual" ? (isChecked ? null : nowIso) : null,
-    });
-    showToast(
-      "success",
-      isChecked ? `Reverted check-in for ${guest.student_name}.` : `Checked in ${guest.student_name}.`
-    );
   };
 
   const handleSendTicket = (
@@ -1857,13 +1875,19 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                           className="py-3.5 px-4"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {guest.attendance_mode === "dual" ? (
+                          {!isCheckInEligibleStatus(guest.status) ? (
+                            <span className="whitespace-nowrap inline-flex items-center justify-center h-6 px-2.5 rounded-full text-[11px] font-label font-medium bg-slate-100/70 text-on-surface-muted border border-slate-200/60">
+                              {isPendingApprovalStatus(guest.status)
+                                ? "Awaiting approval"
+                                : "Cancelled"}
+                            </span>
+                          ) : guest.attendance_mode === "dual" ? (
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                disabled={!allowScan}
+                                disabled={!allowScan || busyGuestId === guest.id}
                                 onClick={() => handleToggleCheckIn(guest, "morning")}
-                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
+                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default disabled:opacity-60 ${
                                   guest.morning_scanned_at
                                     ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                     : "glass-input border-slate-200/80 text-on-surface-muted hover:text-primary hover:border-blue-200/70"
@@ -1874,9 +1898,9 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                               </button>
                               <button
                                 type="button"
-                                disabled={!allowScan}
+                                disabled={!allowScan || busyGuestId === guest.id}
                                 onClick={() => handleToggleCheckIn(guest, "afternoon")}
-                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
+                                className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default disabled:opacity-60 ${
                                   guest.afternoon_scanned_at
                                     ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                     : "glass-input border-slate-200/80 text-on-surface-muted hover:text-primary hover:border-blue-200/70"
@@ -1889,9 +1913,9 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                           ) : (
                             <button
                               type="button"
-                              disabled={!allowScan}
+                              disabled={!allowScan || busyGuestId === guest.id}
                               onClick={() => handleToggleCheckIn(guest, "auto")}
-                              className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default ${
+                              className={`whitespace-nowrap inline-flex items-center justify-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-label font-medium border transition-all duration-300 disabled:cursor-default disabled:opacity-60 ${
                                 guest.status === "attended"
                                   ? "bg-emerald-50/90 text-emerald-700 border-emerald-200/70 hover:bg-emerald-100/80"
                                   : "glass-input border-slate-200/80 text-on-surface-secondary hover:text-primary hover:border-blue-200/70"
@@ -1916,23 +1940,38 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="inline-flex items-center justify-end gap-1">
-                            {(guest.status === "waitlisted" ||
-                              guest.status === "payment_pending") && (
-                              <button
-                                type="button"
-                                title="Approve"
-                                onClick={() => handleApprove(guest)}
-                                className="p-1.5 rounded-md glass-input text-status-live hover:border-status-live/50"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                              </button>
+                            {isPendingApprovalStatus(guest.status) && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyGuestId === guest.id}
+                                  title="Approve"
+                                  aria-label={`Approve ${guest.student_name}`}
+                                  onClick={() => handleApprove(guest)}
+                                  className="p-1.5 rounded-md glass-input text-status-live hover:border-status-live/50 disabled:opacity-50"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyGuestId === guest.id}
+                                  title="Reject / Cancel"
+                                  aria-label={`Reject ${guest.student_name}`}
+                                  onClick={() => handleRejectPayment(guest)}
+                                  className="p-1.5 rounded-md glass-input text-status-danger hover:border-status-danger/50 disabled:opacity-50"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                </button>
+                              </>
                             )}
                             {guest.status === "registered" && (
                               <button
                                 type="button"
+                                disabled={busyGuestId === guest.id}
                                 title="Move to Waitlist"
+                                aria-label={`Move ${guest.student_name} to waitlist`}
                                 onClick={() => handleMoveToWaitlist(guest)}
-                                className="p-1.5 rounded-md glass-input text-status-warning hover:border-status-warning/50"
+                                className="p-1.5 rounded-md glass-input text-status-warning hover:border-status-warning/50 disabled:opacity-50"
                               >
                                 <Clock className="w-3.5 h-3.5" />
                               </button>
@@ -1940,6 +1979,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             <button
                               type="button"
                               title="Ticket available in My Tickets"
+                              aria-label={`Ticket info for ${guest.student_name}`}
                               onClick={() => handleSendTicket(guest, "ticket")}
                               className="p-1.5 rounded-md glass-input text-primary hover:border-primary/50"
                             >
@@ -1947,9 +1987,11 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             </button>
                             <button
                               type="button"
+                              disabled={busyGuestId === guest.id}
                               title="Remove"
+                              aria-label={`Remove ${guest.student_name}`}
                               onClick={() => handleRemoveGuest(guest)}
-                              className="p-1.5 rounded-md glass-input text-status-danger hover:border-status-danger/50"
+                              className="p-1.5 rounded-md glass-input text-status-danger hover:border-status-danger/50 disabled:opacity-50"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -2035,50 +2077,118 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {guest.attendance_mode === "dual" ? (
-                        <>
+                      {isPendingApprovalStatus(guest.status) ? (
+                        !readOnly ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busyGuestId === guest.id}
+                              onClick={() => handleApprove(guest)}
+                              aria-label={`Approve ${guest.student_name}`}
+                              className="btn-glass-success min-h-[34px] px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
+                            >
+                              <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>Approve</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyGuestId === guest.id}
+                              onClick={() => handleRejectPayment(guest)}
+                              aria-label={`Reject ${guest.student_name}`}
+                              title="Reject / Cancel"
+                              className="btn-glass-danger min-h-[34px] px-2 rounded-xl inline-flex items-center justify-center disabled:opacity-60"
+                            >
+                              <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyGuestId === guest.id}
+                              onClick={() => handleRemoveGuest(guest)}
+                              aria-label={`Remove ${guest.student_name}`}
+                              title="Remove"
+                              className="min-h-[34px] px-2 rounded-xl glass-input text-status-danger inline-flex items-center justify-center disabled:opacity-60"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-[11px] font-medium text-on-surface-muted whitespace-nowrap">
+                            Awaiting approval
+                          </span>
+                        )
+                      ) : guest.status === "rejected" ? (
+                        !readOnly ? (
                           <button
                             type="button"
-                            disabled={!allowScan}
-                            onClick={() => handleToggleCheckIn(guest, "morning")}
-                            className={`min-h-[36px] px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
-                              guest.morning_scanned_at
-                                ? "btn-glass-primary"
-                                : "btn-glass-secondary"
-                            }`}
+                            disabled={busyGuestId === guest.id}
+                            onClick={() => handleRemoveGuest(guest)}
+                            aria-label={`Remove ${guest.student_name}`}
+                            title="Remove"
+                            className="min-h-[34px] px-2 rounded-xl glass-input text-status-danger inline-flex items-center justify-center disabled:opacity-60"
                           >
-                            {guest.morning_scanned_at ? "AM ✓" : "AM"}
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           </button>
-                          <button
-                            type="button"
-                            disabled={!allowScan}
-                            onClick={() => handleToggleCheckIn(guest, "afternoon")}
-                            className={`min-h-[36px] px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
-                              guest.afternoon_scanned_at
-                                ? "btn-glass-primary"
-                                : "btn-glass-secondary"
-                            }`}
-                          >
-                            {guest.afternoon_scanned_at ? "PM ✓" : "PM"}
-                          </button>
-                        </>
+                        ) : null
                       ) : (
-                        <button
-                          type="button"
-                          disabled={!allowScan}
-                          onClick={() => handleToggleCheckIn(guest, "auto")}
-                          className={`min-h-[36px] px-3.5 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
-                            guest.status === "attended"
-                              ? "btn-glass-primary"
-                              : "btn-glass-tint"
-                          }`}
-                        >
-                          {guest.status === "attended"
-                            ? "Checked In ✓"
-                            : !allowScan
-                              ? "Pending"
-                              : "Mark In"}
-                        </button>
+                        <>
+                          {guest.attendance_mode === "dual" ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={!allowScan || busyGuestId === guest.id}
+                                onClick={() => handleToggleCheckIn(guest, "morning")}
+                                className={`min-h-[34px] px-2.5 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
+                                  guest.morning_scanned_at
+                                    ? "btn-glass-primary"
+                                    : "btn-glass-secondary"
+                                }`}
+                              >
+                                {guest.morning_scanned_at ? "AM ✓" : "AM"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!allowScan || busyGuestId === guest.id}
+                                onClick={() => handleToggleCheckIn(guest, "afternoon")}
+                                className={`min-h-[34px] px-2.5 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
+                                  guest.afternoon_scanned_at
+                                    ? "btn-glass-primary"
+                                    : "btn-glass-secondary"
+                                }`}
+                              >
+                                {guest.afternoon_scanned_at ? "PM ✓" : "PM"}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!allowScan || busyGuestId === guest.id}
+                              onClick={() => handleToggleCheckIn(guest, "auto")}
+                              className={`min-h-[34px] px-3 rounded-xl text-[11.5px] font-semibold whitespace-nowrap ${
+                                guest.status === "attended"
+                                  ? "btn-glass-primary"
+                                  : "btn-glass-tint"
+                              }`}
+                            >
+                              {guest.status === "attended"
+                                ? "Checked In ✓"
+                                : !allowScan
+                                  ? "Pending"
+                                  : "Mark In"}
+                            </button>
+                          )}
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              disabled={busyGuestId === guest.id}
+                              onClick={() => handleRemoveGuest(guest)}
+                              aria-label={`Remove ${guest.student_name}`}
+                              title="Remove"
+                              className="min-h-[34px] px-2 rounded-xl glass-input text-status-danger inline-flex items-center justify-center disabled:opacity-60"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -2104,200 +2214,319 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
       {/* Guest Detail Bottom Sheet (mobile) / Slide-Over Drawer (desktop) */}
       {mounted &&
         activeGuest &&
-        createPortal(
-          <div
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setActiveGuest(null);
-            }}
-            className="fixed inset-0 z-[100] flex items-end md:items-stretch justify-center md:justify-end bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm animate-backdrop-fade"
-          >
-            <aside
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Details for ${activeGuest.student_name}`}
-              className="w-full md:max-w-md max-h-[88dvh] md:max-h-none md:h-full overflow-y-auto bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-none border-t border-white md:border-t-0 md:border-l md:border-white/50 p-5 pb-8 md:p-6 flex flex-col gap-4 md:gap-5 shadow-2xl animate-fade-in-up"
+        (() => {
+          const activeBadge = formatStatusBadge(activeGuest.status);
+          const isPending = isPendingApprovalStatus(activeGuest.status);
+          const isEligible = isCheckInEligibleStatus(activeGuest.status);
+          const isBusy = busyGuestId === activeGuest.id;
+          const morningCheckedIn = Boolean(activeGuest.morning_scanned_at);
+          const afternoonCheckedIn = Boolean(activeGuest.afternoon_scanned_at);
+
+          return createPortal(
+            <div
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setActiveGuest(null);
+              }}
+              className="fixed inset-0 z-[100] flex items-end md:items-stretch justify-center md:justify-end bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm overscroll-contain animate-backdrop-fade"
             >
-              <div className="md:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto -mt-1 mb-0.5 shrink-0" aria-hidden="true" />
-              <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 md:border-white/40 pb-4">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-11 h-11 rounded-full bg-primary-container border border-white/50 text-primary font-headline font-bold flex items-center justify-center shrink-0">
-                    {getInitials(activeGuest.student_name)}
-                  </span>
-                  <div className="min-w-0">
-                    <h2 className="font-headline text-headline-md text-on-surface truncate">
-                      {activeGuest.student_name}
-                    </h2>
-                    <p className="font-body text-body-sm text-on-surface-secondary truncate">
-                      {activeGuest.academic_label}
-                    </p>
+              <aside
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Details for ${activeGuest.student_name}`}
+                className="w-full md:max-w-md max-h-[88dvh] md:max-h-none md:h-full overflow-hidden bg-white/95 md:glass-modal backdrop-blur-2xl rounded-t-[28px] md:rounded-none border-t border-white md:border-t-0 md:border-l md:border-white/50 flex flex-col shadow-2xl animate-fade-in-up"
+              >
+                {/* Sticky Header */}
+                <div className="shrink-0 px-5 pt-3 pb-3.5 md:px-6 md:pt-5 md:pb-4 border-b border-slate-200/70 md:border-white/40 flex flex-col gap-2.5">
+                  <div
+                    className="md:hidden w-10 h-1 rounded-full bg-slate-300 mx-auto"
+                    aria-hidden="true"
+                  />
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-11 h-11 rounded-full bg-primary-container border border-white/50 text-primary font-headline font-bold flex items-center justify-center shrink-0">
+                        {getInitials(activeGuest.student_name)}
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="font-headline text-headline-md text-on-surface truncate">
+                          {activeGuest.student_name}
+                        </h2>
+                        <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                          <p className="font-body text-body-sm text-on-surface-secondary truncate">
+                            {activeGuest.academic_label}
+                          </p>
+                          <span
+                            className={`whitespace-nowrap inline-flex items-center justify-center px-2 py-0.5 rounded-full border text-[10.5px] font-label font-semibold ${activeBadge.className}`}
+                          >
+                            {activeBadge.label}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveGuest(null)}
+                      aria-label="Close drawer"
+                      className="p-1.5 rounded-full glass-input text-on-surface-secondary hover:text-on-surface shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveGuest(null)}
-                  aria-label="Close drawer"
-                  className="p-1.5 rounded-full glass-input text-on-surface-secondary hover:text-on-surface"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
 
-              {/* Contact & Registration Info */}
-              <div className="glass-subtle rounded-lg p-4 flex flex-col gap-2.5 text-body-sm">
-                <div className="flex items-center gap-2 text-on-surface">
-                  <Mail className="w-4 h-4 text-primary shrink-0" />
-                  <span className="truncate">{activeGuest.student_email}</span>
-                </div>
-                <div className="flex items-center gap-2 text-on-surface">
-                  <Phone className="w-4 h-4 text-primary shrink-0" />
-                  <span>{activeGuest.student_phone || "No phone provided"}</span>
-                </div>
-                {activeGuest.student_roll_number && (
-                  <div className="flex items-center justify-between pt-1 border-t border-white/35">
-                    <span className="text-on-surface-secondary">Roll Number</span>
-                    <span className="font-mono text-mono-sm text-on-surface">
-                      {activeGuest.student_roll_number}
-                    </span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between pt-1 border-t border-white/35">
-                  <span className="text-on-surface-secondary">Event</span>
-                  <span className="font-label text-label-sm text-on-surface text-right">
-                    {activeGuest.event_title}
-                  </span>
-                </div>
-              </div>
-
-              {/* QR Ticket Preview */}
-              <div className="glass-panel rounded-lg p-4 flex flex-col items-center gap-3">
-                <div className="w-full flex items-center justify-between">
-                  <span className="font-label text-label-md text-on-surface">QR Ticket Preview</span>
-                  <span className="font-mono text-[11px] text-on-surface-muted">
-                    {activeGuest.qr_token || "Pending confirmation"}
-                  </span>
-                </div>
-                {activeGuest.qr_token ? (
-                  <div className="p-3 rounded-lg bg-white border border-border-subtle shadow-sm">
-                    <QRCodeSVG value={activeGuest.qr_token} size={136} level="M" />
-                  </div>
-                ) : (
-                  <div className="py-6 text-center font-body text-body-sm text-on-surface-muted">
-                    QR code is generated once payment or waitlist is approved.
-                  </div>
-                )}
-              </div>
-
-              {/* UPI Payment Proof */}
-              {activeGuest.amount > 0 && (
-                <div className="glass-panel rounded-lg p-4 flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-label text-label-md text-on-surface">
-                      UPI Payment Proof
-                    </span>
-                    <span className="font-mono text-mono-sm font-semibold text-on-surface">
-                      ₹{activeGuest.amount}
-                    </span>
-                  </div>
-                  {activeGuest.utr_number && (
-                    <div className="flex items-center justify-between text-body-sm">
-                      <span className="text-on-surface-secondary">UTR</span>
-                      <span className="font-mono text-mono-sm text-on-surface">
-                        {activeGuest.utr_number}
+                {/* Scrollable Body */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 py-4 md:px-6 md:py-5 flex flex-col gap-4">
+                  {/* Contact & Registration Info */}
+                  <div className="glass-subtle rounded-lg p-4 flex flex-col gap-2.5 text-body-sm">
+                    <div className="flex items-center gap-2 text-on-surface">
+                      <Mail className="w-4 h-4 text-primary shrink-0" />
+                      <span className="truncate">{activeGuest.student_email}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-on-surface">
+                      <Phone className="w-4 h-4 text-primary shrink-0" />
+                      <span>{activeGuest.student_phone || "No phone provided"}</span>
+                    </div>
+                    {activeGuest.student_roll_number && (
+                      <div className="flex items-center justify-between pt-1 border-t border-white/35">
+                        <span className="text-on-surface-secondary">Roll Number</span>
+                        <span className="font-mono text-mono-sm text-on-surface">
+                          {activeGuest.student_roll_number}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between pt-1 border-t border-white/35">
+                      <span className="text-on-surface-secondary">Event</span>
+                      <span className="font-label text-label-sm text-on-surface text-right">
+                        {activeGuest.event_title}
                       </span>
                     </div>
-                  )}
-                  {activeGuest.payment_screenshot_url && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewScreenshotUrl(activeGuest.payment_screenshot_url)}
-                      className="btn-glass-tint w-full min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      Open Payment Screenshot
-                    </button>
-                  )}
-                  {!readOnly && activeGuest.status === "payment_pending" && (
-                    <div className="grid grid-cols-2 gap-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleApprove(activeGuest)}
-                        className="btn-glass-success min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold"
-                      >
-                        Approve Payment
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRejectPayment(activeGuest)}
-                        className="btn-glass-danger-solid min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold"
-                      >
-                        Reject
-                      </button>
+                  </div>
+
+                  {/* QR Ticket Preview */}
+                  <div className="glass-panel rounded-lg p-4 flex flex-col items-center gap-3">
+                    <div className="w-full flex items-center justify-between">
+                      <span className="font-label text-label-md text-on-surface">
+                        QR Ticket Preview
+                      </span>
+                      <span className="font-mono text-[11px] text-on-surface-muted">
+                        {activeGuest.qr_token || "Pending confirmation"}
+                      </span>
+                    </div>
+                    {activeGuest.qr_token ? (
+                      <div className="p-3 rounded-lg bg-white border border-border-subtle shadow-sm">
+                        <QRCodeSVG value={activeGuest.qr_token} size={136} level="M" />
+                      </div>
+                    ) : (
+                      <div className="py-6 text-center font-body text-body-sm text-on-surface-muted">
+                        QR code is generated once payment or waitlist is approved.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* UPI Payment Proof */}
+                  {activeGuest.amount > 0 && (
+                    <div className="glass-panel rounded-lg p-4 flex flex-col gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="font-label text-label-md text-on-surface">
+                          UPI Payment Proof
+                        </span>
+                        <span className="font-mono text-mono-sm font-semibold text-on-surface">
+                          ₹{activeGuest.amount}
+                        </span>
+                      </div>
+                      {activeGuest.utr_number && (
+                        <div className="flex items-center justify-between text-body-sm">
+                          <span className="text-on-surface-secondary">UTR</span>
+                          <span className="font-mono text-mono-sm text-on-surface">
+                            {activeGuest.utr_number}
+                          </span>
+                        </div>
+                      )}
+                      {activeGuest.payment_screenshot_url && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewScreenshotUrl(activeGuest.payment_screenshot_url)
+                          }
+                          className="btn-glass-tint w-full min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Open Payment Screenshot
+                        </button>
+                      )}
                     </div>
                   )}
-                </div>
-              )}
 
-              {/* Check-in Timestamps */}
-              <div className="glass-panel rounded-lg p-4 flex flex-col gap-2.5 text-body-sm">
-                <span className="font-label text-label-md text-on-surface">
-                  Check-In Timestamps
-                </span>
-                <div className="flex items-center justify-between">
-                  <span className="text-on-surface-secondary">
-                    {activeGuest.attendance_mode === "dual" ? "Morning Session" : "Check-In"}
-                  </span>
-                  <span className="font-mono text-mono-sm text-on-surface">
-                    {formatTime(activeGuest.morning_scanned_at)}
-                  </span>
-                </div>
-                {activeGuest.attendance_mode === "dual" && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-on-surface-secondary">Afternoon Session</span>
-                    <span className="font-mono text-mono-sm text-on-surface">
-                      {formatTime(activeGuest.afternoon_scanned_at)}
+                  {/* Check-in Timestamps */}
+                  <div className="glass-panel rounded-lg p-4 flex flex-col gap-2.5 text-body-sm">
+                    <span className="font-label text-label-md text-on-surface">
+                      Check-In Timestamps
                     </span>
+                    <div className="flex items-center justify-between">
+                      <span className="text-on-surface-secondary">
+                        {activeGuest.attendance_mode === "dual"
+                          ? "Morning Session"
+                          : "Check-In"}
+                      </span>
+                      <span className="font-mono text-mono-sm text-on-surface">
+                        {formatTime(activeGuest.morning_scanned_at)}
+                      </span>
+                    </div>
+                    {activeGuest.attendance_mode === "dual" && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-on-surface-secondary">Afternoon Session</span>
+                        <span className="font-mono text-mono-sm text-on-surface">
+                          {formatTime(activeGuest.afternoon_scanned_at)}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                </div>
 
-              {/* Drawer Actions */}
-              {(allowScan || !readOnly) && (
-              <div className="mt-auto pt-3 border-t border-white/40 flex flex-col gap-2.5">
-                {allowScan && (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleCheckIn(activeGuest, "auto")}
-                    className="btn-glass-primary w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold"
-                  >
-                    {activeGuest.status === "attended" ? "Revert Check-In" : "Check In Now"}
-                  </button>
-                )}
-                {!readOnly && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSendTicket(activeGuest, "ticket")}
-                      className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      My Tickets Info
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSendTicket(activeGuest, "certificate")}
-                      className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Award className="w-3.5 h-3.5" />
-                      Cert Info
-                    </button>
+                {/* Sticky Footer Actions */}
+                {(allowScan || !readOnly) && (
+                  <div className="shrink-0 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6 md:py-4 border-t border-slate-200/70 md:border-white/40 bg-white/95 md:bg-transparent flex flex-col gap-2.5">
+                    {isPending ? (
+                      !readOnly ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleApprove(activeGuest)}
+                            className="btn-glass-success w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                          >
+                            <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>
+                              {activeGuest.status === "payment_pending"
+                                ? "Approve Payment"
+                                : "Approve Guest"}
+                            </span>
+                          </button>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRejectPayment(activeGuest)}
+                              className="btn-glass-danger min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                            >
+                              <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>Reject</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRemoveGuest(activeGuest)}
+                              className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold text-status-danger inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-center font-body text-body-sm text-on-surface-muted py-1">
+                          Registration must be approved before check-in.
+                        </p>
+                      )
+                    ) : activeGuest.status === "rejected" ? (
+                      !readOnly ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRemoveGuest(activeGuest)}
+                          className="btn-glass-danger w-full min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Delete Registration</span>
+                        </button>
+                      ) : (
+                        <p className="text-center font-body text-body-sm text-on-surface-muted py-1">
+                          This registration was cancelled.
+                        </p>
+                      )
+                    ) : isEligible ? (
+                      <>
+                        {allowScan &&
+                          (activeGuest.attendance_mode === "dual" ? (
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <button
+                                type="button"
+                                aria-pressed={morningCheckedIn}
+                                disabled={isBusy}
+                                onClick={() => handleToggleCheckIn(activeGuest, "morning")}
+                                className={`min-h-[44px] md:min-h-[40px] px-3 py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 ${
+                                  morningCheckedIn ? "btn-glass-success" : "btn-glass-tint"
+                                }`}
+                              >
+                                {morningCheckedIn && (
+                                  <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                )}
+                                <span>Morning (AM)</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={afternoonCheckedIn}
+                                disabled={isBusy}
+                                onClick={() => handleToggleCheckIn(activeGuest, "afternoon")}
+                                className={`min-h-[44px] md:min-h-[40px] px-3 py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 ${
+                                  afternoonCheckedIn ? "btn-glass-success" : "btn-glass-tint"
+                                }`}
+                              >
+                                {afternoonCheckedIn && (
+                                  <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                )}
+                                <span>Afternoon (PM)</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggleCheckIn(activeGuest, "auto")}
+                              className="btn-glass-primary w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold disabled:opacity-60"
+                            >
+                              {activeGuest.status === "attended"
+                                ? "Revert Check-In"
+                                : "Check In Now"}
+                            </button>
+                          ))}
+                        {!readOnly && (
+                          <div className="grid grid-cols-3 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleSendTicket(activeGuest, "ticket")}
+                              className="btn-glass-secondary min-h-[38px] px-2 py-2 rounded-xl md:rounded-md font-label text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                            >
+                              <Send className="w-3.5 h-3.5 shrink-0" />
+                              <span>Tickets</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSendTicket(activeGuest, "certificate")}
+                              className="btn-glass-secondary min-h-[38px] px-2 py-2 rounded-xl md:rounded-md font-label text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                            >
+                              <Award className="w-3.5 h-3.5 shrink-0" />
+                              <span>Cert Info</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRemoveGuest(activeGuest)}
+                              className="btn-glass-danger min-h-[38px] px-2 py-2 rounded-xl md:rounded-md font-label text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-60"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    ) : null}
                   </div>
                 )}
-              </div>
-              )}
-            </aside>
-          </div>,
-          document.body
-        )}
+              </aside>
+            </div>,
+            document.body
+          );
+        })()}
 
       {/* Payment Screenshot Lightbox Modal */}
       {mounted &&
