@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Bug,
   Download,
+  Loader2,
   RefreshCw,
   ScrollText,
   Search,
@@ -171,7 +172,9 @@ export function AuditLogsPanel() {
   const [exportError, setExportError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -183,6 +186,7 @@ export function AuditLogsPanel() {
 
   const loadLogs = useCallback(async () => {
     if (!getAccessToken() || !hasAccess) return;
+    const reqSeq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -193,6 +197,7 @@ export function AuditLogsPanel() {
         search: debouncedSearch || undefined,
         timeRange: timeRangeFilter || undefined,
       });
+      if (reqSeq !== reqSeqRef.current) return;
       setLogs(res.items);
       setTotal(res.total);
       if (res.available_actions?.length) {
@@ -200,14 +205,19 @@ export function AuditLogsPanel() {
           Array.from(new Set([...FALLBACK_AUDIT_ACTIONS, ...res.available_actions])).sort()
         );
       }
+      setHasLoaded(true);
     } catch (err) {
+      if (reqSeq !== reqSeqRef.current) return;
       setError(
         err instanceof ApiError
           ? err.message
           : "Could not load audit logs. Verify the Django API is running."
       );
+      setHasLoaded(true);
     } finally {
-      setLoading(false);
+      if (reqSeq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [hasAccess, page, pageSize, actionFilter, debouncedSearch, timeRangeFilter]);
 
@@ -306,6 +316,7 @@ export function AuditLogsPanel() {
   }
 
   const hasFilters = Boolean(searchInput || actionFilter || timeRangeFilter);
+  const isRefetching = loading && hasLoaded;
 
   return (
     <div className="flex flex-col gap-5 md:gap-6">
@@ -513,12 +524,24 @@ export function AuditLogsPanel() {
               Activity Trail
             </h2>
           </div>
-          <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
-            {total} {total === 1 ? "entry" : "entries"}
-          </span>
+          <div className="inline-flex items-center gap-2.5">
+            {isRefetching && (
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 font-label text-label-sm text-primary"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                <span>Loading…</span>
+              </span>
+            )}
+            <span className="font-body text-body-sm text-on-surface-muted tabular-nums">
+              {total} {total === 1 ? "entry" : "entries"}
+            </span>
+          </div>
         </div>
 
-        {loading && logs.length === 0 ? (
+        {!hasLoaded || (loading && logs.length === 0) ? (
           <AuditLogsTableSkeleton />
         ) : logs.length === 0 ? (
           <div className="p-10 text-center flex flex-col items-center gap-2">
@@ -532,7 +555,11 @@ export function AuditLogsPanel() {
         ) : (
           <>
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto [scrollbar-gutter:stable]">
+            <div
+              className={`hidden md:block overflow-x-auto [scrollbar-gutter:stable] transition-opacity ${
+                isRefetching ? "opacity-60" : ""
+              }`}
+            >
               <table className="w-full min-w-[920px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
@@ -603,7 +630,11 @@ export function AuditLogsPanel() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="md:hidden divide-y divide-border-footer">
+            <div
+              className={`md:hidden divide-y divide-border-footer transition-opacity ${
+                isRefetching ? "opacity-60" : ""
+              }`}
+            >
               {logs.map((entry) => {
                 const details = formatMetadataEntries(entry.metadata);
                 return (
@@ -650,6 +681,7 @@ export function AuditLogsPanel() {
           page={page}
           pageSize={pageSize}
           totalItems={total}
+          loading={isRefetching}
           onPageChange={(nextPage) => setPage(nextPage)}
           onPageSizeChange={(nextSize) => {
             setPageSize(nextSize);

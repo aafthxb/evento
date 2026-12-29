@@ -405,6 +405,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
   const isEventScoped = Boolean(event);
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMoreEvents, setLoadingMoreEvents] = useState(false);
   const [usingFallback, setUsingFallback] = useState(false);
   const [toast, setToast] = useState<{ kind: "success" | "info" | "error"; text: string } | null>(
     null
@@ -605,6 +606,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
       const seq = ++loadGuestsSeqRef.current;
       const silent = Boolean(options?.silent);
       if (!silent) setLoading(true);
+      setLoadingMoreEvents(false);
       const token = getAccessToken();
 
       if (event) {
@@ -725,82 +727,120 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
           eventMeta.some((e) => e.id === prev) ? prev : eventMeta[0].id
         );
 
-        // Fetch verification queue + attendance roster for up to 8 managed events in parallel
-        const targetEvents = managed.slice(0, 8);
-        const perEventResults = await Promise.all(
-          targetEvents.map(async (ev) => {
-            const [queueRes, rosterRes] = await Promise.all([
-              registrationsApi.verificationQueue(ev.id).catch(() => null),
-              attendanceApi.roster(ev.id).catch(() => null),
-            ]);
+        const fetchEventGuests = async (ev: EventSummary): Promise<GuestRecord[]> => {
+          const [queueRes, rosterRes] = await Promise.all([
+            registrationsApi.verificationQueue(ev.id).catch(() => null),
+            attendanceApi.roster(ev.id).catch(() => null),
+          ]);
 
-            const resolvedMode: AttendanceMode = rosterRes?.attendance_mode || "single";
-            const rosterMap = new Map(
-              (rosterRes?.entries || []).map((entry) => [entry.registration_id, entry])
-            );
+          const resolvedMode: AttendanceMode = rosterRes?.attendance_mode || "single";
+          const rosterMap = new Map(
+            (rosterRes?.entries || []).map((entry) => [entry.registration_id, entry])
+          );
 
-            const fromQueue: GuestRecord[] = (queueRes?.registrations || []).map((reg) => {
-              const rosterEntry = rosterMap.get(reg.id);
-              const parsed = parseAcademicLabel(reg.student_academic_label);
-              return {
-                id: reg.id,
-                student_id: reg.student_id,
-                event_id: ev.id,
-                event_slug: ev.slug,
-                event_title: ev.title,
-                attendance_mode: reg.attendance_mode || resolvedMode,
-                student_name: reg.student_name,
-                student_email: reg.student_email,
-                student_phone: reg.student_phone,
-                student_roll_number: reg.student_roll_number,
-                department_name:
+          return (queueRes?.registrations || []).map((reg) => {
+            const rosterEntry = rosterMap.get(reg.id);
+            const parsed = parseAcademicLabel(reg.student_academic_label);
+            return {
+              id: reg.id,
+              student_id: reg.student_id,
+              event_id: ev.id,
+              event_slug: ev.slug,
+              event_title: ev.title,
+              attendance_mode: reg.attendance_mode || resolvedMode,
+              student_name: reg.student_name,
+              student_email: reg.student_email,
+              student_phone: reg.student_phone,
+              student_roll_number: reg.student_roll_number,
+              department_name:
                 (rosterEntry?.department_name || "").trim() ||
                 (typeof reg.student_department_name === "string"
                   ? reg.student_department_name.trim()
                   : parsed.department),
-                program_level:
-                  (rosterEntry?.program_level as ProgramLevel | null) || parsed.level,
-                year_of_study: rosterEntry?.year_of_study ?? parsed.year,
-                academic_label: reg.student_academic_label,
-                ticket_name: reg.ticket_name,
-                amount: Number(reg.amount || 0),
-                status: reg.status,
-                utr_number: reg.utr_number,
-                payment_screenshot_url: reg.payment_screenshot_url,
-                assigned_upi_label: reg.assigned_upi_label,
-                qr_token: reg.qr_token,
-                morning_scanned_at: reg.morning_scanned_at,
-                afternoon_scanned_at: reg.afternoon_scanned_at,
-                certificate_sent_at: reg.certificate_sent_at,
-                created_at: reg.created_at,
-              };
-            });
+              program_level:
+                (rosterEntry?.program_level as ProgramLevel | null) || parsed.level,
+              year_of_study: rosterEntry?.year_of_study ?? parsed.year,
+              academic_label: reg.student_academic_label,
+              ticket_name: reg.ticket_name,
+              amount: Number(reg.amount || 0),
+              status: reg.status,
+              utr_number: reg.utr_number,
+              payment_screenshot_url: reg.payment_screenshot_url,
+              assigned_upi_label: reg.assigned_upi_label,
+              qr_token: reg.qr_token,
+              morning_scanned_at: reg.morning_scanned_at,
+              afternoon_scanned_at: reg.afternoon_scanned_at,
+              certificate_sent_at: reg.certificate_sent_at,
+              created_at: reg.created_at,
+            };
+          });
+        };
 
-            return fromQueue;
-          })
-        );
-
+        // Load first event immediately so page 1 renders without waiting for all batches
+        const targetEvents = managed.slice(0, 8);
+        const firstGuests = await fetchEventGuests(targetEvents[0]);
         if (loadGuestsSeqRef.current !== seq) return;
-        const merged = perEventResults.flat();
-        if (merged.length === 0) {
+
+        let hasAnyGuest = firstGuests.length > 0;
+        if (hasAnyGuest) {
+          setGuests(firstGuests);
+          setUsingFallback(false);
+          if (!silent) setLoading(false);
+        } else if (targetEvents.length === 1) {
           setGuests(FALLBACK_GUESTS);
           setEvents(FALLBACK_EVENTS);
           setNewEventId(FALLBACK_EVENTS[0].id);
           setUsingFallback(true);
+          if (!silent) setLoading(false);
+        }
+
+        const remainingEvents = targetEvents.slice(1);
+        if (remainingEvents.length > 0) {
+          setLoadingMoreEvents(true);
+          const mergeBatch = (batch: GuestRecord[]) => {
+            if (loadGuestsSeqRef.current !== seq || batch.length === 0) return;
+            const wasEmpty = !hasAnyGuest;
+            hasAnyGuest = true;
+            setUsingFallback(false);
+            setGuests((prev) => {
+              const base = wasEmpty ? [] : prev;
+              const seen = new Set(base.map((g) => g.id));
+              const additions = batch.filter((g) => !seen.has(g.id));
+              return additions.length > 0 ? [...base, ...additions] : base;
+            });
+            if (wasEmpty && !silent) setLoading(false);
+          };
+
+          const remainingTasks = remainingEvents.map(async (ev) => {
+            const batch = await fetchEventGuests(ev);
+            mergeBatch(batch);
+            return batch;
+          });
+
+          void Promise.all(remainingTasks).finally(() => {
+            if (loadGuestsSeqRef.current !== seq) return;
+            setLoadingMoreEvents(false);
+            if (!hasAnyGuest) {
+              setGuests(FALLBACK_GUESTS);
+              setEvents(FALLBACK_EVENTS);
+              setNewEventId(FALLBACK_EVENTS[0].id);
+              setUsingFallback(true);
+              if (!silent) setLoading(false);
+            }
+          });
         } else {
-          setGuests(merged);
-          setUsingFallback(false);
+          setLoadingMoreEvents(false);
         }
       } catch {
         if (loadGuestsSeqRef.current !== seq) return;
+        setLoadingMoreEvents(false);
         if (!silent) {
           setEvents(FALLBACK_EVENTS);
           setGuests(FALLBACK_GUESTS);
           setNewEventId(FALLBACK_EVENTS[0].id);
           setUsingFallback(true);
+          setLoading(false);
         }
-      } finally {
-        if (loadGuestsSeqRef.current === seq && !silent) setLoading(false);
       }
     },
     [event]
@@ -1449,11 +1489,21 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
         } flex-col lg:flex-row lg:items-center lg:justify-between gap-4`}
       >
         <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-headline text-headline-lg text-on-surface">Guests</h1>
             {usingFallback && (
               <span className="px-2.5 py-0.5 rounded-full glass-subtle text-[11px] font-label text-primary">
                 Preview Roster
+              </span>
+            )}
+            {loadingMoreEvents && (
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full glass-subtle text-[11px] font-label text-primary"
+              >
+                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                <span>Loading more events…</span>
               </span>
             )}
           </div>

@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   Award,
+  Bug,
   CalendarCheck,
   Camera,
   CheckCircle2,
@@ -589,6 +590,13 @@ export function ProfileView() {
                 className="btn-glass-primary inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
               >
                 Sign In
+              </Link>
+              <Link
+                href="/report-bug"
+                className="btn-glass-secondary inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl md:rounded font-label text-label-lg"
+              >
+                <Bug className="w-4 h-4 text-primary" aria-hidden="true" />
+                <span>Report a Bug</span>
               </Link>
             </div>
           </section>
@@ -1240,6 +1248,27 @@ export function ProfileView() {
           )}
         </section>
 
+        {/* Mobile Support & Bug Reporting Card */}
+        <Link
+          href="/report-bug"
+          className="md:hidden glass-panel rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 active:scale-[0.99] transition-transform"
+        >
+          <span className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-full bg-[#1D4ED8]/10 border border-[#1D4ED8]/15 text-primary flex items-center justify-center shrink-0">
+              <Bug className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <span className="flex flex-col min-w-0">
+              <span className="text-[13.5px] font-semibold text-on-surface leading-tight">
+                Report a Bug
+              </span>
+              <span className="text-[11.5px] text-on-surface-muted leading-tight mt-0.5 truncate">
+                Found an issue? Let us know
+              </span>
+            </span>
+          </span>
+          <ChevronRight className="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true" />
+        </Link>
+
         {/* 4. Account & Sign Out Footer Card */}
         <section
           aria-label="Account session"
@@ -1364,6 +1393,18 @@ export function ProfileView() {
                   <ChevronRight className="w-4 h-4 text-primary" aria-hidden="true" />
                 </Link>
               )}
+
+              <Link
+                href="/report-bug"
+                onClick={() => setSettingsOpen(false)}
+                className="min-h-[48px] px-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 flex items-center justify-between gap-3 text-[14px] font-semibold text-on-surface"
+              >
+                <span className="inline-flex items-center gap-3">
+                  <Bug className="w-4 h-4 text-primary" aria-hidden="true" />
+                  <span>Report a Bug</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-on-surface-muted" aria-hidden="true" />
+              </Link>
 
               <Link
                 href="/reset-password"

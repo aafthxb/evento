@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 
 export interface PaginationBarProps {
   page: number;
@@ -9,6 +9,7 @@ export interface PaginationBarProps {
   onPageChange: (page: number) => void;
   onPageSizeChange: (pageSize: number) => void;
   pageSizeOptions?: readonly number[];
+  loading?: boolean;
   className?: string;
 }
 
@@ -38,6 +39,7 @@ export function PaginationBar({
   onPageChange,
   onPageSizeChange,
   pageSizeOptions = DEFAULT_PAGE_SIZE_OPTIONS,
+  loading = false,
   className = "",
 }: PaginationBarProps) {
   if (totalItems <= 0) {
@@ -54,8 +56,20 @@ export function PaginationBar({
     <div
       className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 py-3 border-t border-white/40 bg-white/35 backdrop-blur-sm ${className}`}
     >
-      <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
-        Showing {startItem}–{endItem} of {totalItems}
+      <span className="inline-flex items-center gap-2 text-xs text-slate-500 tabular-nums whitespace-nowrap">
+        <span>
+          Showing {startItem}–{endItem} of {totalItems}
+        </span>
+        {loading && (
+          <span
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-1.5 text-primary"
+          >
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            <span>Loading…</span>
+          </span>
+        )}
       </span>
 
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -64,8 +78,9 @@ export function PaginationBar({
           <select
             aria-label="Rows per page"
             value={pageSize}
+            disabled={loading}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="h-8 px-2.5 bg-white/65 border border-slate-200/80 rounded-lg text-xs font-medium text-slate-700 whitespace-nowrap focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            className="h-8 px-2.5 bg-white/65 border border-slate-200/80 rounded-lg text-xs font-medium text-slate-700 whitespace-nowrap focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-50 disabled:pointer-events-none"
           >
             {pageSizeOptions.map((size) => (
               <option key={size} value={size}>
@@ -79,7 +94,7 @@ export function PaginationBar({
           <button
             type="button"
             onClick={() => onPageChange(safePage - 1)}
-            disabled={safePage <= 1}
+            disabled={loading || safePage <= 1}
             aria-label="Previous page"
             className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-white/65 border border-slate-200/80 text-slate-600 hover:text-slate-900 hover:bg-white/90 transition-colors disabled:opacity-40 disabled:pointer-events-none"
           >
@@ -98,9 +113,10 @@ export function PaginationBar({
               <button
                 key={token}
                 type="button"
+                disabled={loading}
                 onClick={() => onPageChange(token)}
                 aria-current={token === safePage ? "page" : undefined}
-                className={`h-8 min-w-[32px] px-2 inline-flex items-center justify-center rounded-lg text-xs tabular-nums whitespace-nowrap transition-colors ${
+                className={`h-8 min-w-[32px] px-2 inline-flex items-center justify-center rounded-lg text-xs tabular-nums whitespace-nowrap transition-colors disabled:opacity-50 disabled:pointer-events-none ${
                   token === safePage
                     ? "bg-[#1D4ED8]/10 text-[#1D4ED8] ring-1 ring-[#1D4ED8]/25 font-semibold"
                     : "bg-white/65 border border-slate-200/80 text-slate-600 font-medium hover:text-slate-900 hover:bg-white/90"
@@ -114,7 +130,7 @@ export function PaginationBar({
           <button
             type="button"
             onClick={() => onPageChange(safePage + 1)}
-            disabled={safePage >= totalPages}
+            disabled={loading || safePage >= totalPages}
             aria-label="Next page"
             className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-white/65 border border-slate-200/80 text-slate-600 hover:text-slate-900 hover:bg-white/90 transition-colors disabled:opacity-40 disabled:pointer-events-none"
           >

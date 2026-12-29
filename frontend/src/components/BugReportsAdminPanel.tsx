@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bug,
   ExternalLink,
   Image as ImageIcon,
+  Loader2,
   RefreshCw,
   Search,
   X,
@@ -77,8 +78,10 @@ export function BugReportsAdminPanel() {
   const [categoryFilter, setCategoryFilter] = useState("");
 
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -90,6 +93,7 @@ export function BugReportsAdminPanel() {
 
   const loadReports = useCallback(async () => {
     if (!getAccessToken()) return;
+    const reqSeq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -100,16 +104,22 @@ export function BugReportsAdminPanel() {
         category: categoryFilter || undefined,
         search: debouncedSearch || undefined,
       });
+      if (reqSeq !== reqSeqRef.current) return;
       setReports(res.items);
       setTotal(res.total);
+      setHasLoaded(true);
     } catch (err) {
+      if (reqSeq !== reqSeqRef.current) return;
       setError(
         err instanceof ApiError
           ? err.message
           : "Could not load bug reports. Verify the Django API is running."
       );
+      setHasLoaded(true);
     } finally {
-      setLoading(false);
+      if (reqSeq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [page, pageSize, statusFilter, categoryFilter, debouncedSearch]);
 
@@ -135,6 +145,7 @@ export function BugReportsAdminPanel() {
   };
 
   const hasFilters = Boolean(searchInput || statusFilter || categoryFilter);
+  const isRefetching = loading && hasLoaded;
 
   return (
     <div className="flex flex-col gap-5">
@@ -227,8 +238,20 @@ export function BugReportsAdminPanel() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-on-surface-muted font-body">
-          <span>
-            Showing {reports.length} of {total} bug report{total === 1 ? "" : "s"}
+          <span className="inline-flex items-center gap-2">
+            <span>
+              Showing {reports.length} of {total} bug report{total === 1 ? "" : "s"}
+            </span>
+            {isRefetching && (
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 text-primary font-label"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                <span>Loading…</span>
+              </span>
+            )}
           </span>
           {hasFilters && (
             <button
@@ -257,7 +280,7 @@ export function BugReportsAdminPanel() {
         </div>
       )}
 
-      {loading && reports.length === 0 ? (
+      {!hasLoaded && reports.length === 0 ? (
         <AuditLogsTableSkeleton rows={6} />
       ) : reports.length === 0 ? (
         <section className="glass-panel rounded-md p-10 flex flex-col items-center text-center gap-2">
@@ -275,7 +298,7 @@ export function BugReportsAdminPanel() {
         </section>
       ) : (
         <section className="glass-panel rounded-md overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className={`overflow-x-auto transition-opacity ${isRefetching ? "opacity-60" : ""}`}>
             <table className="w-full text-left border-collapse min-w-[780px]">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-white/40 font-label text-[11px] uppercase tracking-wider text-on-surface-muted">
@@ -385,6 +408,7 @@ export function BugReportsAdminPanel() {
               page={page}
               pageSize={pageSize}
               totalItems={total}
+              loading={isRefetching}
               onPageChange={setPage}
               onPageSizeChange={(next) => {
                 setPageSize(next);
