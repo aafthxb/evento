@@ -31,6 +31,7 @@ interface ActiveDragGesture {
   startX: number;
   startY: number;
   deltaY: number;
+  panelHeight: number;
   samples: DragSample[];
 }
 
@@ -110,7 +111,8 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const snapTimerRef = useRef<number | null>(null);
-  const enterRafRef = useRef<number | null>(null);
+  const enterRaf1Ref = useRef<number | null>(null);
+  const enterRaf2Ref = useRef<number | null>(null);
   const dragRafRef = useRef<number | null>(null);
   const pendingDragYRef = useRef<number | null>(null);
   const isClosingRef = useRef(false);
@@ -133,9 +135,13 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
   isClosingRef.current = phase === "closing" || swipeClosingRef.current;
 
   const cancelEnterFrame = useCallback(() => {
-    if (enterRafRef.current !== null) {
-      window.cancelAnimationFrame(enterRafRef.current);
-      enterRafRef.current = null;
+    if (enterRaf1Ref.current !== null) {
+      window.cancelAnimationFrame(enterRaf1Ref.current);
+      enterRaf1Ref.current = null;
+    }
+    if (enterRaf2Ref.current !== null) {
+      window.cancelAnimationFrame(enterRaf2Ref.current);
+      enterRaf2Ref.current = null;
     }
   }, []);
 
@@ -234,11 +240,14 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
         return;
       }
 
-      // Flush initial offscreen transform so a single rAF reliably triggers the enter transition.
-      void panelRef.current?.offsetHeight;
-      enterRafRef.current = window.requestAnimationFrame(() => {
-        enterRafRef.current = null;
-        setPhase((cur) => (cur === "entering" ? "open" : cur));
+      // Double-rAF guarantees frame 1 paints the offscreen/opacity-0 state
+      // before frame 2 starts the synchronized GPU transition.
+      enterRaf1Ref.current = window.requestAnimationFrame(() => {
+        enterRaf1Ref.current = null;
+        enterRaf2Ref.current = window.requestAnimationFrame(() => {
+          enterRaf2Ref.current = null;
+          setPhase((cur) => (cur === "entering" ? "open" : cur));
+        });
       });
       return;
     }
@@ -315,23 +324,16 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
 
     const html = document.documentElement;
     const body = document.body;
-    const lockBodyOverflow = isMobileSheetViewport();
 
     const prevHtmlOverflow = html.style.overflow;
     const prevHtmlOverscroll = html.style.overscrollBehavior;
-    const prevBodyOverflow = body.style.overflow;
     const prevBodyOverscroll = body.style.overscrollBehavior;
 
+    // Lock viewport scrolling via <html> only so <body> never becomes an independent
+    // scroll container that detaches sticky mobile headers (MobileHeader / MobileTopBar).
     html.style.overflow = "hidden";
     html.style.overscrollBehavior = "none";
     body.style.overscrollBehavior = "none";
-
-    // On mobile (< 768px), lock body overflow without position:fixed to avoid
-    // full-document reflows and scrollTo jumps when the sheet closes.
-    // On desktop, locking <html> alone keeps <aside class="sticky top-0"> intact.
-    if (lockBodyOverflow) {
-      body.style.overflow = "hidden";
-    }
 
     const lockedContainers: Array<{
       el: HTMLElement;
@@ -364,9 +366,6 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       html.style.overflow = prevHtmlOverflow;
       html.style.overscrollBehavior = prevHtmlOverscroll;
       body.style.overscrollBehavior = prevBodyOverscroll;
-      if (lockBodyOverflow) {
-        body.style.overflow = prevBodyOverflow;
-      }
     };
   }, [shouldLockScroll]);
 
@@ -391,25 +390,40 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       }
     };
 
-    const flushDragTransform = () => {
-      dragRafRef.current = null;
-      const y = pendingDragYRef.current;
-      if (y === null) return;
-      panel.style.transition = "none";
+    const applyDragTransform = (y: number) => {
+      const height = dragGestureRef.current?.panelHeight || 320;
+      const progress = Math.min(1, y / height);
       panel.style.transform = `translate3d(0, ${y}px, 0)`;
 
       const currentBackdrop = backdropRef.current;
       if (currentBackdrop) {
-        const progress = Math.min(1, y / 320);
-        currentBackdrop.style.transition = "none";
-        currentBackdrop.style.opacity = String(1 - progress * 0.65);
+        currentBackdrop.style.opacity = String(Math.max(0, 1 - progress));
       }
+    };
+
+    const flushDragTransform = () => {
+      dragRafRef.current = null;
+      const y = pendingDragYRef.current;
+      if (y === null) return;
+      pendingDragYRef.current = null;
+      applyDragTransform(y);
     };
 
     const scheduleDragTransform = (y: number) => {
       pendingDragYRef.current = y;
       if (dragRafRef.current === null) {
         dragRafRef.current = window.requestAnimationFrame(flushDragTransform);
+      }
+    };
+
+    const flushPendingBeforeRelease = () => {
+      if (pendingDragYRef.current !== null) {
+        const finalY = pendingDragYRef.current;
+        cancelDragFrame();
+        applyDragTransform(finalY);
+        void panel.offsetHeight;
+      } else {
+        cancelDragFrame();
       }
     };
 
@@ -435,12 +449,13 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
         startX: touch.clientX,
         startY: touch.clientY,
         deltaY: 0,
+        panelHeight: Math.max(panel.getBoundingClientRect().height, 240),
         samples: [{ y: touch.clientY, t: now }],
       };
     };
 
     const snapBack = () => {
-      cancelDragFrame();
+      flushPendingBeforeRelease();
       dragGestureRef.current = null;
       if (prefersReducedMotion()) {
         clearDragStyles();
@@ -449,7 +464,7 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       const currentBackdrop = backdropRef.current;
       if (currentBackdrop) {
         currentBackdrop.style.transition =
-          "opacity 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+          "opacity 220ms cubic-bezier(0.22, 1, 0.36, 1)";
         currentBackdrop.style.opacity = "1";
       }
       panel.style.transition = "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
@@ -559,6 +574,11 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
         }
 
         gesture.mode = "drag";
+        panel.style.transition = "none";
+        const currentBackdrop = backdropRef.current;
+        if (currentBackdrop) {
+          currentBackdrop.style.transition = "none";
+        }
       }
 
       if (e.cancelable) e.preventDefault();
@@ -601,7 +621,8 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
             velocity >= SWIPE_CLOSE_VELOCITY_PX_PER_MS));
 
       if (shouldClose) {
-        cancelDragFrame();
+        flushPendingBeforeRelease();
+        const panelHeight = Math.max(gesture.panelHeight, 1);
         dragGestureRef.current = null;
         clearSnapTimer();
         if (prefersReducedMotion()) {
@@ -613,20 +634,19 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
         swipeClosingRef.current = true;
         isClosingRef.current = true;
 
-        const panelHeight = Math.max(panel.getBoundingClientRect().height, 1);
         const remainingPx = Math.max(0, panelHeight - deltaY);
         const alreadyPastPanel = deltaY >= panelHeight;
         swipeAlreadyPastPanelRef.current = alreadyPastPanel;
 
         const speed = Math.max(velocity, 0.85);
         const durationMs = alreadyPastPanel
-          ? 140
-          : Math.round(Math.min(240, Math.max(140, remainingPx / speed)));
+          ? 150
+          : Math.round(Math.min(250, Math.max(150, remainingPx / speed)));
 
-        // Fade backdrop directly from its current dragged opacity to avoid a bright flash.
+        // Transition both backdrop and sheet together from the exact thumb lift pixel.
         const currentBackdrop = backdropRef.current;
         if (currentBackdrop) {
-          currentBackdrop.style.transition = `opacity ${Math.min(durationMs, 180)}ms ease-out`;
+          currentBackdrop.style.transition = `opacity ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
           currentBackdrop.style.opacity = "0";
         }
 

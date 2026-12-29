@@ -485,11 +485,10 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
     resetAddGuestModal();
   }, [resetAddGuestModal]);
 
-  useEffect(() => {
-    if (activeGuest) {
-      setRenderedGuest(activeGuest);
-    }
-  }, [activeGuest]);
+  const openGuestDrawer = useCallback((guest: GuestRecord) => {
+    setActiveGuest(guest);
+    setRenderedGuest(guest);
+  }, []);
 
   const guestSheet = useBottomSheet<HTMLElement>({
     open: Boolean(activeGuest),
@@ -892,6 +891,9 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
           setActiveGuest((prev) =>
             prev && prev.student_id === syncEvent.userId ? null : prev
           );
+          setRenderedGuest((prev) =>
+            prev && prev.student_id === syncEvent.userId ? null : prev
+          );
         } else if (syncEvent.userId || syncEvent.userPatch?.email) {
           const up = syncEvent.userPatch;
           const targetEmail = up?.email?.trim().toLowerCase();
@@ -924,6 +926,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
           };
           setGuests((prev) => prev.map(patchGuest));
           setActiveGuest((prev) => (prev ? patchGuest(prev) : prev));
+          setRenderedGuest((prev) => (prev ? patchGuest(prev) : prev));
         }
       }
 
@@ -1067,6 +1070,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
   const updateGuestLocal = (id: string, patch: Partial<GuestRecord>) => {
     setGuests((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
     setActiveGuest((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
+    setRenderedGuest((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
   };
 
   const handleApprove = async (guest: GuestRecord) => {
@@ -1813,12 +1817,12 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                       <tr
                         key={guest.id}
                         tabIndex={0}
-                        onClick={() => setActiveGuest(guest)}
+                        onClick={() => openGuestDrawer(guest)}
                         onKeyDown={(e) => {
                           if (e.target !== e.currentTarget) return;
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            setActiveGuest(guest);
+                            openGuestDrawer(guest);
                           }
                         }}
                         className="cursor-pointer hover:bg-surface/65 focus-visible:outline-none focus-visible:bg-surface/75 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 transition-all duration-300 ease-out"
@@ -2041,12 +2045,12 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                 <article
                   key={guest.id}
                   tabIndex={0}
-                  onClick={() => setActiveGuest(guest)}
+                  onClick={() => openGuestDrawer(guest)}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      setActiveGuest(guest);
+                      openGuestDrawer(guest);
                     }
                   }}
                   className="glass-panel rounded-[18px] p-3.5 flex flex-col gap-2.5 cursor-pointer active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-transform"
@@ -2297,7 +2301,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                 ref={guestSheet.backdropRef}
                 aria-hidden="true"
                 onClick={guestSheet.handleBackdropClick}
-                className={`absolute inset-0 bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm overscroll-contain touch-none will-change-[opacity] transition-opacity duration-[200ms] ease-out motion-reduce:transition-none ${
+                className={`absolute inset-0 bg-[#0F172A]/40 md:bg-on-surface/25 md:backdrop-blur-sm overscroll-contain touch-none will-change-[opacity] transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                   guestSheet.isShown ? "opacity-100" : "opacity-0"
                 }`}
               />
@@ -2308,7 +2312,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                 aria-label={`Details for ${displayGuest.student_name}`}
                 tabIndex={-1}
                 onTransitionEnd={guestSheet.handlePanelTransitionEnd}
-                className={`relative w-full md:max-w-md max-h-[88dvh] md:max-h-none md:h-full overflow-hidden bg-white/[0.98] md:glass-modal md:backdrop-blur-2xl rounded-t-[28px] md:rounded-none border-t border-white md:border-t-0 md:border-l md:border-white/50 flex flex-col shadow-2xl outline-none focus:outline-none will-change-transform transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                className={`relative w-full md:max-w-md max-h-[min(85dvh,calc(100dvh-env(safe-area-inset-top)-4rem))] md:max-h-none md:h-full overflow-hidden bg-white/[0.98] md:glass-modal md:backdrop-blur-2xl rounded-t-[28px] md:rounded-none border-t border-white md:border-t-0 md:border-l md:border-white/50 flex flex-col shadow-2xl outline-none focus:outline-none transform-gpu [backface-visibility:hidden] [contain:layout_style] will-change-transform transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                   guestSheet.isShown
                     ? "translate-y-0 md:translate-x-0"
                     : "translate-y-full md:translate-y-0 md:translate-x-full"
@@ -2360,7 +2364,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                 {/* Scrollable Body */}
                 <div
                   ref={guestSheet.scrollBodyRef}
-                  className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 py-4 md:px-6 md:py-5 flex flex-col gap-4"
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y px-5 py-4 md:px-6 md:py-5 flex flex-col gap-4"
                 >
                   {/* Contact & Registration Info */}
                   <div className="glass-subtle rounded-lg p-4 flex flex-col gap-2.5 text-body-sm">
@@ -2656,7 +2660,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
               ref={addGuestSheet.backdropRef}
               aria-hidden="true"
               onClick={addGuestSheet.handleBackdropClick}
-              className={`absolute inset-0 bg-[#0F172A]/35 md:bg-on-surface/25 backdrop-blur-sm overscroll-contain touch-none will-change-[opacity] transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+              className={`absolute inset-0 bg-[#0F172A]/40 md:bg-on-surface/25 md:backdrop-blur-sm overscroll-contain touch-none will-change-[opacity] transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                 addGuestSheet.isShown ? "opacity-100" : "opacity-0"
               }`}
             />
@@ -2667,7 +2671,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
               aria-label="Add Walk-In Guest"
               tabIndex={-1}
               onTransitionEnd={addGuestSheet.handlePanelTransitionEnd}
-              className={`relative bg-white/[0.98] md:glass-modal md:backdrop-blur-2xl rounded-t-[28px] md:rounded-xl border-t border-white md:border max-h-[90dvh] md:max-w-lg w-full flex flex-col overflow-hidden shadow-2xl outline-none focus:outline-none will-change-transform transition-[transform,opacity] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+              className={`relative bg-white/[0.98] md:glass-modal md:backdrop-blur-2xl rounded-t-[28px] md:rounded-xl border-t border-white md:border max-h-[min(88dvh,calc(100dvh-env(safe-area-inset-top)-3.75rem))] md:max-w-lg w-full flex flex-col overflow-hidden shadow-2xl outline-none focus:outline-none transform-gpu [backface-visibility:hidden] [contain:layout_style] will-change-transform transition-[transform,opacity] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                 addGuestSheet.isShown
                   ? "translate-y-0 md:scale-100 md:opacity-100"
                   : "translate-y-full md:translate-y-0 md:scale-95 md:opacity-0"
@@ -2707,7 +2711,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
               {/* Scrollable Body */}
               <div
                 ref={addGuestSheet.scrollBodyRef}
-                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:px-6 md:pt-4 md:pb-6"
+                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:px-6 md:pt-4 md:pb-6"
               >
                 <form onSubmit={handleAddGuestSubmit} className="flex flex-col gap-3.5">
                 {!isEventScoped && (
