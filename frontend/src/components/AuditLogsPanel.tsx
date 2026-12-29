@@ -485,8 +485,8 @@ export function AuditLogsPanel() {
             </select>
           </div>
 
-          <div className="md:col-span-1 flex items-center justify-end">
-            {hasFilters ? (
+          {hasFilters && (
+            <div className="md:col-span-1 flex items-center justify-end">
               <button
                 type="button"
                 onClick={clearFilters}
@@ -496,12 +496,8 @@ export function AuditLogsPanel() {
                 <X className="w-4 h-4" aria-hidden="true" />
                 <span className="md:hidden">Clear</span>
               </button>
-            ) : (
-              <span className="hidden md:inline font-mono text-[11px] text-on-surface-muted tabular-nums">
-                {total}
-              </span>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </section>
 

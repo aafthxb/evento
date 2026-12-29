@@ -7,15 +7,42 @@ const withSerwist = withSerwistInit({
   disable: process.env.NODE_ENV === "development",
 });
 
+const isProduction = process.env.NODE_ENV === "production";
+
+const configuredApiOrigin = (() => {
+  const raw = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (isProduction && parsed.protocol !== "https:") return null;
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+})();
+
+const connectSrc = Array.from(
+  new Set([
+    "'self'",
+    "https://passiffy-backend.onrender.com",
+    "https://evento-qpyi.onrender.com",
+    "https://*.supabase.co",
+    ...(configuredApiOrigin ? [configuredApiOrigin] : []),
+    ...(isProduction ? [] : ["http://127.0.0.1:8000", "http://localhost:8000"]),
+  ])
+).join(" ");
+
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://passiffy-backend.onrender.com https://evento-qpyi.onrender.com http://127.0.0.1:8000 http://localhost:8000 https://*.supabase.co",
+  `connect-src ${connectSrc}`,
   "object-src 'none'",
   "base-uri 'self'",
+  "frame-src 'none'",
   "frame-ancestors 'none'",
   "form-action 'self'",
 ].join("; ");
@@ -42,6 +69,10 @@ const SECURITY_HEADERS = [
     value: "camera=(self), microphone=(), geolocation=()",
   },
   {
+    key: "Cross-Origin-Opener-Policy",
+    value: "same-origin",
+  },
+  {
     key: "Content-Security-Policy",
     value: CONTENT_SECURITY_POLICY,
   },
@@ -49,6 +80,7 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   productionBrowserSourceMaps: false,
   async headers() {
     return [
