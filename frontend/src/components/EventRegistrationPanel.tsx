@@ -565,7 +565,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
               ref={paymentSheet.backdropRef}
               aria-hidden="true"
               onClick={paymentSheet.handleBackdropClick}
-              className={`absolute inset-0 bg-[#0F172A]/35 md:bg-on-surface/30 backdrop-blur-sm overscroll-contain touch-none transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+              className={`absolute inset-0 bg-[#0F172A]/40 md:bg-on-surface/30 md:backdrop-blur-sm overscroll-contain touch-none will-change-[opacity] transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                 paymentSheet.isShown ? "opacity-100" : "opacity-0"
               }`}
             />
@@ -576,7 +576,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
               aria-label="UPI Payment Drawer"
               tabIndex={-1}
               onTransitionEnd={paymentSheet.handlePanelTransitionEnd}
-              className={`relative w-full max-h-[90dvh] rounded-t-2xl border-t border-white/60 pb-[env(safe-area-inset-bottom)] md:pb-0 md:max-w-[390px] md:h-full md:max-h-none md:rounded-none md:border-t-0 md:border-l md:border-border-subtle bg-white/95 md:glass-sidebar backdrop-blur-2xl flex flex-col overflow-hidden outline-none focus:outline-none shadow-2xl will-change-transform transition-transform duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+              className={`relative w-full max-h-[min(85dvh,calc(100dvh-env(safe-area-inset-top)-4rem))] rounded-t-2xl border-t border-white/60 pb-[env(safe-area-inset-bottom)] md:pb-0 md:max-w-[390px] md:h-full md:max-h-none md:rounded-none md:border-t-0 md:border-l md:border-border-subtle bg-white/[0.98] md:glass-sidebar md:backdrop-blur-2xl flex flex-col overflow-hidden outline-none focus:outline-none shadow-2xl transform-gpu [backface-visibility:hidden] [contain:layout_style] will-change-transform transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                 paymentSheet.isShown
                   ? "translate-y-0 md:translate-x-0"
                   : "translate-y-full md:translate-y-0 md:translate-x-full"
@@ -616,7 +616,7 @@ export function EventRegistrationPanel({ event, isClosed }: EventRegistrationPan
               {/* Scrollable Body */}
               <div
                 ref={paymentSheet.scrollBodyRef}
-                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-5 flex flex-col gap-4"
+                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-5 flex flex-col gap-4"
               >
                 {/* Assigned UPI Pool QR */}
                 <div className="rounded-md bg-surface/70 border border-border-subtle p-4 flex flex-col items-center gap-3">

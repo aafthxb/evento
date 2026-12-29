@@ -508,7 +508,7 @@ export function UserDetailDrawer({
         ref={sheet.backdropRef}
         aria-hidden="true"
         onClick={sheet.handleBackdropClick}
-        className={`absolute inset-0 bg-slate-900/25 backdrop-blur-sm overscroll-contain touch-none transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+        className={`absolute inset-0 bg-[#0F172A]/40 md:bg-on-surface/25 md:backdrop-blur-sm overscroll-contain touch-none will-change-[opacity] transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
           sheet.isShown ? "opacity-100" : "opacity-0"
         }`}
       />
@@ -519,7 +519,7 @@ export function UserDetailDrawer({
         aria-label={`Details for ${displayUser.fullName}`}
         tabIndex={-1}
         onTransitionEnd={sheet.handlePanelTransitionEnd}
-        className={`relative glass-modal w-full max-h-[90dvh] rounded-t-2xl border-t border-white/60 pb-[env(safe-area-inset-bottom)] md:pb-0 md:h-full md:max-h-none md:w-full md:max-w-md lg:max-w-[460px] md:rounded-none md:rounded-l-xl md:border-t-0 md:border-l flex flex-col overflow-hidden outline-none focus:outline-none will-change-transform transition-transform duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+        className={`relative w-full max-h-[min(85dvh,calc(100dvh-env(safe-area-inset-top)-4rem))] rounded-t-2xl border-t border-white/60 bg-white/[0.98] md:glass-modal md:backdrop-blur-2xl pb-[env(safe-area-inset-bottom)] md:pb-0 md:h-full md:max-h-none md:w-full md:max-w-md lg:max-w-[460px] md:rounded-none md:rounded-l-xl md:border-t-0 md:border-l flex flex-col overflow-hidden outline-none focus:outline-none transform-gpu [backface-visibility:hidden] [contain:layout_style] will-change-transform transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
           sheet.isShown
             ? "translate-y-0 md:translate-x-0"
             : "translate-y-full md:translate-y-0 md:translate-x-full"
@@ -628,7 +628,7 @@ export function UserDetailDrawer({
         {/* Scrollable Body */}
         <div
           ref={sheet.scrollBodyRef}
-          className="flex-1 overflow-y-auto overscroll-y-contain px-5 py-4 flex flex-col gap-5"
+          className="flex-1 overflow-y-auto overscroll-y-contain touch-pan-y px-5 py-4 flex flex-col gap-5"
         >
           {/* Status & RBAC Summary Pills */}
           <div className="flex flex-wrap items-center gap-2">

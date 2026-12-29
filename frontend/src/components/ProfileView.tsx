@@ -1311,7 +1311,7 @@ export function ProfileView() {
               ref={settingsSheet.backdropRef}
               aria-hidden="true"
               onClick={settingsSheet.handleBackdropClick}
-              className={`absolute inset-0 bg-[#0F172A]/35 backdrop-blur-sm overscroll-contain touch-none transition-opacity duration-[180ms] ease-out motion-reduce:transition-none ${
+              className={`absolute inset-0 bg-[#0F172A]/40 overscroll-contain touch-none will-change-[opacity] transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                 settingsSheet.isShown ? "opacity-100" : "opacity-0"
               }`}
             />
@@ -1322,7 +1322,7 @@ export function ProfileView() {
               aria-label="Account settings"
               tabIndex={-1}
               onTransitionEnd={settingsSheet.handlePanelTransitionEnd}
-              className={`relative w-full max-w-[420px] max-h-[90dvh] bg-white/95 backdrop-blur-2xl rounded-t-[28px] border-t border-white pb-[env(safe-area-inset-bottom)] shadow-2xl flex flex-col overflow-hidden outline-none focus:outline-none will-change-transform transition-transform duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+              className={`relative w-full max-w-[420px] max-h-[min(85dvh,calc(100dvh-env(safe-area-inset-top)-4rem))] bg-white/[0.98] rounded-t-[28px] border-t border-white pb-[env(safe-area-inset-bottom)] shadow-2xl flex flex-col overflow-hidden outline-none focus:outline-none transform-gpu [backface-visibility:hidden] [contain:layout_style] will-change-transform transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                 settingsSheet.isShown ? "translate-y-0" : "translate-y-full"
               }`}
             >
@@ -1355,7 +1355,7 @@ export function ProfileView() {
               {/* Scrollable Body */}
               <div
                 ref={settingsSheet.scrollBodyRef}
-                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 pb-6 flex flex-col gap-2"
+                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y px-5 pb-6 flex flex-col gap-2"
               >
 
               <button
