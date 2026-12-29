@@ -9,12 +9,15 @@ import {
   type TransitionEvent,
 } from "react";
 
-const DRAWER_EXIT_FALLBACK_MS = 320;
+const DRAWER_EXIT_FALLBACK_MS = 340;
+const SWIPE_ALREADY_DISMISSED_FALLBACK_MS = 160;
 const SWIPE_CLOSE_THRESHOLD_PX = 110;
 const SWIPE_CLOSE_VELOCITY_PX_PER_MS = 0.55;
 const SWIPE_FLICK_MIN_PX = 36;
-const DRAG_ACTIVATION_SLOP_PX = 6;
+const DRAG_ACTIVATION_SLOP_PX = 4;
 const SNAP_BACK_CLEANUP_MS = 260;
+
+type SheetPhase = "closed" | "entering" | "open" | "closing";
 
 interface DragSample {
   y: number;
@@ -86,8 +89,18 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
   onAfterClose,
 }: UseBottomSheetOptions): UseBottomSheetResult<TPanel> {
   const [mounted, setMounted] = useState(false);
-  const [isEntered, setIsEntered] = useState(false);
-  const [isClosing, setIsClosing] = useState(false);
+  const [phase, setPhase] = useState<SheetPhase>("closed");
+  const [prevOpen, setPrevOpen] = useState(false);
+
+  // Sync phase during render so shouldRender never dips to false when `open` flips true -> false.
+  if (mounted && open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setPhase(prefersReducedMotion() ? "open" : "entering");
+    } else if (phase !== "closed") {
+      setPhase("closing");
+    }
+  }
 
   const panelRef = useRef<TPanel | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
@@ -97,10 +110,13 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const snapTimerRef = useRef<number | null>(null);
-  const enterRaf1Ref = useRef<number | null>(null);
-  const enterRaf2Ref = useRef<number | null>(null);
+  const enterRafRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragYRef = useRef<number | null>(null);
   const isClosingRef = useRef(false);
-  const wasOpenRef = useRef(false);
+  const swipeClosingRef = useRef(false);
+  const swipeAlreadyPastPanelRef = useRef(false);
+  const hasEnteredRef = useRef(false);
   const dragGestureRef = useRef<ActiveDragGesture | null>(null);
 
   const openRef = useRef(open);
@@ -114,15 +130,21 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
   onEscapeRef.current = onEscape;
   onAfterCloseRef.current = onAfterClose;
 
-  const cancelPendingFrames = useCallback(() => {
-    if (enterRaf1Ref.current !== null) {
-      window.cancelAnimationFrame(enterRaf1Ref.current);
-      enterRaf1Ref.current = null;
+  isClosingRef.current = phase === "closing" || swipeClosingRef.current;
+
+  const cancelEnterFrame = useCallback(() => {
+    if (enterRafRef.current !== null) {
+      window.cancelAnimationFrame(enterRafRef.current);
+      enterRafRef.current = null;
     }
-    if (enterRaf2Ref.current !== null) {
-      window.cancelAnimationFrame(enterRaf2Ref.current);
-      enterRaf2Ref.current = null;
+  }, []);
+
+  const cancelDragFrame = useCallback(() => {
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
     }
+    pendingDragYRef.current = null;
   }, []);
 
   const clearExitTimer = useCallback(() => {
@@ -141,6 +163,7 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
 
   const clearDragStyles = useCallback(() => {
     clearSnapTimer();
+    cancelDragFrame();
     dragGestureRef.current = null;
     if (panelRef.current) {
       panelRef.current.style.transition = "";
@@ -150,11 +173,11 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       backdropRef.current.style.transition = "";
       backdropRef.current.style.opacity = "";
     }
-  }, [clearSnapTimer]);
+  }, [clearSnapTimer, cancelDragFrame]);
 
   const finishClose = useCallback(() => {
     clearExitTimer();
-    cancelPendingFrames();
+    cancelEnterFrame();
     clearDragStyles();
 
     const returnFocusEl = previousFocusRef.current;
@@ -165,84 +188,112 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
         document.activeElement === document.body ||
         Boolean(panelRef.current?.contains(document.activeElement)));
 
+    swipeClosingRef.current = false;
+    swipeAlreadyPastPanelRef.current = false;
+    hasEnteredRef.current = false;
     isClosingRef.current = false;
-    setIsClosing(false);
-    setIsEntered(false);
+    setPhase("closed");
 
     if (shouldRestoreFocus) {
       returnFocusEl.focus({ preventScroll: true });
     }
     previousFocusRef.current = null;
     onAfterCloseRef.current?.();
-  }, [cancelPendingFrames, clearDragStyles, clearExitTimer]);
+  }, [cancelEnterFrame, clearDragStyles, clearExitTimer]);
 
   useEffect(() => {
     setMounted(true);
     return () => {
       clearExitTimer();
-      cancelPendingFrames();
+      cancelEnterFrame();
       clearSnapTimer();
+      cancelDragFrame();
     };
-  }, [cancelPendingFrames, clearExitTimer, clearSnapTimer]);
+  }, [cancelEnterFrame, cancelDragFrame, clearExitTimer, clearSnapTimer]);
 
   useEffect(() => {
     if (!mounted) return;
 
-    if (open) {
+    if (phase === "entering") {
       clearExitTimer();
-      cancelPendingFrames();
+      cancelEnterFrame();
       clearDragStyles();
-      isClosingRef.current = false;
-      setIsClosing(false);
+      swipeClosingRef.current = false;
+      swipeAlreadyPastPanelRef.current = false;
 
-      if (!wasOpenRef.current) {
+      const activeEl = document.activeElement;
+      if (
+        activeEl instanceof HTMLElement &&
+        !panelRef.current?.contains(activeEl)
+      ) {
+        previousFocusRef.current = activeEl;
+      }
+
+      if (prefersReducedMotion()) {
+        setPhase("open");
+        return;
+      }
+
+      // Flush initial offscreen transform so a single rAF reliably triggers the enter transition.
+      void panelRef.current?.offsetHeight;
+      enterRafRef.current = window.requestAnimationFrame(() => {
+        enterRafRef.current = null;
+        setPhase((cur) => (cur === "entering" ? "open" : cur));
+      });
+      return;
+    }
+
+    if (phase === "open") {
+      clearExitTimer();
+      cancelEnterFrame();
+      if (!hasEnteredRef.current) {
+        hasEnteredRef.current = true;
         const activeEl = document.activeElement;
         if (
           activeEl instanceof HTMLElement &&
+          !previousFocusRef.current &&
           !panelRef.current?.contains(activeEl)
         ) {
           previousFocusRef.current = activeEl;
         }
-        wasOpenRef.current = true;
-        panelRef.current?.focus({ preventScroll: true });
-      }
-
-      if (prefersReducedMotion()) {
-        setIsEntered(true);
-      } else {
-        enterRaf1Ref.current = window.requestAnimationFrame(() => {
-          enterRaf1Ref.current = null;
-          enterRaf2Ref.current = window.requestAnimationFrame(() => {
-            enterRaf2Ref.current = null;
-            setIsEntered(true);
-          });
-        });
+        if (!panelRef.current?.contains(document.activeElement)) {
+          panelRef.current?.focus({ preventScroll: true });
+        }
       }
       return;
     }
 
-    if (wasOpenRef.current) {
-      wasOpenRef.current = false;
-      cancelPendingFrames();
+    if (phase === "closing") {
+      cancelEnterFrame();
       clearExitTimer();
-      if (snapTimerRef.current !== null) {
+
+      if (prefersReducedMotion() || !hasEnteredRef.current) {
+        finishClose();
+        return;
+      }
+
+      if (!swipeClosingRef.current) {
         clearDragStyles();
       }
-      isClosingRef.current = true;
-      setIsClosing(true);
-      setIsEntered(false);
 
-      if (prefersReducedMotion()) {
-        finishClose();
-      } else {
-        exitTimerRef.current = window.setTimeout(() => {
-          if (isClosingRef.current) {
-            finishClose();
-          }
-        }, DRAWER_EXIT_FALLBACK_MS);
-      }
+      const fallbackMs = swipeAlreadyPastPanelRef.current
+        ? SWIPE_ALREADY_DISMISSED_FALLBACK_MS
+        : DRAWER_EXIT_FALLBACK_MS;
+
+      exitTimerRef.current = window.setTimeout(() => {
+        if (isClosingRef.current) {
+          finishClose();
+        }
+      }, fallbackMs);
     }
-  }, [mounted, open, clearExitTimer, cancelPendingFrames, clearDragStyles, finishClose]);
+  }, [
+    mounted,
+    phase,
+    clearExitTimer,
+    cancelEnterFrame,
+    clearDragStyles,
+    finishClose,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -258,41 +309,28 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open]);
 
-  const shouldLockScroll = open || isClosing;
+  const shouldLockScroll = mounted && phase !== "closed";
   useEffect(() => {
     if (!shouldLockScroll) return;
 
     const html = document.documentElement;
     const body = document.body;
-    const scrollY = window.scrollY || html.scrollTop || body.scrollTop || 0;
-    const lockBodyFixed = isMobileSheetViewport();
+    const lockBodyOverflow = isMobileSheetViewport();
 
     const prevHtmlOverflow = html.style.overflow;
     const prevHtmlOverscroll = html.style.overscrollBehavior;
-    const prevHtmlScrollBehavior = html.style.scrollBehavior;
-
     const prevBodyOverflow = body.style.overflow;
     const prevBodyOverscroll = body.style.overscrollBehavior;
-    const prevBodyPosition = body.style.position;
-    const prevBodyTop = body.style.top;
-    const prevBodyLeft = body.style.left;
-    const prevBodyRight = body.style.right;
-    const prevBodyWidth = body.style.width;
 
     html.style.overflow = "hidden";
     html.style.overscrollBehavior = "none";
     body.style.overscrollBehavior = "none";
 
-    // On mobile (< 768px), Sidebar is hidden so fixing <body> prevents iOS/Android
-    // rubber-banding and background touch scrolling while preserving scroll offset.
-    // On desktop, locking <html> alone keeps <aside class="sticky top-0"> visible.
-    if (lockBodyFixed) {
+    // On mobile (< 768px), lock body overflow without position:fixed to avoid
+    // full-document reflows and scrollTo jumps when the sheet closes.
+    // On desktop, locking <html> alone keeps <aside class="sticky top-0"> intact.
+    if (lockBodyOverflow) {
       body.style.overflow = "hidden";
-      body.style.position = "fixed";
-      body.style.top = scrollY > 0 ? `-${scrollY}px` : "0";
-      body.style.left = "0";
-      body.style.right = "0";
-      body.style.width = "100%";
     }
 
     const lockedContainers: Array<{
@@ -326,27 +364,20 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       html.style.overflow = prevHtmlOverflow;
       html.style.overscrollBehavior = prevHtmlOverscroll;
       body.style.overscrollBehavior = prevBodyOverscroll;
-
-      if (lockBodyFixed) {
-        html.style.scrollBehavior = "auto";
+      if (lockBodyOverflow) {
         body.style.overflow = prevBodyOverflow;
-        body.style.position = prevBodyPosition;
-        body.style.top = prevBodyTop;
-        body.style.left = prevBodyLeft;
-        body.style.right = prevBodyRight;
-        body.style.width = prevBodyWidth;
-        window.scrollTo(0, scrollY);
-        html.style.scrollBehavior = prevHtmlScrollBehavior;
       }
     };
   }, [shouldLockScroll]);
 
-  const shouldRender = mounted && (open || isClosing);
-  const isShown = open && isEntered && !isClosing;
+  const shouldRender = mounted && phase !== "closed";
+  const isShown = phase === "open";
+  const isClosing = phase === "closing";
 
   useEffect(() => {
     if (!shouldRender) return;
     const panel = panelRef.current;
+    const backdrop = backdropRef.current;
     const handleEl = dragHandleRef.current;
     const headerEl = dragHeaderRef.current;
     const bodyEl = scrollBodyRef.current;
@@ -360,6 +391,28 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       }
     };
 
+    const flushDragTransform = () => {
+      dragRafRef.current = null;
+      const y = pendingDragYRef.current;
+      if (y === null) return;
+      panel.style.transition = "none";
+      panel.style.transform = `translate3d(0, ${y}px, 0)`;
+
+      const currentBackdrop = backdropRef.current;
+      if (currentBackdrop) {
+        const progress = Math.min(1, y / 320);
+        currentBackdrop.style.transition = "none";
+        currentBackdrop.style.opacity = String(1 - progress * 0.65);
+      }
+    };
+
+    const scheduleDragTransform = (y: number) => {
+      pendingDragYRef.current = y;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = window.requestAnimationFrame(flushDragTransform);
+      }
+    };
+
     const canStartDrag = () =>
       openRef.current &&
       !isClosingRef.current &&
@@ -369,9 +422,10 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
     const startGesture = (e: TouchEvent, source: "header" | "body") => {
       if (!canStartDrag() || e.touches.length !== 1) return;
       if (isInteractiveDragTarget(e.target)) return;
-      if (source === "body" && bodyEl && bodyEl.scrollTop > 0) return;
+      if (source === "body" && bodyEl && bodyEl.scrollTop > 1) return;
 
       clearSnapTimer();
+      cancelDragFrame();
       const touch = e.touches[0];
       const now = e.timeStamp || performance.now();
       dragGestureRef.current = {
@@ -386,19 +440,20 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
     };
 
     const snapBack = () => {
+      cancelDragFrame();
       dragGestureRef.current = null;
       if (prefersReducedMotion()) {
         clearDragStyles();
         return;
       }
-      const backdrop = backdropRef.current;
-      if (backdrop) {
-        backdrop.style.transition =
-          "opacity 220ms cubic-bezier(0.22, 1, 0.36, 1)";
-        backdrop.style.opacity = "";
+      const currentBackdrop = backdropRef.current;
+      if (currentBackdrop) {
+        currentBackdrop.style.transition =
+          "opacity 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+        currentBackdrop.style.opacity = "1";
       }
       panel.style.transition = "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
-      panel.style.transform = "translateY(0px)";
+      panel.style.transform = "translate3d(0, 0, 0)";
       clearSnapTimer();
       snapTimerRef.current = window.setTimeout(() => {
         snapTimerRef.current = null;
@@ -408,13 +463,36 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       }, SNAP_BACK_CLEANUP_MS);
     };
 
+    const onBackdropTouchMove = (e: TouchEvent) => {
+      if (isMobileSheetViewport() && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
     const onHandleTouchStart = (e: TouchEvent) => startGesture(e, "header");
     const onHeaderTouchStart = (e: TouchEvent) => startGesture(e, "header");
     const onBodyTouchStart = (e: TouchEvent) => startGesture(e, "body");
 
     const onTouchMove = (e: TouchEvent) => {
       const gesture = dragGestureRef.current;
-      if (!gesture || !gesture.active) return;
+
+      // Prevent background rubber-banding on non-scrollable panel regions (e.g., sticky footer).
+      if (!gesture || !gesture.active) {
+        if (isMobileSheetViewport() && e.cancelable) {
+          const target = e.target;
+          const insideBody =
+            bodyEl && target instanceof Node && bodyEl.contains(target);
+          if (!insideBody) {
+            const isEditableRangeOrTextarea =
+              target instanceof Element &&
+              Boolean(target.closest("textarea, input[type='range']"));
+            if (!isEditableRangeOrTextarea) {
+              e.preventDefault();
+            }
+          }
+        }
+        return;
+      }
 
       if (e.touches.length !== 1) {
         gesture.active = false;
@@ -426,7 +504,17 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
         return;
       }
 
-      if (gesture.mode === "scroll") return;
+      if (gesture.mode === "scroll") {
+        if (
+          gesture.source === "body" &&
+          bodyEl &&
+          bodyEl.scrollHeight <= bodyEl.clientHeight &&
+          e.cancelable
+        ) {
+          e.preventDefault();
+        }
+        return;
+      }
 
       const touch = e.touches[0];
       const rawDeltaX = touch.clientX - gesture.startX;
@@ -434,6 +522,20 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       const now = e.timeStamp || performance.now();
 
       if (gesture.mode === "pending") {
+        const isPullingDown =
+          rawDeltaY > 0 && Math.abs(rawDeltaY) >= Math.abs(rawDeltaX);
+        const atTopOfBody = !bodyEl || bodyEl.scrollTop <= 1;
+
+        // Claim downward pull immediately before slop threshold so mobile browsers
+        // cannot start native pull-to-refresh or background overscroll.
+        if (
+          isPullingDown &&
+          (gesture.source === "header" || atTopOfBody) &&
+          e.cancelable
+        ) {
+          e.preventDefault();
+        }
+
         if (
           Math.abs(rawDeltaX) < DRAG_ACTIVATION_SLOP_PX &&
           Math.abs(rawDeltaY) < DRAG_ACTIVATION_SLOP_PX
@@ -447,7 +549,7 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
         }
 
         if (gesture.source === "body") {
-          if (rawDeltaY < 0 || (bodyEl && bodyEl.scrollTop > 0)) {
+          if (rawDeltaY < 0 || (bodyEl && bodyEl.scrollTop > 1)) {
             gesture.mode = "scroll";
             return;
           }
@@ -461,19 +563,10 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
 
       if (e.cancelable) e.preventDefault();
 
-      const clampedDeltaY = Math.max(0, rawDeltaY);
+      const clampedDeltaY = Math.max(0, rawDeltaY - DRAG_ACTIVATION_SLOP_PX);
       gesture.deltaY = clampedDeltaY;
       recordSample(gesture, touch.clientY, now);
-
-      panel.style.transition = "none";
-      panel.style.transform = `translateY(${clampedDeltaY}px)`;
-
-      const backdrop = backdropRef.current;
-      if (backdrop) {
-        const progress = Math.min(1, clampedDeltaY / 320);
-        backdrop.style.transition = "none";
-        backdrop.style.opacity = String(1 - progress * 0.6);
-      }
+      scheduleDragTransform(clampedDeltaY);
     };
 
     const finishGesture = (e: TouchEvent) => {
@@ -508,6 +601,7 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
             velocity >= SWIPE_CLOSE_VELOCITY_PX_PER_MS));
 
       if (shouldClose) {
+        cancelDragFrame();
         dragGestureRef.current = null;
         clearSnapTimer();
         if (prefersReducedMotion()) {
@@ -515,14 +609,32 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
           onCloseRef.current();
           return;
         }
-        const backdrop = backdropRef.current;
-        if (backdrop) {
-          backdrop.style.transition = "";
-          backdrop.style.opacity = "";
+
+        swipeClosingRef.current = true;
+        isClosingRef.current = true;
+
+        const panelHeight = Math.max(panel.getBoundingClientRect().height, 1);
+        const remainingPx = Math.max(0, panelHeight - deltaY);
+        const alreadyPastPanel = deltaY >= panelHeight;
+        swipeAlreadyPastPanelRef.current = alreadyPastPanel;
+
+        const speed = Math.max(velocity, 0.85);
+        const durationMs = alreadyPastPanel
+          ? 140
+          : Math.round(Math.min(240, Math.max(140, remainingPx / speed)));
+
+        // Fade backdrop directly from its current dragged opacity to avoid a bright flash.
+        const currentBackdrop = backdropRef.current;
+        if (currentBackdrop) {
+          currentBackdrop.style.transition = `opacity ${Math.min(durationMs, 180)}ms ease-out`;
+          currentBackdrop.style.opacity = "0";
         }
-        panel.style.transition =
-          "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
-        panel.style.transform = "translateY(100%)";
+
+        panel.style.transition = `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+        panel.style.transform = alreadyPastPanel
+          ? `translate3d(0, ${deltaY}px, 0)`
+          : "translate3d(0, 100%, 0)";
+
         onCloseRef.current();
       } else if (deltaY > 0) {
         snapBack();
@@ -531,6 +643,7 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       }
     };
 
+    backdrop?.addEventListener("touchmove", onBackdropTouchMove, { passive: false });
     handleEl?.addEventListener("touchstart", onHandleTouchStart, { passive: true });
     headerEl?.addEventListener("touchstart", onHeaderTouchStart, { passive: true });
     bodyEl?.addEventListener("touchstart", onBodyTouchStart, { passive: true });
@@ -539,6 +652,7 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
     panel.addEventListener("touchcancel", finishGesture, { passive: true });
 
     return () => {
+      backdrop?.removeEventListener("touchmove", onBackdropTouchMove);
       handleEl?.removeEventListener("touchstart", onHandleTouchStart);
       headerEl?.removeEventListener("touchstart", onHeaderTouchStart);
       bodyEl?.removeEventListener("touchstart", onBodyTouchStart);
@@ -546,8 +660,9 @@ export function useBottomSheet<TPanel extends HTMLElement = HTMLDivElement>({
       panel.removeEventListener("touchend", finishGesture);
       panel.removeEventListener("touchcancel", finishGesture);
       clearSnapTimer();
+      cancelDragFrame();
     };
-  }, [shouldRender, clearDragStyles, clearSnapTimer]);
+  }, [shouldRender, clearDragStyles, clearSnapTimer, cancelDragFrame]);
 
   const handlePanelTransitionEnd = useCallback(
     (e: TransitionEvent<HTMLElement>) => {
