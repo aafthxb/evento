@@ -981,11 +981,14 @@ def get_event_permissions_for_user(
             if not perm_ctx.teacher_dept_ids and event.created_by_id == user.id:
                 allowed.update(teacher_perms)
 
-    # Event creator — editable/deletable only in draft or rejected
+    # Event creator — editable/deletable only in draft or rejected;
+    # can approve/reject waitlisted guests once published
     if event.created_by_id == user.id:
         allowed.add("event.view_manage")
         if event.status in _DRAFT_EDITABLE_STATUSES:
             allowed.update({"event.edit", "event.delete", "ticket.customize"})
+        elif event.status == EventStatus.PUBLISHED:
+            allowed.add("registration.approve")
 
     # Club Lead (clubs only)
     if community.kind == CommunityKind.CLUB and cid in perm_ctx.club_lead_comm_ids:

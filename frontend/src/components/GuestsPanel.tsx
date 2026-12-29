@@ -27,6 +27,7 @@ import {
   XCircle,
 } from "lucide-react";
 
+import { useAuth } from "@/components/AuthProvider";
 import { PaginationBar } from "@/components/PaginationBar";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SlidingTabs, type SlidingTabOption } from "@/components/ui/SlidingTabs";
@@ -52,6 +53,7 @@ import {
 } from "@/lib/api";
 import { emitDataSync, useDataSync, type DataSyncPayload } from "@/lib/dataSync";
 import { readMemoryCache } from "@/lib/memoryCache";
+import { canApproveEventGuests } from "@/lib/permissions";
 
 type GuestStatusFilter =
   | "all"
@@ -404,10 +406,13 @@ function formatTime(iso: string | null): string {
 export interface GuestsPanelProps {
   event?: EventDetail;
   readOnly?: boolean;
+  canApprove?: boolean;
   canScan?: boolean;
 }
 
-export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelProps) {
+export function GuestsPanel({ event, readOnly = false, canApprove, canScan }: GuestsPanelProps) {
+  const { user } = useAuth();
+  const allowApprove = canApprove ?? (!readOnly || canApproveEventGuests(event, user));
   const allowScan = canScan ?? !readOnly;
   const isEventScoped = Boolean(event);
   const [mounted, setMounted] = useState(false);
@@ -1074,7 +1079,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
   };
 
   const handleApprove = async (guest: GuestRecord) => {
-    if (readOnly || busyGuestId === guest.id) return;
+    if (!allowApprove || busyGuestId === guest.id) return;
     const action = guest.status === "payment_pending" ? "verify_payment" : "approve_waitlist";
     setBusyGuestId(guest.id);
     try {
@@ -1106,7 +1111,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
   };
 
   const handleRejectPayment = async (guest: GuestRecord) => {
-    if (readOnly || busyGuestId === guest.id) return;
+    if (!allowApprove || busyGuestId === guest.id) return;
     setBusyGuestId(guest.id);
     try {
       if (!guest.is_mock && getAccessToken()) {
@@ -1807,7 +1812,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                     <th className="py-3.5 px-4">Status</th>
                     <th className="py-3.5 px-4">Payment / UPI</th>
                     <th className="py-3.5 px-4">Check-In</th>
-                    {!readOnly && <th className="py-3.5 px-4 text-right">Actions</th>}
+                    {(allowApprove || !readOnly) && <th className="py-3.5 px-4 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/35">
@@ -1965,10 +1970,10 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                             </button>
                           )}
                         </td>
-                        {!readOnly && (
+                        {(allowApprove || !readOnly) && (
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center justify-end gap-1">
-                            {isPendingApprovalStatus(guest.status) && (
+                            {allowApprove && isPendingApprovalStatus(guest.status) && (
                               <>
                                 <button
                                   type="button"
@@ -1998,7 +2003,7 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                                 </button>
                               </>
                             )}
-                            {guest.status === "registered" && (
+                            {!readOnly && guest.status === "registered" && (
                               <button
                                 type="button"
                                 disabled={busyGuestId === guest.id}
@@ -2013,19 +2018,21 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                                 <Clock className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              disabled={busyGuestId === guest.id}
-                              title="Remove"
-                              aria-label={`Remove ${guest.student_name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleRemoveGuest(guest);
-                              }}
-                              className="p-1.5 rounded-md glass-input text-status-danger hover:border-status-danger/50 disabled:opacity-50"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                disabled={busyGuestId === guest.id}
+                                title="Remove"
+                                aria-label={`Remove ${guest.student_name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveGuest(guest);
+                                }}
+                                className="p-1.5 rounded-md glass-input text-status-danger hover:border-status-danger/50 disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
                         )}
@@ -2117,47 +2124,53 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isPendingApprovalStatus(guest.status) ? (
-                        !readOnly ? (
+                        allowApprove || !readOnly ? (
                           <>
-                            <button
-                              type="button"
-                              disabled={busyGuestId === guest.id}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleApprove(guest);
-                              }}
-                              aria-label={`Approve ${guest.student_name}`}
-                              className="btn-glass-success min-h-[34px] px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
-                            >
-                              <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              <span>Approve</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyGuestId === guest.id}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleRejectPayment(guest);
-                              }}
-                              aria-label={`Reject ${guest.student_name}`}
-                              title="Reject / Cancel"
-                              className="btn-glass-danger min-h-[34px] px-2 rounded-xl inline-flex items-center justify-center disabled:opacity-60"
-                            >
-                              <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyGuestId === guest.id}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleRemoveGuest(guest);
-                              }}
-                              aria-label={`Remove ${guest.student_name}`}
-                              title="Remove"
-                              className="min-h-[34px] px-2 rounded-xl glass-input text-status-danger inline-flex items-center justify-center disabled:opacity-60"
-                            >
-                              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            </button>
+                            {allowApprove && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyGuestId === guest.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleApprove(guest);
+                                  }}
+                                  aria-label={`Approve ${guest.student_name}`}
+                                  className="btn-glass-success min-h-[34px] px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
+                                >
+                                  <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                  <span>Approve</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyGuestId === guest.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRejectPayment(guest);
+                                  }}
+                                  aria-label={`Reject ${guest.student_name}`}
+                                  title="Reject / Cancel"
+                                  className="btn-glass-danger min-h-[34px] px-2 rounded-xl inline-flex items-center justify-center disabled:opacity-60"
+                                >
+                                  <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                </button>
+                              </>
+                            )}
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                disabled={busyGuestId === guest.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveGuest(guest);
+                                }}
+                                aria-label={`Remove ${guest.student_name}`}
+                                title="Remove"
+                                className="min-h-[34px] px-2 rounded-xl glass-input text-status-danger inline-flex items-center justify-center disabled:opacity-60"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              </button>
+                            )}
                           </>
                         ) : (
                           <span className="text-[11px] font-medium text-on-surface-muted whitespace-nowrap">
@@ -2485,43 +2498,49 @@ export function GuestsPanel({ event, readOnly = false, canScan }: GuestsPanelPro
                 </div>
 
                 {/* Sticky Footer Actions */}
-                {(allowScan || !readOnly) && (
+                {(allowScan || allowApprove || !readOnly) && (
                   <div className="shrink-0 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6 md:py-4 border-t border-slate-200/70 md:border-white/40 bg-white/95 md:bg-transparent flex flex-col gap-2.5">
                     {isPending ? (
-                      !readOnly ? (
+                      allowApprove || !readOnly ? (
                         <>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleApprove(displayGuest)}
-                            className="btn-glass-success w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                          >
-                            <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>
-                              {displayGuest.status === "payment_pending"
-                                ? "Approve Payment"
-                                : "Approve Guest"}
-                            </span>
-                          </button>
-                          <div className="grid grid-cols-2 gap-2.5">
+                          {allowApprove && (
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleRejectPayment(displayGuest)}
-                              className="btn-glass-danger min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                              onClick={() => handleApprove(displayGuest)}
+                              className="btn-glass-success w-full min-h-[44px] md:min-h-[40px] py-2.5 rounded-xl md:rounded-md font-label text-label-md font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                             >
-                              <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              <span>Reject</span>
+                              <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              <span>
+                                {displayGuest.status === "payment_pending"
+                                  ? "Approve Payment"
+                                  : "Approve Guest"}
+                              </span>
                             </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleRemoveGuest(displayGuest)}
-                              className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold text-status-danger inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                            >
-                              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              <span>Delete</span>
-                            </button>
+                          )}
+                          <div className={`grid gap-2.5 ${allowApprove && !readOnly ? "grid-cols-2" : "grid-cols-1"}`}>
+                            {allowApprove && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleRejectPayment(displayGuest)}
+                                className="btn-glass-danger min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                              >
+                                <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Reject</span>
+                              </button>
+                            )}
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleRemoveGuest(displayGuest)}
+                                className="btn-glass-secondary min-h-[40px] py-2 rounded-xl md:rounded-md font-label text-label-sm font-semibold text-status-danger inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Delete</span>
+                              </button>
+                            )}
                           </div>
                         </>
                       ) : (

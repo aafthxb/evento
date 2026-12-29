@@ -502,7 +502,7 @@ def register_for_event(request, event_id: UUID, payload: RegisterEventIn):
     try:
         with transaction.atomic():
             event = get_object_or_404(
-                Event.objects.select_for_update().select_related("community"),
+                Event.objects.select_for_update(of=("self",)).select_related("community"),
                 id=event_id,
             )
             if event.status != EventStatus.PUBLISHED:
@@ -683,7 +683,7 @@ def submit_payment_proof(request, event_id: UUID, payload: PaymentSubmitIn):
     try:
         with transaction.atomic():
             regs = list(
-                Registration.objects.select_for_update()
+                Registration.objects.select_for_update(of=("self",))
                 .filter(
                     id__in=payload.registration_ids,
                     event_id=event_id,
@@ -1077,74 +1077,81 @@ def review_registration(
     note = _strip_batch_marker((payload.note or "").strip())
 
     if action in ("approve_waitlist", "reject_waitlist"):
-        if "registration.approve" not in ev_perms:
+        if not (
+            event.created_by_id == user.id
+            or "registration.approve" in ev_perms
+            or "event.edit" in ev_perms
+        ):
             raise HttpError(403, "Missing permission: registration.approve")
     elif action in ("verify_payment", "reject_payment"):
         if "payment.verify" not in ev_perms:
             raise HttpError(403, "Missing permission: payment.verify")
 
-    with transaction.atomic():
-        reg = get_object_or_404(
-            Registration.objects.select_for_update().select_related(
-                "event", "event__community", "ticket", "student", "student__department", "assigned_upi"
-            ),
-            id=registration_id,
-            event_id=event.id,
-        )
-
-        if action in ("approve_waitlist", "reject_waitlist"):
-            if reg.status != RegistrationStatus.WAITLISTED:
-                raise HttpError(400, f"Cannot run {action} on status '{reg.status}'.")
-            if action == "reject_waitlist":
-                reg.status = RegistrationStatus.REJECTED
-                if note:
-                    reg.payment_note = note
-                reg.save()
-            else:
-                amt = registration_amount(reg)
-                if event.is_paid and amt > 0:
-                    reg.assigned_upi = select_next_upi_account(event)
-                    reg.status = RegistrationStatus.PAYMENT_PENDING
-                    reg.qr_token = None
-                else:
-                    reg.status = RegistrationStatus.REGISTERED
-                    reg.qr_token = issue_qr_token(event.slug)
-                if note:
-                    reg.payment_note = note
-                reg.save()
-
-        elif action in ("verify_payment", "reject_payment"):
-            if reg.status != RegistrationStatus.PAYMENT_PENDING:
-                raise HttpError(400, f"Cannot run {action} on status '{reg.status}'.")
-
-            # Use ONLY the server-managed payment_batch_parent FK (never parse payment_note).
-            siblings = list(
-                Registration.objects.select_for_update().filter(
-                    event_id=event.id,
-                    student_id=reg.student_id,
-                    payment_batch_parent_id=reg.id,
-                    status=RegistrationStatus.PAYMENT_PENDING,
-                )
+    try:
+        with transaction.atomic():
+            reg = get_object_or_404(
+                Registration.objects.select_for_update(of=("self",)).select_related(
+                    "event", "event__community", "ticket", "student", "student__department", "assigned_upi"
+                ),
+                id=registration_id,
+                event_id=event.id,
             )
-            if action == "verify_payment":
-                reg.status = RegistrationStatus.REGISTERED
-                reg.qr_token = reg.qr_token or issue_qr_token(event.slug)
-                if note:
-                    reg.payment_note = note
-                reg.save()
-                for sib in siblings:
-                    sib.status = RegistrationStatus.REGISTERED
-                    sib.qr_token = sib.qr_token or issue_qr_token(event.slug)
-                    sib.save(update_fields=["status", "qr_token", "updated_at"])
-            else:
-                reg.status = RegistrationStatus.REJECTED
-                if note:
-                    reg.payment_note = note
-                reg.save()
-                if siblings:
-                    Registration.objects.filter(id__in=[s.id for s in siblings]).update(
-                        status=RegistrationStatus.REJECTED
+
+            if action in ("approve_waitlist", "reject_waitlist"):
+                if reg.status != RegistrationStatus.WAITLISTED:
+                    raise HttpError(400, f"Cannot run {action} on status '{reg.status}'.")
+                if action == "reject_waitlist":
+                    reg.status = RegistrationStatus.REJECTED
+                    if note:
+                        reg.payment_note = note
+                    reg.save()
+                else:
+                    amt = registration_amount(reg)
+                    if event.is_paid and amt > 0:
+                        reg.assigned_upi = select_next_upi_account(event)
+                        reg.status = RegistrationStatus.PAYMENT_PENDING
+                        reg.qr_token = None
+                    else:
+                        reg.status = RegistrationStatus.REGISTERED
+                        reg.qr_token = issue_qr_token(event.slug)
+                    if note:
+                        reg.payment_note = note
+                    reg.save()
+
+            elif action in ("verify_payment", "reject_payment"):
+                if reg.status != RegistrationStatus.PAYMENT_PENDING:
+                    raise HttpError(400, f"Cannot run {action} on status '{reg.status}'.")
+
+                # Use ONLY the server-managed payment_batch_parent FK (never parse payment_note).
+                siblings = list(
+                    Registration.objects.select_for_update(of=("self",)).filter(
+                        event_id=event.id,
+                        student_id=reg.student_id,
+                        payment_batch_parent_id=reg.id,
+                        status=RegistrationStatus.PAYMENT_PENDING,
                     )
+                )
+                if action == "verify_payment":
+                    reg.status = RegistrationStatus.REGISTERED
+                    reg.qr_token = reg.qr_token or issue_qr_token(event.slug)
+                    if note:
+                        reg.payment_note = note
+                    reg.save()
+                    for sib in siblings:
+                        sib.status = RegistrationStatus.REGISTERED
+                        sib.qr_token = sib.qr_token or issue_qr_token(event.slug)
+                        sib.save(update_fields=["status", "qr_token", "updated_at"])
+                else:
+                    reg.status = RegistrationStatus.REJECTED
+                    if note:
+                        reg.payment_note = note
+                    reg.save()
+                    if siblings:
+                        Registration.objects.filter(id__in=[s.id for s in siblings]).update(
+                            status=RegistrationStatus.REJECTED
+                        )
+    except IntegrityError:
+        raise HttpError(409, "Could not update registration due to a conflicting state.")
 
     reg = Registration.objects.select_related(
         "event", "event__community", "ticket", "student", "student__department", "assigned_upi"

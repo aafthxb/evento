@@ -10218,3 +10218,273 @@ class SecurityPerformance3NFRegressionTests(TestCase):
             ev_res = self.client.get(f"/api/events/by-slug/{event.slug}", **stu_hdr)
         self.assertEqual(ev_res.status_code, 200, ev_res.content)
         self.assertLessEqual(len(ev_ctx), 12, f"/api/events/by-slug ran {len(ev_ctx)} queries")
+
+
+class WaitlistApprovalAndCreatorRbacTests(TestCase):
+    def setUp(self):
+        from django.core.cache import caches as _caches
+
+        _caches["ratelimit"].clear()
+        _caches["default"].clear()
+        self.client = Client()
+        seed_builtin_roles()
+        seed_starter_communities()
+        self.dept, _ = Community.objects.get_or_create(
+            slug="bca",
+            defaults={
+                "name": "BCA",
+                "kind": CommunityKind.DEPARTMENT,
+                "is_active": True,
+            },
+        )
+        self.admin = Profile.objects.create_superuser(
+            email="wl.admin@example.com",
+            password="Password123!",
+            full_name="Waitlist Admin",
+        )
+        self.creator = Profile.objects.create_user(
+            email="wl.creator@example.com",
+            password="Password123!",
+            full_name="Creator Student",
+            department=self.dept,
+            base_role=BaseRole.STUDENT,
+        )
+        self.other_student = Profile.objects.create_user(
+            email="wl.other@example.com",
+            password="Password123!",
+            full_name="Other Student",
+            department=self.dept,
+            base_role=BaseRole.STUDENT,
+        )
+        self.suni = Profile.objects.create_user(
+            email="suni@example.com",
+            password="Password123!",
+            full_name="Suni",
+            department=self.dept,
+            base_role=BaseRole.STUDENT,
+        )
+        self.editor = Profile.objects.create_user(
+            email="wl.editor@example.com",
+            password="Password123!",
+            full_name="Editor Student",
+            department=self.dept,
+            base_role=BaseRole.STUDENT,
+        )
+        student_role = Role.objects.get(slug="student")
+        for u in (self.creator, self.other_student, self.suni, self.editor):
+            UserRole.objects.get_or_create(
+                user=u, role=student_role, scope_type=ScopeType.GLOBAL
+            )
+
+        now = timezone.now()
+        self.free_event = Event.objects.create(
+            slug="wl-free-event",
+            title="Free Waitlist Event",
+            start_at=now + timedelta(days=2),
+            end_at=now + timedelta(days=2, hours=3),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            enable_waitlist=True,
+            is_paid=False,
+            created_by=self.creator,
+        )
+        self.other_event = Event.objects.create(
+            slug="wl-other-event",
+            title="Other Student Event",
+            start_at=now + timedelta(days=4),
+            end_at=now + timedelta(days=4, hours=3),
+            community=self.dept,
+            status=EventStatus.PUBLISHED,
+            enable_waitlist=True,
+            is_paid=False,
+            created_by=self.other_student,
+        )
+        EventCollaborator.objects.create(
+            event=self.free_event,
+            email=self.editor.email,
+            user=self.editor,
+            event_role=CollaboratorRole.EDITOR,
+            added_by=self.admin,
+        )
+
+    def _auth_header(self, email: str, password: str = "Password123!") -> dict:
+        res = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"email": email, "password": password}),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        return {"HTTP_AUTHORIZATION": f"Bearer {res.json()['access']}"}
+
+    def test_admin_approves_free_waitlisted_guest_with_safe_select_for_update(self):
+        from django.db.models import QuerySet
+        from django.test import override_settings
+        from unittest.mock import patch
+
+        reg = Registration.objects.create(
+            event=self.free_event,
+            student=self.suni,
+            amount_snapshot=0,
+            status=RegistrationStatus.WAITLISTED,
+        )
+        admin_hdr = self._auth_header(self.admin.email)
+        sfu_calls = []
+        orig_sfu = QuerySet.select_for_update
+
+        def spy_sfu(qs, *args, **kwargs):
+            sfu_calls.append((qs.model.__name__, kwargs.get("of")))
+            return orig_sfu(qs, *args, **kwargs)
+
+        with override_settings(ENABLE_NON_AUTH_EMAILS=False):
+            with patch.object(QuerySet, "select_for_update", new=spy_sfu):
+                res = self.client.post(
+                    f"/api/events/{self.free_event.id}/registrations/{reg.id}/review",
+                    data=json.dumps({"action": "approve_waitlist"}),
+                    content_type="application/json",
+                    **admin_hdr,
+                )
+
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertEqual(body["status"], "registered")
+        self.assertEqual(body["student_name"], "Suni")
+        self.assertTrue(body["qr_token"])
+        self.assertIn(("Registration", ("self",)), sfu_calls)
+
+        reg.refresh_from_db()
+        self.assertEqual(reg.status, RegistrationStatus.REGISTERED)
+        self.assertEqual(reg.qr_token, body["qr_token"])
+
+    def test_creator_and_editor_waitlist_rbac_vs_non_creator_and_payment_verify(self):
+        reg_approve = Registration.objects.create(
+            event=self.free_event,
+            student=self.suni,
+            amount_snapshot=0,
+            status=RegistrationStatus.WAITLISTED,
+        )
+        reg_reject = Registration.objects.create(
+            event=self.free_event,
+            student=self.other_student,
+            amount_snapshot=0,
+            status=RegistrationStatus.WAITLISTED,
+        )
+        paid_reg = Registration.objects.create(
+            event=self.free_event,
+            student=self.editor,
+            amount_snapshot=100,
+            status=RegistrationStatus.PAYMENT_PENDING,
+        )
+        other_event_reg = Registration.objects.create(
+            event=self.other_event,
+            student=self.suni,
+            amount_snapshot=0,
+            status=RegistrationStatus.WAITLISTED,
+        )
+
+        creator_hdr = self._auth_header(self.creator.email)
+        other_hdr = self._auth_header(self.other_student.email)
+        editor_hdr = self._auth_header(self.editor.email)
+
+        # Detail flag: can_verify is True for creator on own published event, False for non-creator
+        creator_det = self.client.get(
+            f"/api/events/by-slug/{self.free_event.slug}", **creator_hdr
+        )
+        self.assertEqual(creator_det.status_code, 200, creator_det.content)
+        self.assertTrue(creator_det.json()["can_verify"])
+
+        other_det = self.client.get(
+            f"/api/events/by-slug/{self.free_event.slug}", **other_hdr
+        )
+        self.assertEqual(other_det.status_code, 200, other_det.content)
+        self.assertFalse(other_det.json()["can_verify"])
+
+        # Non-creator cannot approve or reject waitlist on creator's event
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{self.free_event.id}/registrations/{reg_approve.id}/review",
+                data=json.dumps({"action": "approve_waitlist"}),
+                content_type="application/json",
+                **other_hdr,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{self.free_event.id}/registrations/{reg_reject.id}/review",
+                data=json.dumps({"action": "reject_waitlist"}),
+                content_type="application/json",
+                **other_hdr,
+            ).status_code,
+            403,
+        )
+
+        # Creator can approve and reject waitlisted guests on own event
+        approve_res = self.client.post(
+            f"/api/events/{self.free_event.id}/registrations/{reg_approve.id}/review",
+            data=json.dumps({"action": "approve_waitlist"}),
+            content_type="application/json",
+            **creator_hdr,
+        )
+        self.assertEqual(approve_res.status_code, 200, approve_res.content)
+        self.assertEqual(approve_res.json()["status"], "registered")
+        self.assertTrue(approve_res.json()["qr_token"])
+
+        reject_res = self.client.post(
+            f"/api/events/{self.free_event.id}/registrations/{reg_reject.id}/review",
+            data=json.dumps({"action": "reject_waitlist", "note": "Capacity full"}),
+            content_type="application/json",
+            **creator_hdr,
+        )
+        self.assertEqual(reject_res.status_code, 200, reject_res.content)
+        self.assertEqual(reject_res.json()["status"], "rejected")
+
+        # Creator cannot verify payment without payment.verify permission
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{self.free_event.id}/registrations/{paid_reg.id}/review",
+                data=json.dumps({"action": "verify_payment"}),
+                content_type="application/json",
+                **creator_hdr,
+            ).status_code,
+            403,
+        )
+
+        # Creator cannot approve/reject waitlisted guests on another student's event
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{self.other_event.id}/registrations/{other_event_reg.id}/review",
+                data=json.dumps({"action": "approve_waitlist"}),
+                content_type="application/json",
+                **creator_hdr,
+            ).status_code,
+            403,
+        )
+
+        # Authorized editor collaborator can approve waitlisted guest on assigned event, not unrelated event
+        editor_reg = Registration.objects.create(
+            event=self.free_event,
+            student=self.editor,
+            ticket=EventTicket.objects.create(
+                event=self.free_event, name="General", price=0, is_paid=False
+            ),
+            amount_snapshot=0,
+            status=RegistrationStatus.WAITLISTED,
+        )
+        editor_approve = self.client.post(
+            f"/api/events/{self.free_event.id}/registrations/{editor_reg.id}/review",
+            data=json.dumps({"action": "approve_waitlist"}),
+            content_type="application/json",
+            **editor_hdr,
+        )
+        self.assertEqual(editor_approve.status_code, 200, editor_approve.content)
+        self.assertEqual(editor_approve.json()["status"], "registered")
+
+        self.assertEqual(
+            self.client.post(
+                f"/api/events/{self.other_event.id}/registrations/{other_event_reg.id}/review",
+                data=json.dumps({"action": "approve_waitlist"}),
+                content_type="application/json",
+                **editor_hdr,
+            ).status_code,
+            403,
+        )

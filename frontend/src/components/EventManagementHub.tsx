@@ -86,6 +86,7 @@ import {
   type EventStatusAction,
 } from "@/lib/api";
 import { emitDataSync } from "@/lib/dataSync";
+import { canApproveEventGuests } from "@/lib/permissions";
 
 const STATUS_BADGE: Record<string, string> = {
   published: "bg-status-live-bg text-status-live border border-status-live/25",
@@ -535,6 +536,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
     void handleStatusAction(option.action);
   };
 
+  const canManageGuests = canApproveEventGuests(event, user);
   const hasAnyWritePermission = Boolean(
     event.can_edit ||
       event.can_delete ||
@@ -542,6 +544,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       event.can_manage_collaborators ||
       event.can_scan ||
       event.can_verify ||
+      canManageGuests ||
       event.can_customize_templates ||
       event.can_manage_certificates ||
       event.can_generate_od ||
@@ -996,7 +999,8 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       {activeTab === "guests" && (
         <GuestsPanel
           event={event}
-          readOnly={!(event.can_verify || event.can_edit)}
+          readOnly={!canManageGuests}
+          canApprove={canManageGuests}
           canScan={event.can_scan}
         />
       )}
@@ -1014,7 +1018,7 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
 
       {/* Phase 3 Active Tabs */}
       {activeTab === "payments" && (
-        <PaymentsWaitlistPanel eventId={event.id} readOnly={!event.can_verify} />
+        <PaymentsWaitlistPanel eventId={event.id} readOnly={!canManageGuests} />
       )}
       {activeTab === "builder" && (
         <TemplateBuilderPanel

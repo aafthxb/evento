@@ -1,4 +1,4 @@
-import type { Profile } from "@/lib/api";
+import type { EventDetail, Profile } from "@/lib/api";
 
 const ADMIN_ROLE_SLUGS = new Set(["admin", "super_admin"]);
 
@@ -119,4 +119,16 @@ export function getAccountCreationDepartmentIds(
   user: Profile | null | undefined
 ): string[] {
   return user?.account_creation_department_ids ?? [];
+}
+
+export function canApproveEventGuests(
+  event:
+    | Pick<EventDetail, "created_by_id" | "can_verify" | "can_edit">
+    | null
+    | undefined,
+  user: Pick<Profile, "id"> | null | undefined
+): boolean {
+  if (!event) return false;
+  if (event.can_verify || event.can_edit) return true;
+  return Boolean(user?.id && event.created_by_id === user.id);
 }
