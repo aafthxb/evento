@@ -79,9 +79,6 @@ export function BugReportForm() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (document.referrer) {
-      setPageUrl((prev) => prev || document.referrer.slice(0, 500));
-    }
     if (navigator.userAgent) {
       setUserAgent(navigator.userAgent.slice(0, 500));
     }
@@ -494,7 +491,7 @@ export function BugReportForm() {
                 setFieldErrors((prev) => ({ ...prev, page_url: undefined }));
               }
             }}
-            placeholder="https://passiffy.example.com/tickets"
+            placeholder="https://passiffy.vercel.app/..."
             className={`w-full h-10 px-3.5 rounded-md glass-input font-body text-body-sm text-on-surface placeholder:text-on-surface-muted ${
               fieldErrors.page_url ? "border-status-danger focus:ring-status-danger" : ""
             }`}
