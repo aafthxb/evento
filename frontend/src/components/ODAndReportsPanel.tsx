@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Award,
   Download,
   FileText,
   ImagePlus,
@@ -18,10 +17,8 @@ import { SlidingTabs } from "@/components/ui/SlidingTabs";
 import { formatOptionalRollNumber } from "@/lib/accountSignup";
 import {
   ApiError,
-  certificatesApi,
   eventReportsApi,
   odLettersApi,
-  type CertificateStatusResponse,
   type EventDetail,
   type EventReportAnswers,
   type EventReportResponse,
@@ -34,14 +31,13 @@ import {
   IMAGE_UPLOAD_ACCEPT,
 } from "@/lib/uploadPolicy";
 
-type SubTab = "od" | "report" | "certificates";
+type SubTab = "od" | "report";
 
 interface ODAndReportsPanelProps {
   event: EventDetail;
   readOnly?: boolean;
   canGenerateOd?: boolean;
   canCreateReport?: boolean;
-  canManageCertificates?: boolean;
 }
 
 export function ODAndReportsPanel({
@@ -77,11 +73,6 @@ export function ODAndReportsPanel({
   const [reportBusy, setReportBusy] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
 
-  // Certificate Access State
-  const [certStatus, setCertStatus] = useState<CertificateStatusResponse | null>(null);
-  const [certLoading, setCertLoading] = useState(false);
-  const [certError, setCertError] = useState<string | null>(null);
-
   const loadOd = useCallback(async () => {
     setOdLoading(true);
     setOdError(null);
@@ -114,24 +105,10 @@ export function ODAndReportsPanel({
     }
   }, [event.id]);
 
-  const loadCertStatus = useCallback(async () => {
-    setCertLoading(true);
-    setCertError(null);
-    try {
-      const res = await certificatesApi.eventStatus(event.id);
-      setCertStatus(res);
-    } catch (err) {
-      setCertError(err instanceof ApiError ? err.message : "Could not load certificate status.");
-    } finally {
-      setCertLoading(false);
-    }
-  }, [event.id]);
-
   useEffect(() => {
     if (subTab === "od") loadOd();
     if (subTab === "report") loadReport();
-    if (subTab === "certificates") loadCertStatus();
-  }, [subTab, loadOd, loadReport, loadCertStatus]);
+  }, [subTab, loadOd, loadReport]);
 
   const handleDownloadOd = async (dept?: string) => {
     const key = dept || "__all__";
@@ -231,7 +208,7 @@ export function ODAndReportsPanel({
     <div className="flex flex-col gap-5">
       {/* Sub-navigation keeping top hub at exact 7 tabs */}
       <SlidingTabs
-        ariaLabel="OD, reports, and certificates sections"
+        ariaLabel="OD letters and report sections"
         value={subTab}
         onChange={setSubTab}
         className="self-start flex-wrap"
@@ -253,15 +230,6 @@ export function ODAndReportsPanel({
               <>
                 <FileText className="w-4 h-4" aria-hidden="true" />
                 <span>Post-Event Report</span>
-              </>
-            ),
-          },
-          {
-            value: "certificates",
-            label: (
-              <>
-                <Award className="w-4 h-4" aria-hidden="true" />
-                <span>Certificate Delivery</span>
               </>
             ),
           },
@@ -726,145 +694,6 @@ export function ODAndReportsPanel({
               </div>
             </div>
           </section>
-        </div>
-      )}
-
-      {/* SUB-TAB 3: In-App Certificates */}
-      {subTab === "certificates" && (
-        <div className="flex flex-col gap-4">
-          <section className="glass-panel rounded-md p-5 flex flex-col gap-4">
-            <div>
-              <h2 className="font-headline text-headline-md text-on-surface">
-                Certificate Delivery
-              </h2>
-              <p className="font-body text-body-sm text-on-surface-secondary">
-                Verified <strong>attended</strong> registrants can download PDF certificates directly from the in-app <strong>Certificates</strong> page.
-              </p>
-            </div>
-
-            {certError && (
-              <div
-                role="alert"
-                className="px-4 py-3 rounded bg-status-danger-bg border border-status-danger/20 text-status-danger font-body text-body-sm flex items-start justify-between gap-2"
-              >
-                <span className="min-w-0">{certError}</span>
-                <button
-                  type="button"
-                  aria-label="Dismiss certificate error"
-                  onClick={() => setCertError(null)}
-                  className="p-0.5 rounded hover:bg-status-danger/10 shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded bg-surface/70 border border-border-subtle p-3">
-                <div className="font-label text-label-sm text-on-surface-muted">Eligible (Attended)</div>
-                <div className="font-headline text-headline-lg text-on-surface tabular-nums">
-                  {certStatus?.total_attended ?? "—"}
-                </div>
-              </div>
-              <div className="rounded bg-surface/70 border border-border-subtle p-3">
-                <div className="font-label text-label-sm text-status-warning">
-                  Locked (Partial)
-                </div>
-                <div className="font-headline text-headline-lg text-status-warning tabular-nums">
-                  {certStatus?.total_partial ?? "—"}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {certLoading ? (
-            <section className="glass-panel rounded-md overflow-hidden" aria-busy="true" aria-label="Loading certificate recipients">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
-                      <th className="py-2.5 px-4">Student</th>
-                      <th className="py-2.5 px-3">Cert ID</th>
-                      <th className="py-2.5 px-3">Access</th>
-                      <th className="py-2.5 px-4 text-right">PDF</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-footer">
-                    {Array.from({ length: 4 }).map((_, idx) => (
-                      <tr key={idx}>
-                        <td className="py-2.5 px-4">
-                          <div className="flex flex-col gap-1.5">
-                            <Skeleton className="h-4 w-36" />
-                            <Skeleton className="h-3 w-48" />
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <Skeleton className="h-4 w-24" />
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <Skeleton className="h-5 w-20 rounded-sm" />
-                        </td>
-                        <td className="py-2.5 px-4 text-right">
-                          <Skeleton className="h-7 w-16 rounded inline-block" />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          ) : certStatus && certStatus.recipients.length > 0 ? (
-            <section className="glass-panel rounded-md overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse font-body text-body-sm">
-                  <thead>
-                    <tr className="border-b border-border-subtle bg-surface-subtle/40 font-label text-label-sm text-on-surface-secondary">
-                      <th className="py-2.5 px-4">Student</th>
-                      <th className="py-2.5 px-3">Cert ID</th>
-                      <th className="py-2.5 px-3">Access</th>
-                      <th className="py-2.5 px-4 text-right">PDF</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-footer">
-                    {certStatus.recipients.map((rec) => (
-                      <tr key={rec.registration_id}>
-                        <td className="py-2.5 px-4">
-                          <div className="font-medium text-on-surface">{rec.full_name}</div>
-                          <div className="text-[11px] text-on-surface-muted">
-                            {rec.email}
-                            {rec.academic_label ? ` · ${rec.academic_label}` : ""}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-mono-sm text-on-surface-secondary">
-                          {rec.cert_id}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <span className="px-2 py-0.5 rounded-sm bg-status-live-bg text-status-live font-label text-label-sm">
-                            In-app
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              certificatesApi.downloadPdf(
-                                rec.registration_id,
-                                `certificate-${event.slug}-${rec.cert_id}.pdf`
-                              )
-                            }
-                            className="inline-flex items-center gap-1 font-label text-label-sm text-primary hover:underline"
-                          >
-                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>PDF</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          ) : null}
         </div>
       )}
     </div>

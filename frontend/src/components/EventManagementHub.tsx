@@ -1074,25 +1074,17 @@ export function EventManagementHub({ slug }: EventManagementHubProps) {
       {activeTab === "reports" && (
         effectiveCanGenerateOd ||
         effectiveCanCreateReport ||
-        effectiveCanManageCertificates ||
         event.can_view_manage ||
         event.timeline_bucket === "past" ? (
           <ODAndReportsPanel
             event={event}
             canGenerateOd={effectiveCanGenerateOd}
             canCreateReport={effectiveCanCreateReport}
-            canManageCertificates={effectiveCanManageCertificates}
-            readOnly={
-              !(
-                effectiveCanGenerateOd ||
-                effectiveCanCreateReport ||
-                effectiveCanManageCertificates
-              )
-            }
+            readOnly={!(effectiveCanGenerateOd || effectiveCanCreateReport)}
           />
         ) : (
           <div className="glass-panel rounded-md p-6 text-body-md text-on-surface-muted">
-            OD Letters, Post-Event Reports, and Certificate Delivery require organizer, coordinator, or HOD access.
+            OD Letters and Post-Event Reports require organizer, coordinator, or HOD access.
           </div>
         )
       )}
